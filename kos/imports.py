@@ -1,0 +1,799 @@
+"""Reading parts lists from XLSX / XLS / CSV / PDF / DXF / DWG and turning them
+into proposals for review.
+
+Every source ends up as a plain table (list of rows of cell texts). Then:
+  1. find the header row by keywords (SLO / DE / EN),
+  2. map columns to fields (a saved profile per header layout wins),
+  3. parse dimensions, match material names with the recognition table.
+"""
+import csv
+import io
+import json
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from . import recog
+from .repo import nkey, fnum
+from .db import now
+
+FIELDS = {
+    "pos": ["POZ", "POZICIJA", "POS", "POSITION", "POSNR", "ITEM", "NR", "ŠT", "ST", "#"],
+    "naziv": ["NAZIV", "BENENNUNG", "BEZEICHNUNG", "DESCRIPTION", "OPIS", "PROFIL", "HALBZEUG", "SEMIFINISHED",
+              "DIMENZIJA", "NAZIVMATERIALA", "TITLE"],
+    "mat": ["MATERIAL", "WERKSTOFF", "MAT", "KVALITETA", "GRADE", "MATERIJAL", "VRSTAMATERIALA"],
+    "qty": ["KOS", "KOSIZD", "KOL", "KOLIČINA", "KOLICINA", "QTY", "QUANTITY", "MENGE", "STK", "STÜCK", "STUCK",
+            "ANZ", "ANZAHL", "PCS", "KOM"],
+    "length": ["DOLŽINA", "DOLZINA", "LENGTH", "LÄNGE", "LANGE", "L"],
+    "width": ["ŠIRINA", "SIRINA", "WIDTH", "BREITE", "B"],
+    "dims": ["MERE", "DIMENZIJE", "ABMESSUNG", "ABMESSUNGEN", "DIMENSIONS", "DIMENSION", "SIZE", "ROHMASS", "MASS"],
+    "corr": ["KOREKCIJA"],
+    "drawing_no": ["ŠTRISBE", "STRISBE", "RISBA", "ŠTEVILKARISBE", "STEVILKARISBE", "ZEICHNUNGSNR", "ZEICHNUNG",
+                   "ZEICHNUNGSNUMMER", "DRAWING", "DRAWINGNO", "DRAWINGNUMBER", "DWGNO", "DWG", "TEILENR",
+                   "TEILENUMMER", "PARTNO", "PARTNUMBER"],
+    "artikel_no": ["ARTIKEL", "ŠIFRA", "SIFRA", "SAOP", "ŠIFRAARTIKLA", "ARTIKELNR"],
+    "note": ["OPOMBA", "BEMERKUNG", "REMARK", "REMARKS", "NOTE", "NOTES"],
+    "mass": ["MASA", "GEWICHT", "WEIGHT", "KG"],
+}
+FIELD_LABELS = {"pos": "Poz.", "naziv": "Naziv", "mat": "Material", "qty": "Kos", "length": "Dolžina",
+                "width": "Širina", "dims": "Mere", "corr": "Korekcija", "drawing_no": "Št. risbe",
+                "artikel_no": "Artikel (SAOP)", "note": "Opomba", "mass": "Masa (prezri)", "": "— prezri —"}
+
+UPLOADS = {}  # token -> (filename, bytes); kept in memory between preview and apply
+_UPLOADS_LOCK = __import__("threading").Lock()
+
+
+def hnorm(s):
+    return re.sub(r"[\s.\-_/:()\[\]]+", "", str(s or "").upper())
+
+
+def cell(v):
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return re.sub(r"\s+", " ", str(v)).strip()
+
+
+# ---------------------------------------------------------------- reading sources
+def read_sheets(filename, data):
+    """-> list of (sheet_name, rows)"""
+    ext = Path(filename).suffix.lower()
+    if ext in (".xlsx", ".xlsm"):
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True, keep_links=False)
+        return [(ws.title, [[cell(v) for v in r] for r in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
+    if ext == ".xls":
+        try:
+            import xlrd
+        except ImportError:
+            raise ValueError("Za .xls namesti paket xlrd (pip install xlrd) ali datoteko shrani kot .xlsx.")
+        book = xlrd.open_workbook(file_contents=data)
+        return [(sh.name, [[cell(c.value) for c in sh.row(i)] for i in range(sh.nrows)]) for sh in book.sheets()]
+    if ext in (".csv", ".txt"):
+        text = _decode(data)
+        sample = text[:3000]
+        delim = ";" if sample.count(";") > sample.count(",") else ("\t" if sample.count("\t") > sample.count(",") else ",")
+        return [("csv", [[cell(c) for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim)])]
+    if ext == ".pdf":
+        return [("pdf", read_pdf(data))]
+    if ext == ".dxf":
+        rows, title = read_dxf(data)
+        return [("dxf", rows, title)]
+    if ext == ".dwg":
+        return read_sheets(Path(filename).stem + ".dxf", dwg_to_dxf(data))
+    raise ValueError("Podprte datoteke: DWG, DXF, PDF, XLSX, XLS, CSV.")
+
+
+def _decode(data):
+    for enc in ("utf-8-sig", "cp1250", "latin-1"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+DWG_CONVERTER = os.environ.get("KOS_DWG_CONVERTER", "")
+
+
+def find_converter():
+    """Configured path, else the newest ODA File Converter in the standard install folder."""
+    if DWG_CONVERTER and Path(DWG_CONVERTER).exists():
+        return DWG_CONVERTER
+    found = []
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
+        if base and Path(base, "ODA").is_dir():
+            found += Path(base, "ODA").glob("ODAFileConverter*/ODAFileConverter.exe")
+    if not found:
+        return ""
+    def ver(p):
+        return [int(x) for x in re.findall(r"\d+", p.parent.name)]
+    return str(max(found, key=ver))
+
+
+def dwg_to_dxf(data):
+    """Convert with the free ODA File Converter (config.ini [dwg] converter, or found automatically)."""
+    exe = find_converter()
+    if not exe:
+        raise ValueError("DWG pretvornik ni najden. Namesti ODA File Converter (privzeta mapa) in ponovno zaženi "
+                         "aplikacijo, ali pot nastavi v config.ini ([dwg] converter = ...), ali risbo shrani kot DXF.")
+    with tempfile.TemporaryDirectory() as tin, tempfile.TemporaryDirectory() as tout:
+        Path(tin, "risba.DWG").write_bytes(data)
+        subprocess.run([exe, tin, tout, "ACAD2013", "DXF", "0", "1", "*.DWG"], check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out = list(Path(tout).glob("*.dxf"))
+        if not out:
+            raise ValueError("Pretvorba DWG ni uspela.")
+        return out[0].read_bytes()
+
+
+# ---------------------------------------------------------------- PDF
+QTY_RX = re.compile(r"(?<![\w.,])(?P<q>\d+(?:[.,]\d+)?)\s*(?P<u>KOSOV|KOSA|KOS|KOM|PCS|STK|STÜCK|KPL|SET)\b\.?", re.I)
+
+
+def _text_of(chars):
+    """Characters (in the order the PDF draws them) -> text, with a space where there is a gap."""
+    out, prev = "", None
+    for c in chars:
+        if prev is not None and c["x0"] - prev["x1"] > 1.2 and not out.endswith(" ") and c["text"] != " ":
+            out += " "
+        out += c["text"]
+        prev = c
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def read_pdf_list(pdf):
+    """Order / purchase list printed as text lines, not as a table (e.g. a customer's Naročilnica):
+        '1.1018-02-11B  ROČICA  2kos  14. 09. 2026'   (+ a second line under the name -> note)
+    Columns come from the header words (Naziv …, Količina …). The drawing number may run into the name
+    column, so the split is where the name's own text starts (the PDF draws each cell as its own text).
+    -> table rows [header, …] or None"""
+    hdr, rows, last = None, [], None
+    for page in pdf.pages[:60]:
+        words = page.extract_words()
+        for w in words:
+            t = hnorm(w["text"])
+            if t.startswith("NAZIV"):
+                same = [o for o in words if abs(o["top"] - w["top"]) < 2]
+                q = next((o for o in same if _field_for(o["text"]) == "qty" and o["x0"] > w["x0"]), None)
+                if q:
+                    hdr = {"name": w["x0"], "qty": q["x0"], "top": w["top"], "page": page.page_number}
+                    break
+        if not hdr:
+            continue
+        lines = {}
+        for c in page.chars:
+            key = next((k for k in lines if abs(k - c["top"]) < 1.6), None)
+            lines.setdefault(c["top"] if key is None else key, []).append(c)
+        for top in sorted(lines):
+            ch = lines[top]
+            if not ch or (hdr["page"] == page.page_number and top <= hdr["top"] + 2):
+                continue
+            first = next((c for c in ch if c["text"].strip()), None)
+            if first is None:
+                continue
+            if first["x0"] < hdr["name"] - 8:
+                # a position line: 'N.' + drawing number (left), name, quantity
+                at = [k for k, c in enumerate(ch) if k and abs(c["x0"] - hdr["name"]) < 0.25 and c["text"].strip()]
+                # where the name's own text starts: back at the column's left edge (the number may run past it)
+                i = next((k for k in at if ch[k - 1]["x1"] > ch[k]["x0"] + 1), at[0] if at else None)
+                if i is None:
+                    i = next((k for k, c in enumerate(ch) if c["x0"] >= hdr["name"] - 0.25), len(ch))
+                left = _text_of(ch[:i])
+                m = re.match(r"^(\d+)\s*[.)]\s*(\S.*)$", left)
+                rest = _text_of(ch[i:])
+                qm = list(QTY_RX.finditer(rest))   # the quantity with its unit; after it come dates, prices …
+                if not m or not qm:
+                    last = None
+                    continue
+                last = [m.group(1), m.group(2).strip(), rest[:qm[-1].start()].strip(" /,;-"), qm[-1].group("q"), "", top]
+                rows.append(last)
+            elif last is not None and abs(first["x0"] - hdr["name"]) < 1 and top - last[5] < 25 and not last[4]:
+                last[4] = _text_of([c for c in ch if c["x0"] < hdr["qty"] - 1])   # second line under the name
+            else:
+                last = None
+    if len(rows) < 2:
+        return None
+    six = sum(1 for r in rows if re.fullmatch(r"\d{6}", r[1]))
+    head = ["Poz.", "Artikel" if six > len(rows) * 0.8 else "Št. risbe", "Naziv", "Kos", "Opomba"]
+    return [head] + [r[:5] for r in rows]
+
+
+def read_pdf(data):
+    import pdfplumber
+    best, best_score = None, -1
+    words_all = []
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        for page in pdf.pages[:20]:
+            for t in page.extract_tables() or []:
+                rows = [[cell(c) for c in r] for r in t if r]
+                sc = max((_header_score(r)[0] for r in rows[:15]), default=0) * 100 + len(rows)
+                if sc > best_score:
+                    best, best_score = rows, sc
+            for w in page.extract_words(keep_blank_chars=False, use_text_flow=False):
+                words_all.append({"x": w["x0"], "y": -w["top"] - page.page_number * 10000, "h": w["bottom"] - w["top"],
+                                  "text": w["text"]})
+        if best and best_score >= 200:
+            return best
+        listed = read_pdf_list(pdf)
+        if listed:
+            return listed
+    rows = rows_from_positioned(words_all, merge_words=True)
+    return rows or (best or [])
+
+
+# ---------------------------------------------------------------- DXF
+_MTEXT_CODES = re.compile(r"\\[ACcFfHhLlOoQqTtWw][^;\\]*;|\\[LlOoKk]|[{}]")
+
+
+def clean_mtext(s):
+    s = s.replace("\\P", " ").replace("\\~", " ")
+    s = _MTEXT_CODES.sub("", s)
+    s = re.sub(r"%%[cC]", "Ø", s)
+    s = re.sub(r"%%[dD]", "°", s)
+    s = re.sub(r"%%[pP]", "±", s)
+    s = re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m.group(1), 16)), s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _dxf_pairs(text):
+    lines = text.splitlines()
+    for i in range(0, len(lines) - 1, 2):
+        try:
+            yield int(lines[i].strip()), lines[i + 1].rstrip("\r")
+        except ValueError:
+            continue
+
+
+def read_dxf(data):
+    """Collect TEXT / MTEXT / ATTRIB with positions (block contents placed by INSERT),
+    then rebuild the parts-list table. -> (rows, title_info)"""
+    if data[:22] == b"AutoCAD Binary DXF\r\n\x1a\x00":
+        raise ValueError("Binarni DXF ni podprt – shrani risbo kot ASCII DXF.")
+    text = _decode(data)
+    blocks, texts, inserts, attribs = {}, [], [], []
+    section = None
+    cur_block = None
+    ent = None
+
+    def flush():
+        nonlocal ent
+        if not ent:
+            return
+        t = ent
+        ent = None
+        if t["type"] in ("TEXT", "MTEXT", "ATTRIB", "ATTDEF") and t.get("text"):
+            item = {"x": t.get("x", 0.0), "y": t.get("y", 0.0), "h": t.get("h", 2.5), "text": clean_mtext(t["text"]),
+                    "tag": t.get("tag", "")}
+            if t["type"] == "ATTDEF":
+                return
+            if section == "BLOCKS" and cur_block is not None and t["type"] != "ATTRIB":
+                blocks.setdefault(cur_block, []).append(item)
+            elif section == "ENTITIES":
+                (attribs if t["type"] == "ATTRIB" else texts).append(item)
+        elif t["type"] == "INSERT" and section == "ENTITIES":
+            inserts.append(t)
+        elif t["type"] == "INSERT" and section == "BLOCKS" and cur_block is not None:
+            blocks.setdefault(cur_block, []).append({"insert": t})   # a block inside a block (Inventor DWG views)
+
+    for code, val in _dxf_pairs(text):
+        if code == 0:
+            flush()
+            v = val.strip()
+            if v == "SECTION":
+                section = "?"
+                continue
+            if v == "ENDSEC":
+                section = None
+                continue
+            if v == "BLOCK":
+                cur_block = ""
+                continue
+            if v == "ENDBLK":
+                cur_block = None
+                continue
+            ent = {"type": v}
+            continue
+        if section == "?" and code == 2:
+            section = val.strip()
+            continue
+        if cur_block == "" and code == 2 and ent is None:
+            cur_block = val.strip()
+            continue
+        if ent is None:
+            continue
+        if code == 1:
+            ent["text"] = ent.get("text", "") + val
+        elif code == 3 and ent["type"] == "MTEXT":
+            ent["text"] = ent.get("text", "") + val
+        elif code == 2:
+            if ent["type"] == "INSERT":
+                ent["block"] = val.strip()
+            else:
+                ent["tag"] = val.strip()
+        elif code == 10:
+            ent["x"] = float(val)
+        elif code == 20:
+            ent["y"] = float(val)
+        elif code == 40:
+            ent["h"] = float(val) if ent["type"] != "INSERT" else ent.get("h", 2.5)
+        elif code == 50 and ent["type"] == "INSERT":
+            ent["rot"] = float(val)
+        elif code == 41 and ent["type"] == "INSERT":
+            ent["sx"] = float(val)
+        elif code == 42 and ent["type"] == "INSERT":
+            ent["sy"] = float(val)
+    flush()
+    items = list(texts) + list(attribs)
+    # texts inside blocks, also blocks placed inside blocks (Inventor puts views and the parts list in nested blocks)
+    import math
+
+    def place(block, tf, sc, depth):
+        if depth > 8:
+            return
+        for b in blocks.get(block, []):
+            if "insert" in b:
+                place(b["insert"].get("block", ""), _compose(tf, b["insert"]), sc * abs(b["insert"].get("sy", 1.0)), depth + 1)
+            else:
+                x, y = tf((b["x"], b["y"]))
+                items.append({"x": x, "y": y, "h": b["h"] * sc, "text": b["text"], "tag": ""})
+
+    def _compose(outer, ins):
+        bx, by = ins.get("x", 0.0), ins.get("y", 0.0)
+        sx, sy = ins.get("sx", 1.0), ins.get("sy", 1.0)
+        a = math.radians(ins.get("rot", 0.0))
+        ca, sa = math.cos(a), math.sin(a)
+        return lambda p: outer((bx + p[0] * sx * ca - p[1] * sy * sa, by + p[0] * sx * sa + p[1] * sy * ca))
+
+    for ins in inserts:
+        place(ins.get("block", ""), _compose(lambda p: p, ins), abs(ins.get("sy", 1.0)), 0)
+    # Inventor sheets: the views, the title block and the parts list are blocks (*I12, *I14 …) that the paper space
+    # uses, but a converter may not write the paper space itself. If nothing readable came out, use every block
+    # that no other block places, as it is (Inventor draws them all at 0,0 on the sheet).
+    used = {b["insert"].get("block", "") for bl in blocks.values() for b in bl if "insert" in b} | {i.get("block", "") for i in inserts}
+    roots = [n for n in blocks if n not in used and n.upper() != "*MODEL_SPACE"]
+    paper = [n for n in roots if n.upper().startswith("*PAPER_SPACE")]
+    for n in paper:
+        place(n, lambda p: p, 1.0, 0)
+    if detect_header(rows_from_positioned(list(items)))[0] is None:
+        for n in roots:
+            if n not in paper:
+                place(n, lambda p: p, 1.0, 0)
+    title = {}
+    for a in attribs:
+        tag = hnorm(a["tag"])
+        if not a["text"]:
+            continue
+        if any(k in tag for k in ("DWGNO", "ZEICHNUNGSNR", "ZEICHNUNGSNUMMER", "DRAWINGNO", "STRISBE", "ŠTRISBE", "DRAWINGNUMBER")):
+            title.setdefault("drawing_no", a["text"])
+        elif any(k in tag for k in ("BENENNUNG", "TITLE", "NAZIV", "DESCRIPTION", "TITEL")):
+            title.setdefault("drawing_name", a["text"])
+        elif tag in ("REV", "REVISION", "INDEX", "ÄNDERUNG", "REVIZIJA"):
+            title.setdefault("revision", a["text"])
+    # plain title block: a label text with the value right of it (same line) or just below it
+    labels = {"drawing_no": ("STEVILKARISBE", "STRISBE", "DRAWINGNO", "DRAWINGNUMBER", "DWGNO", "ZEICHNUNGSNR",
+                             "ZEICHNUNGSNUMMER", "RISBA"),
+              "drawing_name": ("NAZIVRISBE", "BENENNUNG", "TITLE", "TITEL", "DESCRIPTION")}
+    plain = [t for t in items if t.get("text")]
+    for key, words in labels.items():
+        if key in title:
+            continue
+        for t in plain:
+            lab = hnorm(t["text"]).replace("Š", "S").rstrip(":")
+            if lab not in words:
+                continue
+            h = t.get("h") or 2.5
+            right = [o for o in plain if o is not t and abs(o["y"] - t["y"]) < h * 0.8 and 0 < o["x"] - t["x"] < 60 * h]
+            below = [o for o in plain if o is not t and 0 < t["y"] - o["y"] < h * 3 and abs(o["x"] - t["x"]) < 10 * h]
+            ok = (lambda o: re.search(r"\d", o["text"])) if key == "drawing_no" else (lambda o: True)
+            cand = sorted(filter(ok, right), key=lambda o: o["x"]) or sorted(filter(ok, below), key=lambda o: t["y"] - o["y"])
+            if cand and hnorm(cand[0]["text"]).rstrip(":") not in sum(labels.values(), ()):
+                title[key] = cand[0]["text"].strip()
+                break
+    return rows_from_positioned(items), title
+
+
+def _group_lines(items, h, merge_words):
+    items = sorted(items, key=lambda i: -i["y"])
+    lines, cur = [], []
+    for it in items:
+        if cur and abs(cur[0]["y"] - it["y"]) > 0.6 * h:
+            lines.append(cur)
+            cur = []
+        cur.append(it)
+    if cur:
+        lines.append(cur)
+    for ln in lines:
+        ln.sort(key=lambda i: i["x"])
+    if merge_words:  # PDF words -> phrases
+        merged = []
+        for ln in lines:
+            out = []
+            for w in ln:
+                if out and w["x"] - out[-1]["x2"] < 0.6 * h:
+                    out[-1] = dict(out[-1], text=out[-1]["text"] + " " + w["text"], x2=w["x"] + len(w["text"]) * h * 0.5)
+                else:
+                    out.append(dict(w, x2=w["x"] + len(w["text"]) * h * 0.5))
+            merged.append(out)
+        lines = merged
+    return lines
+
+
+def _best_header(lines):
+    best_i, best_s = None, 1
+    for i, ln in enumerate(lines):
+        s, _ = _header_score([c["text"] for c in ln])
+        if s > best_s:
+            best_i, best_s = i, s
+    return best_i
+
+
+def _align(cx, hx):
+    """Columns found in the data (left x of each) -> header cells, in order, as close as possible.
+    Header labels are often centred over their column, so nearest-x alone is not enough."""
+    n, m = len(cx), len(hx)
+    if not n or not m:
+        return None
+    INF = float("inf")
+    if n <= m:   # each data column gets its own header cell
+        d = [[INF] * (m + 1) for _ in range(n + 1)]
+        d[0] = [0.0] * (m + 1)
+        for i in range(1, n + 1):
+            for j in range(i, m + 1):
+                d[i][j] = min(d[i][j - 1], d[i - 1][j - 1] + abs(cx[i - 1] - hx[j - 1]))
+        out, j = [0] * n, m
+        for i in range(n, 0, -1):
+            while j > i and d[i][j] == d[i][j - 1]:
+                j -= 1
+            out[i - 1] = j - 1
+            j -= 1
+        return out
+    # more data columns than header cells: each goes to the nearest header, keeping the order
+    out, last = [], 0
+    for x in cx:
+        k = min(range(last, m), key=lambda j: abs(x - hx[j]))
+        out.append(k)
+        last = k
+    return out
+
+
+def rows_from_positioned(items, merge_words=False):
+    """Rebuild a table from positioned texts: find the header row, use its cells
+    as column anchors, read the rows next to it (above or below)."""
+    items = [i for i in items if i["text"].strip()]
+    if not items:
+        return []
+    hs = sorted(i["h"] or 2.5 for i in items)
+    h = hs[len(hs) // 2] or 2.5
+    lines = _group_lines(items, h, merge_words)
+    best_i = _best_header(lines)
+    if best_i is None:
+        return [[c["text"] for c in ln] for ln in lines]
+    # only the table's width: texts of the drawing beside it (dimensions, balloons) must not mix in
+    rec = [c for c in lines[best_i] if _field_for(c["text"])]
+    lo, hi = min(c["x"] for c in rec) - 3 * h, max(c["x"] for c in rec) + 20 * h
+    hy = lines[best_i][0]["y"]
+    lines = _group_lines([i for i in items if lo <= i["x"] <= hi], h, merge_words)
+    best_i = min(range(len(lines)), key=lambda k: abs(lines[k][0]["y"] - hy))
+    head = lines[best_i]
+    xs = [c["x"] for c in head]
+    bounds = [(xs[k] + xs[k + 1]) / 2 for k in range(len(xs) - 1)]
+
+    def col_of(x):
+        for k, b in enumerate(bounds):
+            if x < b - h * 0.3:
+                return k
+        return len(xs) - 1
+
+    def run(direction):
+        out, prev_y = [], head[0]["y"]
+        gap = None
+        j = best_i + direction
+        while 0 <= j < len(lines):
+            y = lines[j][0]["y"]
+            d = abs(prev_y - y)
+            if gap is None:
+                gap = d
+            if d > max(gap * 2.5, h * 4):
+                break
+            if len({col_of(c["x"]) for c in lines[j]}) < 2:
+                break
+            out.append(lines[j])
+            prev_y = y
+            j += direction
+        return out
+
+    below, above = run(1), run(-1)
+    body = below if len(below) >= len(above) else list(reversed(above))
+    # columns as the data sits (left x of the cells), matched to the header cells in order
+    col = col_of
+    xs_data = sorted(c["x"] for ln in body for c in ln)
+    clusters = []
+    for x in xs_data:
+        if clusters and x - clusters[-1][-1] <= 1.2 * h:
+            clusters[-1].append(x)
+        else:
+            clusters.append([x])
+    if body and len(clusters) <= 3 * len(xs):
+        starts = [cl[0] for cl in clusters]
+        amap = _align([sum(cl) / len(cl) for cl in clusters], xs)
+        if amap is not None:
+            def col(x):
+                k = max(i for i, st in enumerate(starts) if st <= x + 1e-9) if x >= starts[0] else 0
+                return amap[k]
+
+    def to_row(ln):
+        r = [""] * len(xs)
+        for c in ln:
+            k = col(c["x"])
+            r[k] = (r[k] + " " + c["text"]).strip()
+        return r
+
+    return [[c["text"] for c in head]] + [to_row(ln) for ln in body]
+
+
+# ---------------------------------------------------------------- header + mapping
+def _field_for(text):
+    t = hnorm(text)
+    if not t:
+        return None
+    for f, keys in FIELDS.items():
+        for k in keys:
+            if t == hnorm(k):
+                return f
+    for f, keys in FIELDS.items():
+        for k in keys:
+            kk = hnorm(k)
+            if len(kk) >= 3 and (t.startswith(kk) or kk in t):
+                return f
+    return None
+
+
+def _header_score(row):
+    fields = [_field_for(c) for c in row]
+    found = {f for f in fields if f}
+    return len(found), fields
+
+
+def detect_header(rows):
+    best = (0, None, None)
+    for i, r in enumerate(rows[:40]):
+        s, fields = _header_score(r)
+        if s > best[0]:
+            best = (s, i, fields)
+    if best[0] < 2:
+        return None, {}
+    mapping, used = {}, set()
+    for k, f in enumerate(best[2]):
+        if f and f not in used:
+            mapping[k] = f
+            used.add(f)
+    return best[1], mapping
+
+
+def signature(header_cells):
+    return "|".join(hnorm(c) for c in header_cells)
+
+
+# ---------------------------------------------------------------- old KOSOVNICA
+def is_legacy(sheets):
+    for sh in sheets:
+        name, rows = sh[0], sh[1]
+        for r in rows[:6]:
+            t = [hnorm(c) for c in r[:8]]
+            if len(t) > 5 and t[0] == "POZ" and t[5] == "NAZIV":
+                return name, rows
+    return None
+
+
+RING = re.compile(r"^\s*[DØ]\s*([\d.,]+)\s*(?:/\s*[dDØ]?\s*([\d.,]+))?\s*$")
+
+
+def parse_legacy(rows, divide=True):
+    """Old KOSOVNICA layout: header rows (drawing in B, name in H) followed by positions."""
+    drawings, machine_lines, current = [], [], None
+    warnings, machine_name = [], ""
+    for idx, raw in enumerate(rows[3:], start=4):
+        r = [(raw[i] if i < len(raw) else "") for i in range(21)]
+        pos, number, qty, mat = r[0], r[1], fnum(r[3]), r[5]
+        h_text = r[7]
+        if not mat:
+            if number or (h_text and not pos):
+                if not number and not drawings and not machine_lines:
+                    machine_name = machine_name or h_text
+                    continue
+                current = {"drawing_no": number or f"BREZ-ŠT-{len(drawings) + 1:02d}", "name": h_text,
+                           "qty": qty or 1.0, "lines": [], "generated": not number}
+                drawings.append(current)
+            continue
+        line = {"pos": pos, "naziv_raw": mat, "mat_raw": r[9], "qty": qty or 0.0, "corr": fnum(r[17]),
+                "length": None, "width": None, "d_out": None, "d_in": None, "old_net": fnum(r[10]),
+                "unit_mass": fnum(r[6]), "calc": (r[19] or "").upper() or None}
+        m = RING.match(h_text or "")
+        if m and not re.fullmatch(r"[\d.,]+", h_text):
+            line["d_out"], line["d_in"] = fnum(m.group(1)), fnum(m.group(2)) or 0.0
+        else:
+            line["length"], line["width"] = fnum(h_text), fnum(r[8])
+        if divide and current and current["qty"] not in (0, 1):
+            per = line["qty"] / current["qty"]
+            if abs(per - round(per)) > 1e-9:
+                warnings.append(f"Vrstica {idx}: {line['qty']:g} kos ni deljivo s {current['qty']:g} ({current['drawing_no']}).")
+            line["qty"] = per
+        (current["lines"] if current else machine_lines).append(line)
+    return {"machine_name": machine_name, "machine_lines": machine_lines, "drawings": drawings, "warnings": warnings}
+
+
+# ---------------------------------------------------------------- rows -> lines
+def parse_dims(text):
+    """'50x40' -> (50, 40); 'L=1250' -> (1250, None); 'Ø380/60' -> ring."""
+    t = str(text or "").upper().replace("×", "X").replace(",", ".").strip()
+    if not t:
+        return {}
+    m = re.match(r"^[ØD]\s*(\d+(?:\.\d+)?)\s*(?:/\s*[ØD]?\s*(\d+(?:\.\d+)?))?$", t)
+    if m:
+        return {"d_out": float(m.group(1)), "d_in": float(m.group(2) or 0)}
+    m = re.search(r"L\s*=\s*(\d+(?:\.\d+)?)", t)
+    if m:
+        return {"length": float(m.group(1))}
+    nums = re.findall(r"\d+(?:\.\d+)?", t)
+    if len(nums) >= 2 and "X" in t:
+        return {"length": float(nums[0]), "width": float(nums[1])}
+    if len(nums) == 1:
+        return {"length": float(nums[0])}
+    return {}
+
+
+def table_to_lines(rows, header_i, mapping):
+    out = []
+    for r in rows[header_i + 1:]:
+        d = {}
+        for k, f in mapping.items():
+            if f and k < len(r):
+                d[f] = r[k]
+        if not any(str(v).strip() for v in d.values()):
+            continue
+        if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):
+            continue
+        line = {"pos": d.get("pos", ""), "naziv_raw": d.get("naziv", ""), "mat_raw": d.get("mat", ""),
+                "qty": fnum(d.get("qty")) or 1.0, "length": fnum(d.get("length")), "width": fnum(d.get("width")),
+                "d_out": None, "d_in": None, "corr": fnum(d.get("corr")), "note": d.get("note", ""),
+                "drawing_no": d.get("drawing_no", ""), "artikel_no": d.get("artikel_no", ""),
+                "cells": r}
+        dims = parse_dims(d.get("dims", ""))
+        if not dims and line["length"] is None:
+            m = re.search(r"\bL\s*=\s*(\d+(?:[.,]\d+)?)", line["naziv_raw"] or "", re.I)
+            if m:
+                dims = {"length": fnum(m.group(1))}
+                line["naziv_raw"] = re.sub(r"\s*\bL\s*=\s*\d+(?:[.,]\d+)?", "", line["naziv_raw"], flags=re.I).strip()
+        for k, v in dims.items():
+            if line.get(k) is None:
+                line[k] = v
+        out.append(line)
+    return out
+
+
+def propose(lines, matcher, groups):
+    """Attach a material proposal to each imported line."""
+    for ln in lines:
+        m, status, cands, info = matcher.match_row(ln.get("naziv_raw"), ln.get("mat_raw"))
+        ln["status"] = status
+        ln["target"] = info["target"]
+        ln["group"] = info["group"]
+        ln["color"] = info["color"]
+        ln["notice"] = info["notice"]
+        ln["fallback"] = info["fallback"]
+        if info["fallback"] and status in ("ok", "ambiguous") and recog.GRADE_CHECK:
+            # special rule: the drawing names a material we don't know – don't let it pass as plain steel unnoticed
+            ln["status"] = "ambiguous"
+            ln["notice"] = ((ln["notice"] + " · ") if ln["notice"] else "") + f"material »{ln.get('mat_raw') or ''}« ni prepoznan – preveri"
+        ln["material"] = _pub(m) if m else None
+        ln["candidates"] = [_pub(c) for c in cands[:8]]
+        if m and not any(c["id"] == m["id"] for c in ln["candidates"]):
+            ln["candidates"].insert(0, _pub(m))
+        if m and ln.get("length") is None and ln.get("width") is None and ln.get("d_out") is None:
+            # sizes written after the profile in the name: 'Pl. 2x150x728', 'Cev pravokotna 40x20x2 x1117'
+            pi = recog.parse_shape_info(ln.get("naziv_raw") or "", ln.get("mat_raw") or "")
+            tr = (pi or {}).get("trail") or []
+            if tr and m["calc"] == "B":
+                ln["length"], ln["width"] = (tr[0], tr[1]) if len(tr) >= 2 else (tr[0], None)
+            elif tr and m["calc"] == "A":
+                ln["length"] = tr[-1]
+        if m and m["calc"] == "B" and ln.get("width") is None and ln.get("d_out") is None and ln.get("length") is not None:
+            ln.setdefault("warn", "plošča brez širine")
+        ln.pop("cells", None)
+    return lines
+
+
+def _pub(m):
+    return {k: m.get(k) for k in ("id", "name", "ident", "mat_short", "unit_mass", "calc", "scrap")}
+
+
+def store_upload(filename, data):
+    """Keep an uploaded file a little while (re-mapping columns, attaching) – at most ~200 MB in memory."""
+    import secrets
+    tok = secrets.token_hex(8)
+    with _UPLOADS_LOCK:
+        UPLOADS[tok] = (filename, data)
+        while len(UPLOADS) > 40 or (len(UPLOADS) > 1 and sum(len(d) for _, d in UPLOADS.values()) > 200 * 1024 * 1024):
+            UPLOADS.pop(next(iter(UPLOADS)))
+    return tok
+
+
+def load_profile(db, sig):
+    r = db.one("SELECT mapping FROM import_profiles WHERE signature=?", (sig,))
+    return {int(k): v for k, v in json.loads(r["mapping"]).items()} if r else None
+
+
+def save_profile(db, sig, mapping):
+    js = json.dumps({str(k): v for k, v in mapping.items()})
+    r = db.one("SELECT id FROM import_profiles WHERE signature=?", (sig,))
+    if r:
+        db.update("import_profiles", r["id"], {"mapping": js, "updated": now()})
+    else:
+        db.insert("import_profiles", {"signature": sig, "mapping": js, "updated": now()})
+    db.commit()
+
+
+def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None, purpose="artikel"):
+    """-> dict for the review panel."""
+    sheets = read_sheets(filename, data)
+    title = {}
+    legacy = is_legacy(sheets)
+    if legacy:
+        parsed = parse_legacy(legacy[1])
+        if purpose == "artikel":
+            lines = list(parsed["machine_lines"])
+            for d in parsed["drawings"]:
+                lines += d["lines"]
+            res = {"kind": "legacy", "headers": [], "mapping": {}, "lines": propose(lines, matcher, repo.groups),
+                   "warnings": parsed["warnings"]
+                   + ([f"Datoteka vsebuje {len(parsed['drawings'])} risb – za celo napravo jo uvozi v NAROČILO."]
+                      if len(parsed["drawings"]) > 1 else []),
+                   "title": {"drawing_no": parsed["drawings"][0]["drawing_no"], "drawing_name": parsed["drawings"][0]["name"]}
+                   if len(parsed["drawings"]) == 1 else {}}
+            return res
+        for d in parsed["drawings"]:
+            propose(d["lines"], matcher, repo.groups)
+            ex = repo.artikel_by_drawing(d["drawing_no"])
+            d["exists_id"] = ex["id"] if ex else None
+        return {"kind": "legacy_order", "machine_name": parsed["machine_name"], "drawings": parsed["drawings"],
+                "machine_lines": propose(parsed["machine_lines"], matcher, repo.groups), "warnings": parsed["warnings"]}
+    sh = sheets[0]
+    if sheet:
+        sh = next((s for s in sheets if s[0] == sheet), sh)
+    else:  # sheet with the best header
+        sh = max(sheets, key=lambda s: max((_header_score(r)[0] for r in s[1][:40]), default=0))
+    rows = sh[1]
+    if len(sh) > 2:
+        title = sh[2] or {}
+    header_i, mapping = detect_header(rows)
+    if header_i is None:
+        header_i, mapping = 0, {}
+    headers = rows[header_i] if rows else []
+    sig = signature(headers)
+    prof = load_profile(db, sig) if headers else None
+    if mapping_override is not None:
+        mapping = {int(k): v for k, v in mapping_override.items() if v}
+    elif prof:
+        mapping = prof
+    lines = table_to_lines(rows, header_i, mapping) if mapping else []
+    if purpose == "artikel":
+        lines = propose([l for l in lines if l["naziv_raw"]], matcher, repo.groups)
+    else:
+        for l in lines:
+            a = repo.artikel_by_no(l["artikel_no"]) if l.get("artikel_no") else None
+            if not a and l.get("drawing_no"):
+                a = repo.artikel_by_drawing(l["drawing_no"])
+            if not l.get("drawing_no") and l.get("naziv_raw") and not a:
+                l["drawing_no"] = ""
+            l["name"] = l.get("naziv_raw", "")
+            l["artikel"] = {"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"]} if a else None
+            l.pop("cells", None)
+    return {"kind": "table", "sheet": sh[0], "sheets": [s[0] for s in sheets], "headers": headers,
+            "mapping": {str(k): v for k, v in mapping.items()}, "profile_used": bool(prof) and mapping_override is None,
+            "signature": sig, "lines": lines, "warnings": [] if mapping else
+            ["Glave tabele nisem prepoznal – določi stolpce ročno."], "title": title,
+            "fields": FIELD_LABELS}

@@ -1,0 +1,37 @@
+# These are small add-on libraries for Python, which the Kosovnice app uses internally.
+# They go only on the server, and only once. Users' computers need nothing except a browser.
+#
+# On the server, after Python is installed, IT runs this once in the app folder:
+#
+#     py -3 -m pip install -r requirements.txt
+#
+# That downloads them into Python. No separate installers, no icons, nothing else to set up.
+#
+# What each one does in the app:
+#
+#   Library      What it's for                                             Needed?
+#   openpyxl     reading and writing .xlsx (export, import of Excel BOMs)  yes
+#   pdfplumber   reading tables from PDF drawings                          recommended
+#   pyodbc       connecting to SQL Server                                  only with SQL Server – it is in requirements-sqlserver.txt
+#   xlrd         reading old .xls files (the old kosovnice)                only for .xls; needed for the bulk import of old files
+#   ezdxf        drawing DWG/DXF sheets for printing an order's drawings  only for printing drawings (needs numpy – use a normal
+#                Python 3.12/3.13 on the server, not the experimental '3.15t' build)
+#
+# SQL Server only (not needed at home or with the SQLite file):
+#
+#     py -3 -m pip install -r requirements-sqlserver.txt
+#
+# The things that are separate programs, also only on the server:
+#   - Python itself.
+#   - ODBC Driver 18 for SQL Server, which pyodbc needs to reach the SQL Server.
+#     It's a Microsoft installer and is often already there on a machine that runs SQL Server.
+#   - ODA File Converter, only for importing DWG.
+#   - LibreOffice, only if you want .ods export.
+#
+# The bulk import tool for the 50,000 old Excel files also runs on the server
+# (or any PC with Python and these libraries), not on users' computers.
+
+openpyxl>=3.1        # izvoz/uvoz .xlsx (obvezno)
+pdfplumber>=0.10     # uvoz PDF tabel (priporočeno)
+xlrd>=2.0            # stare .xls datoteke (neobvezno)
+ezdxf>=1.3           # tiskanje risb iz naročila (neobvezno)

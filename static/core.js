@@ -1,0 +1,745 @@
+/* Kosovnice – shared helpers, router, calculation, autocomplete. No libraries, no internet. */
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const UNIT = { A: "kg/m", B: "kg/m²", C: "kg/kos" };
+const QUNIT = { A: "m", B: "m²", C: "kos" };
+
+function fmt(n, d = 2) {
+  if (n === null || n === undefined || n === "" || isNaN(n)) return "";
+  return Number(n).toLocaleString("sl-SI", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+function fmtIn(n) {
+  if (n === null || n === undefined || n === "") return "";
+  return String(Math.round(n * 10000) / 10000).replace(".", ",");
+}
+function num(v) {
+  if (v === null || v === undefined) return null;
+  let s = String(v).trim().replace(/[\s\u00a0']/g, "");
+  if (s === "") return null;
+  // "1.250,5" (Slovene) and "1,250.5" (English): the last separator is the decimal one
+  if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else s = s.replace(",", ".");
+  const n = Number(s);
+  return isNaN(n) ? null : n;
+}
+function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } }
+function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
+// ------------------------------------------------------------ personal preferences (this computer only)
+const PREFS = {
+  get() {
+    return { theme: lsGet("kos_theme", "light"), density: lsGet("kos_density", "normal"), fs: lsGet("kos_fs", "normal"),
+      ident: lsGet("kos_ident", "1"), start: lsGet("kos_start", "artikel") };
+  },
+  set(k, v) { lsSet({ theme: "kos_theme", density: "kos_density", fs: "kos_fs", ident: "kos_ident", start: "kos_start" }[k], v); PREFS.apply(); },
+  apply() {
+    const p = PREFS.get(), d = document.documentElement;
+    const dark = p.theme === "dark" || (p.theme === "auto" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+    d.dataset.theme = dark ? "dark" : "light";
+    d.dataset.density = p.density;
+    d.dataset.fs = p.fs;
+  },
+};
+PREFS.apply();
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { PREFS.apply(); }); } catch { /* old browser */ }
+// columns of the "Poraba materiala" table (screen and print) – Nastavitve → Osebno
+const PCOLS = [["mat", "Mat."], ["ident", "IDENT"], ["net", "Neto kg"], ["gross", "Bruto kg"], ["qty", "Za nabavo (m / m² / kos)"], ["buy", "Kupiti (cele palice / table)"], ["stock", "Zaloga (SAOP)"]];
+const pcols = () => new Set(lsGet("kos_pcols", "mat,ident,net,gross,qty,buy,stock").split(",").filter(Boolean));
+const stockCell = (m) => (m.stock != null ? fmt(m.stock, 2) : `<span class="muted" title="Zaloga iz SAOP – prikaže se, ko bo povezava s SAOP narejena">—</span>`);
+const isDark = () => document.documentElement.dataset.theme === "dark";
+
+// material colour chips: pale background + dark text (light theme), dark background + light text (dark theme)
+function mix(hex, to, a) {
+  const h = (hex || "").replace("#", "");
+  if (h.length !== 6) return "";
+  const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).map((v, k) => Math.round(v + (to[k] - v) * a));
+  return `rgb(${c.join(",")})`;
+}
+function tint(hex, a = 0.85) { return isDark() ? mix(hex, [27, 34, 42], 0.62) : mix(hex, [255, 255, 255], a); }
+function shade(hex, a = 0.45) { return isDark() ? mix(hex, [255, 255, 255], 0.55) : mix(hex, [0, 0, 0], a); }
+function matChip(text, color) {
+  if (!text) return "";
+  const st = color ? `background:${tint(color)};color:${shade(color)}` : "";
+  return `<span class="matchip" style="${st}">${esc(text)}</span>`;
+}
+
+// ------------------------------------------------------------ API
+const App = {
+  routes: [],
+  leaveGuard: null,
+  meta: null,
+  user() { return lsGet("kos_user", ""); },
+  async api(method, url, body, opts = {}) {
+    const headers = { "X-User": encodeURIComponent(App.user()) };
+    if (App.adminPw) headers["X-Admin"] = encodeURIComponent(App.adminPw);
+    if (opts.unlock) headers["X-Unlock"] = "1";
+    let payload = body;
+    if (body === null) body = undefined;
+    if (body !== undefined && !(body instanceof Blob) && !(body instanceof ArrayBuffer)) {
+      headers["Content-Type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+    let r;
+    try { r = await fetch(url, { method, headers, body: payload }); }
+    catch (e) {
+      const msg = "Strežnik ni dosegljiv. Preveri povezavo in poskusi znova.";
+      if (!opts.quiet) toast(msg, true);
+      throw Object.assign(new Error(msg), { status: 0 });
+    }
+    const ct = r.headers.get("Content-Type") || "";
+    const data = ct.includes("json") ? await r.json() : await r.blob();
+    if (!r.ok && r.status === 403 && data && data.need_password && !opts.retried) {
+      const pw = await askPassword(data.error);
+      if (pw !== null) { App.adminPw = pw; return App.api(method, url, body, { ...opts, retried: true }); }
+    }
+    if (!r.ok) {
+      const msg = (data && data.error) || `Napaka ${r.status}`;
+      if (!opts.quiet) toast(msg, true);
+      throw Object.assign(new Error(msg), { status: r.status });
+    }
+    return data;
+  },
+  route(pattern, fn) { App.routes.push([pattern, fn]); },
+  go(hash) { location.hash = hash; },
+  company: null,
+  adminPw: "",
+  async refreshMeta() {
+    [App.meta, App.company] = await Promise.all([App.api("GET", "/api/meta"), App.api("GET", "/api/company")]);
+    const b = $("#probBadge");
+    b.hidden = !App.meta.problems;
+    b.textContent = App.meta.problems;
+    return App.meta;
+  },
+  groupOf(name) {
+    const n = String(name || "").toUpperCase().replace(/\s+/g, " ").trim();
+    let best = null;
+    for (const g of (App.meta && App.meta.groups) || []) {
+      const s = (g.suffix || "").toUpperCase();
+      if (!s) continue;
+      const hit = s.startsWith("-") ? (n.endsWith(s) || n.endsWith(" " + s.slice(1))) : (n.endsWith(" " + s) || n.endsWith("-" + s));
+      if (hit && (!best || s.length > best.suffix.length)) best = g;
+    }
+    return best || ((App.meta && App.meta.groups) || []).find((g) => g.is_default) || null;
+  },
+  start() {
+    $("#btnUser").onclick = () => (location.hash = "#/nastavitve");
+    renderUser();
+    if (!App.user()) setTimeout(() => { const u = prompt("Dobrodošel! Vpiši svoje ime:"); if (u) { lsSet("kos_user", u.trim()); renderUser(); } }, 300);
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("beforeunload", (e) => {
+      if ((App.leaveGuard && !App.leaveGuard(true)) || Docs.anyDirty()) { e.preventDefault(); e.returnValue = ""; }
+    });
+    Docs.load();
+    const nav = $("#doctabs");
+    nav.addEventListener("wheel", (e) => { if (nav.scrollWidth > nav.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); nav.scrollLeft += e.deltaY; } }, { passive: false });
+    nav.addEventListener("scroll", () => Docs.overflow());
+    window.addEventListener("resize", () => { const on = $("#doctabs a.on"); if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" }); Docs.overflow(); });
+    document.addEventListener("click", (e) => { const l = $("#docmore_l"); if (l && !l.hidden && !e.target.closest("#docmore")) l.hidden = true; });
+    App.refreshMeta().then(dispatch);
+  },
+};
+let lastHash = location.hash;
+function onHash() {
+  if (App.leaveGuard && !App.leaveGuard()) { history.replaceState(null, "", lastHash); return; }
+  lastHash = location.hash;
+  dispatch();
+}
+async function dispatch() {
+  App.leaveGuard = null;
+  App.nav = (App.nav || 0) + 1;          // routes that load data check this after every await
+  hideAC();
+  Docs.stashActive();                     // the open artikel/order keeps its unsaved state in its tab
+  const h = location.hash.replace(/^#/, "") || "/" + PREFS.get().start;
+  if (h === "/") { location.hash = "#/artikel"; return; }
+  const top = h.split("/")[1];
+  const isDoc = /^\/(artikel|narocilo)\/./.test(h);
+  $$(".maintabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === top && !isDoc));
+  Docs.render();
+  const g = $("#btnGear"); if (g) g.classList.toggle("on", top === "nastavitve");
+  document.body.classList.toggle("printmode", top === "tisk");
+  for (const [rx, fn] of App.routes) {
+    const m = h.match(rx);
+    if (m) {
+      window.scrollTo(0, 0);
+      try { return await fn(...m.slice(1)); }
+      catch (e) {
+        // a page that could not load (deleted artikel, server down …) shows a message instead of staying blank
+        const v = $("#view");
+        if (v) v.innerHTML = `<div class="empty-r"><b>Strani ni mogoče odpreti</b>${esc(e.message || String(e))} · <a href="#/artikel">Nazaj</a></div>`;
+        return;
+      }
+    }
+  }
+  location.hash = "#/artikel";
+}
+function setHashSilently(h) { history.replaceState(null, "", h); lastHash = location.hash; }
+
+function renderUser() { $("#btnUser").textContent = App.user() || "Vpiši ime"; }
+function userMenu() {
+  modal(`<h2>Uporabnik in nastavitve</h2>
+    <div class="form2">
+      <label class="fl lc w2">Tvoje ime (shrani se ob spremembah)<input class="f" id="u_name" value="${esc(App.user())}"></label>
+      <label class="fl lc w2">Najvišji IDENT, ki je že v SAOP (predlogi gredo od tu naprej)<input class="f mono" id="u_floor" value="${esc((App.meta && App.meta.ident_floor) || "")}" placeholder="npr. 04500"></label>
+      <div class="w2 small muted">Baza: ${esc((App.meta && App.meta.dialect) === "mssql" ? "SQL Server" : "SQLite datoteka")}${(App.meta && App.meta.dialect) !== "mssql" ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}</div>
+    </div>
+    <div class="mactions"><button class="btn" data-close>Prekliči</button><button class="btn primary" id="u_ok">Shrani</button></div>`,
+  (box, close) => {
+    $("#u_ok", box).onclick = async () => {
+      lsSet("kos_user", $("#u_name", box).value.trim());
+      renderUser();
+      await App.api("PUT", "/api/settings", { ident_floor: $("#u_floor", box).value });
+      await App.refreshMeta();
+      close();
+      toast("Shranjeno.");
+    };
+  });
+}
+
+let toastT;
+function toast(msg, err = false) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "on" + (err ? " err" : "");
+  clearTimeout(toastT);
+  toastT = setTimeout(() => (t.className = ""), err ? 6000 : 2400);
+}
+
+function modal(html, onMount) {
+  const m = $("#modal");
+  $(".modal-box", m).innerHTML = html;
+  m.hidden = false;
+  const close = () => { m.hidden = true; document.removeEventListener("keydown", onKey); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  m.onmousedown = (e) => { if (e.target === m) close(); };
+  $$("[data-close]", m).forEach((b) => (b.onclick = close));
+  if (onMount) onMount($(".modal-box", m), close);
+  const first = $("input:not([type=checkbox]),select,textarea", m);
+  if (first) first.focus();
+  return close;
+}
+
+function download(url) {
+  const a = document.createElement("a");
+  a.href = url;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// ------------------------------------------------------------ calculation (same as kos/calc.py)
+function evalFormula(text) {
+  let s = String(text ?? "").trim();
+  if (!s) return null;
+  if (s[0] === "=") s = s.slice(1);
+  const toks = [];
+  const rx = /\s*(?:(\d+(?:[.,]\d+)?)|([+\-*/()xX×]))/y;
+  let pos = 0;
+  while (pos < s.length) {
+    rx.lastIndex = pos;
+    const m = rx.exec(s);
+    if (!m) { if (!s.slice(pos).trim()) break; throw new Error("Neznan znak »" + s.slice(pos).trim()[0] + "«"); }
+    if (m[1]) toks.push(["n", parseFloat(m[1].replace(",", "."))]);
+    else toks.push(["o", "xX×".includes(m[2]) ? "*" : m[2]]);
+    pos = rx.lastIndex;
+  }
+  toks.push(["end"]);
+  let i = 0;
+  const peek = () => toks[i], take = () => toks[i++];
+  const is = (t, o) => t[0] === "o" && t[1] === o;
+  function expr() { let v = term(); while (is(peek(), "+") || is(peek(), "-")) { const o = take()[1]; const r = term(); v = o === "+" ? v + r : v - r; } return v; }
+  function term() { let v = factor(); while (is(peek(), "*") || is(peek(), "/")) { const o = take()[1]; const r = factor(); if (o === "/" && r === 0) throw new Error("Deljenje z 0"); v = o === "*" ? v * r : v / r; } return v; }
+  function factor() {
+    const t = take();
+    if (is(t, "-")) return -factor();
+    if (is(t, "+")) return factor();
+    if (t[0] === "n") return t[1];
+    if (is(t, "(")) { const v = expr(); if (!is(take(), ")")) throw new Error("Manjka zaklepaj »)«"); return v; }
+    throw new Error("Nepopolna formula");
+  }
+  const v = expr();
+  if (peek()[0] !== "end") throw new Error("Odvečen znak v formuli");
+  return v;
+}
+
+function lineMass(ln, mult = 1) {
+  if (ln.kind === "sub") {
+    const c = ln.child || {};
+    const q = (ln.qty || 0) * mult;
+    return { net: q * (c.net || 0), gross: q * (c.gross || 0) };
+  }
+  const m = ln.material || { unit_mass: ln.unit_mass || 0, calc: ln.calc || "C", scrap: 0 };
+  const q = (ln.qty || 0) * mult, um = m.unit_mass || 0, s = m.scrap || 0, corr = ln.corr || 0;
+  let net, gross;
+  if (m.calc === "A") { const L = ln.length || 0; net = q * um * (L - corr) / 1000; gross = q * um * L * (1 + s) / 1000; }
+  else if (m.calc === "B") {
+    const area = ln.d_out ? Math.PI / 4 * (ln.d_out ** 2 - (ln.d_in || 0) ** 2) : (ln.length || 0) * (ln.width || 0);
+    net = q * um * (area - corr) / 1e6; gross = net * (1 + s);
+    if (q) gross = wholeSheetGross(ln, m, gross / q, net / q).gross * q;
+  } else { net = q * um; gross = net * (1 + s); }
+  return { net, gross };
+}
+// same rule as kos/calc.py: woven mesh is bought in whole sheets (Nastavitve → Posebna pravila)
+function wholeSheetRule(m) {
+  const cat = String((m && m.category) || "").trim().toLowerCase();
+  if (!cat || !m || m.calc !== "B") return null;
+  const ws = App.company && App.company.rules && App.company.rules.whole_sheet;
+  const rules = ws && ws.on ? ws.items || [] : [];
+  return rules.find((r) => String(r.category || "").trim().toLowerCase() === cat && r.w > 0 && r.h > 0) || null;
+}
+function wholeSheetGross(ln, m, grossPiece, netPiece = 0) {
+  const r = wholeSheetRule(m);
+  if (!r) return { gross: grossPiece, on: false };
+  const sheet = r.w * r.h, a = ln.d_out ? ln.d_out ** 2 : (ln.length || 0) * (ln.width || 0);
+  if (a <= 0 || a > sheet) return { gross: grossPiece, on: false };
+  const full = (m.unit_mass || 0) * sheet / 1e6;
+  if (a > sheet * (r.over || 0) / 100 || grossPiece > full) { const g = Math.max(full, netPiece || 0); return { gross: g, on: Math.abs(g - grossPiece) > 1e-12 }; }
+  return { gross: grossPiece, on: false };
+}
+
+// ------------------------------------------------------------ autocomplete
+const AC = { input: null, items: [], sel: 0, seq: 0, opts: null, timer: null };
+function hideAC() { const a = $("#ac"); if (a) a.hidden = true; AC.items = []; AC.input = null; }
+function acAttach(input, opts) {
+  input.setAttribute("autocomplete", "off");
+  input.addEventListener("input", () => acQuery(input, opts));
+  input.addEventListener("keydown", (e) => {
+    if ($("#ac").hidden || AC.input !== input) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); acMove(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); acMove(-1); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); hideAC(); opts.onCancel && opts.onCancel("esc"); }
+    else if ((e.key === "Enter" || e.key === "Tab") && AC.items.length) { e.preventDefault(); e.stopImmediatePropagation(); acPick(AC.sel); }
+  }, true);
+  input.addEventListener("blur", () => setTimeout(() => { if (AC.input === input && !AC.picking) { hideAC(); if (input.isConnected) opts.onCancel && opts.onCancel("blur"); } }, 160));
+}
+function acQuery(input, opts, now = false) {
+  clearTimeout(AC.timer);
+  AC.timer = setTimeout(async () => {
+    const q = input.value.trim();
+    if (!q) { hideAC(); return; }
+    const seq = ++AC.seq;
+    const items = await opts.source(q);
+    if (seq !== AC.seq || document.activeElement !== input) return;
+    AC.input = input; AC.opts = opts; AC.items = items; AC.sel = 0;
+    const box = $("#ac");
+    let html = "", lastG = null;
+    items.forEach((it, k) => {
+      if (it.group && it.group !== lastG) { html += `<div class="grp">${esc(it.group)}</div>`; lastG = it.group; }
+      html += it.add ? `<div class="add" data-k="${k}">${it.html}</div>` : `<div class="it" data-k="${k}">${it.html}</div>`;
+    });
+    if (!items.length) html = `<div class="add" style="cursor:default;color:var(--ink-3)">Ni zadetkov.</div>`;
+    box.innerHTML = html;
+    box.hidden = false;
+    placeAC(input);
+    $$("[data-k]", box).forEach((el) => {
+      el.onmousedown = (e) => { e.preventDefault(); AC.picking = true; acPick(Number(el.dataset.k)); AC.picking = false; };
+    });
+    acMove(0);
+  }, now ? 0 : 110);
+}
+function acMove(d) {
+  if (!AC.items.length) return;
+  AC.sel = Math.max(0, Math.min(AC.items.length - 1, AC.sel + d));
+  $$("#ac [data-k]").forEach((el) => el.classList.toggle("sel", Number(el.dataset.k) === AC.sel));
+  const s = $("#ac .sel");
+  if (s) s.scrollIntoView({ block: "nearest" });
+}
+function acPick(k) {
+  const it = AC.items[k], opts = AC.opts, input = AC.input;
+  hideAC();
+  if (it && opts) opts.onPick(it, input);
+}
+// the list opens below the field, or above it when the field is near the bottom of the screen (last BOM rows)
+function placeAC(input) {
+  const box = $("#ac"), rc = input.getBoundingClientRect();
+  box.style.maxHeight = "";
+  const h = Math.min(box.scrollHeight, 380), below = window.innerHeight - rc.bottom - 8, above = rc.top - 8;
+  box.style.left = Math.max(4, Math.min(rc.left, window.innerWidth - box.offsetWidth - 8)) + window.scrollX + "px";
+  if (h > below && above > below) {
+    const hh = Math.min(h, above);
+    box.style.maxHeight = hh + "px";
+    box.style.top = rc.top + window.scrollY - hh - 2 + "px";
+  } else {
+    if (h > below) box.style.maxHeight = Math.max(120, below) + "px";
+    box.style.top = rc.bottom + window.scrollY + 2 + "px";
+  }
+}
+window.addEventListener("scroll", (e) => { if (!$("#ac").hidden && AC.input && !(e.target && e.target.id === "ac")) placeAC(AC.input); }, true);
+window.addEventListener("resize", () => { if (!$("#ac").hidden && AC.input) placeAC(AC.input); });
+
+function materialItemHtml(m) {
+  return `<span class="sw" style="background:${m.color || "transparent"}"></span>
+    <span class="nm">${esc(m.name)}</span>${m.mat_short ? matChip(m.mat_short, m.color) : ""}
+    <span class="meta">${m.alt ? `<span class="mono">${esc(m.alt)}</span> · ` : ""}${m.ident ? "IDENT " + esc(m.ident) : "brez IDENT"} · ${esc(m.category || "")}</span>
+    <span class="um">${fmt(m.unit_mass, 3)} ${UNIT[m.calc]}</span>`;
+}
+
+// ------------------------------------------------------------ new / edit material dialog (used from grid and MATERIALI)
+async function materialDialog(prefillName, onSaved) {
+  const p = await App.api("GET", "/api/materials/propose?name=" + encodeURIComponent(prefillName || ""));
+  modal(`<h2>Nov material</h2>
+    <div class="form2">
+      <label class="fl lc w2">Naziv *<input class="f mono" name="name" value="${esc(p.name)}"></label>
+      <div class="w2 small" id="nm_info"></div>
+      <label class="fl lc">IDENT (šifra v SAOP)<span style="display:flex;gap:6px"><input class="f mono" name="ident" style="flex:1" placeholder="lahko kasneje"><button class="btn sm" type="button" id="nm_sug">Predlagaj</button></span></label>
+      <label class="fl lc">Mat. (za prikaz)<input class="f" name="mat_short" value="${esc(p.mat_short)}"></label>
+      <label class="fl lc">Masa na enoto *<input class="f num" name="unit_mass" value="${fmtIn(p.unit_mass)}"></label>
+      <label class="fl lc">Izračun<select class="f" name="calc">${["A", "B", "C"].map((c) => `<option value="${c}" ${p.calc === c ? "selected" : ""}>${c} — ${{ A: "po dolžini (kg/m)", B: "po površini (kg/m²)", C: "po kosu (kg/kos)" }[c]}</option>`).join("")}</select></label>
+      <label class="fl lc">Izmet / škart [%]<input class="f num" name="scrap" value="${fmtIn(p.scrap * 100)}"></label>
+      <label class="fl lc">Kategorija<input class="f" name="category" value="${esc(p.category)}" list="catlist"><datalist id="catlist">${((App.meta && App.meta.categories) || []).map((c) => `<option>${esc(c)}</option>`).join("")}</datalist></label>
+      <label class="fl lc" style="flex-direction:row;align-items:center;gap:8px;grid-column:1/-1"><input type="checkbox" name="sap_pending" checked> še ni v SAOP (opomnik v Opozorilih, dokler ga ne ustvariš v SAOP)</label>
+    </div>
+    <div class="mactions"><button class="btn" data-close>Prekliči</button><button class="btn primary" id="nm_ok">Shrani material</button></div>`,
+  (box, close) => {
+    const f = (n) => $(`[name="${n}"]`, box);
+    const info = async () => {
+      const q = await App.api("GET", "/api/materials/propose?name=" + encodeURIComponent(f("name").value));
+      const typed = f("name").value.trim().toUpperCase().replace(/\s+/g, " ");
+      $("#nm_info", box).innerHTML = (q.name && q.name !== typed ? `naziv po naših pravilih: <a href="#" id="nm_use" class="mono"><b>${esc(q.name)}</b></a> (klikni za uporabo) · ` : "") + `${q.color ? `<span class="matchip" style="background:${tint(q.color)};color:${shade(q.color)}">${esc(q.group)}</span>` : `<span class="matchip">${esc(q.group || "")}</span>`}
+        ${q.unit_mass ? ` · izračunana masa <b>${fmt(q.unit_mass, 3)} ${UNIT[q.calc]}</b>${q.exact ? "" : " (približno – preveri v tabeli dobavitelja)"}` : " · maso vpiši iz tabele dobavitelja"}
+        ${q.exists.length ? ` · <span class="badge bad">naziv že obstaja (${q.exists.length}×)</span>` : ""}`;
+      const u = $("#nm_use", box);
+      if (u) u.onclick = (e) => { e.preventDefault(); f("name").value = q.name; f("name").dispatchEvent(new Event("input")); };
+      return q;
+    };
+    // fields the user has typed into are theirs: a new proposal for the name fills only the untouched ones
+    const touched = new Set();
+    ["unit_mass", "calc", "category", "scrap", "mat_short"].forEach((n) => { f(n).addEventListener("input", () => touched.add(n)); f(n).addEventListener("change", () => touched.add(n)); });
+    const put = (n, v) => { if (!touched.has(n)) f(n).value = v; };
+    let t, seq = 0;
+    const refill = async () => {
+      const my = ++seq;
+      const q = await info();
+      if (my !== seq) return;              // an older answer arriving late
+      if (q.unit_mass) put("unit_mass", fmtIn(q.unit_mass));
+      put("calc", q.calc);
+      put("category", q.category);
+      put("scrap", fmtIn(q.scrap * 100));
+      put("mat_short", q.mat_short);
+    };
+    f("name").addEventListener("input", () => { clearTimeout(t); t = setTimeout(refill, 250); });
+    info();
+    $("#nm_sug", box).onclick = async () => { f("ident").value = (await App.api("POST", "/api/materials/suggest-ident")).ident; f("sap_pending").checked = true; };
+    $("#nm_ok", box).onclick = async () => {
+      const body = { name: f("name").value, ident: f("ident").value, mat_short: f("mat_short").value, unit_mass: num(f("unit_mass").value),
+        calc: f("calc").value, scrap: (num(f("scrap").value) || 0) / 100, category: f("category").value, sap_pending: f("sap_pending").checked ? 1 : 0 };
+      const btn = $("#nm_ok", box);
+      if (btn.disabled) return;
+      btn.disabled = true;                 // a double click must not add the material twice
+      let m;
+      try { m = await App.api("POST", "/api/materials", body); } catch { btn.disabled = false; return; }
+      close();
+      toast("Material dodan: " + m.name);
+      App.refreshMeta();
+      onSaved && onSaved(m);
+    };
+  });
+}
+
+// generic dropdown (Uvoz ▾)
+function closeDropdowns(except) { $$(".ddp").forEach((p) => { if (p !== except) p.hidden = true; }); }
+document.addEventListener("mousedown", (e) => { if (!e.target.closest(".dd")) closeDropdowns(); });
+
+// password for company settings (asked once, kept until the page is closed)
+function askPassword(reason) {
+  return new Promise((resolve) => {
+    let done = false;
+    const close = modal(`<h2>Geslo za skupne nastavitve</h2>
+      <p class="small muted" style="margin-top:0">${esc(reason || "")}</p>
+      <label class="fl lc">Geslo<input class="f" type="password" id="pw_in" autocomplete="current-password"></label>
+      <div class="mactions"><button class="btn" data-close>Prekliči</button><button class="btn primary" id="pw_ok">Potrdi</button></div>`,
+    (box, cl) => {
+      const ok = () => { done = true; cl(); resolve($("#pw_in", box).value); };
+      $("#pw_ok", box).onclick = ok;
+      $("#pw_in", box).onkeydown = (e) => { if (e.key === "Enter") ok(); };
+    });
+    const m = $("#modal");
+    const obs = new MutationObserver(() => { if (m.hidden) { obs.disconnect(); if (!done) resolve(null); } });
+    obs.observe(m, { attributes: true, attributeFilter: ["hidden"] });
+  });
+}
+
+// purchase rounding from company settings: whole bars / sheets
+function purchaseRound(m) {
+  const rules = (App.company && App.company.calc.rounding) || [];
+  const r = rules.find((x) => x.category === m.category);
+  if (!r) return "";
+  if (r.kind === "bar" && m.calc === "A" && r.length > 0) {
+    const n = Math.ceil((m.gross_qty - 1e-9) / r.length);
+    return `${n} × ${fmtIn(r.length)} m`;
+  }
+  if (r.kind === "sheet" && m.calc === "B" && r.w > 0 && r.h > 0) {
+    const area = (r.w * r.h) / 1e6, n = Math.ceil((m.gross_qty - 1e-9) / area);
+    return `≈ ${n} × ${r.w}×${r.h}`;
+  }
+  return "";
+}
+const kgDec = () => (App.company ? App.company.calc.kg_dec : 2);
+
+// personal export options (Nastavitve → Osebno → Izvoz), sent with every export
+const EXPORT_DEFAULTS = { fmt: "xlsx", sheets: "kos,odpis,opozorila", vals: "0", col: "1", date: "0" };
+function exportPrefs() {
+  const o = {};
+  for (const k of Object.keys(EXPORT_DEFAULTS)) o[k] = lsGet("kos_exp_" + k, EXPORT_DEFAULTS[k]);
+  return o;
+}
+function exportQuery() {
+  const o = exportPrefs();
+  return "&" + new URLSearchParams(o).toString();
+}
+
+// same rule as the server's file_name(): used for the PDF name when printing
+function fileName(pattern, values) {
+  let out = String(pattern || "").replace(/\{(\w+)\}/g, (_, k) => "\u0000" + String(values[k] || "").trim() + "\u0000");
+  out = out.replace(/[,;\-_ ]*\u0000\u0000/g, "").replace(/\u0000/g, "");
+  out = out.replace(/[\\/:*?"<>|\r\n\t]+/g, "-").replace(/\s+/g, " ").replace(/^[ ,;\-_.]+|[ ,;\-_.]+$/g, "");
+  return out.slice(0, 150) || "izvoz";
+}
+
+// soft lock: a deliberate action (small sum + confirm) before changing values that affect every kosovnica
+function softUnlock(reason) {
+  return new Promise((resolve) => {
+    const a = 11 + Math.floor(Math.random() * 68);           // 11 … 78
+    const b = 11 + Math.floor(Math.random() * (89 - a));   // result always under 100
+    let done = false;
+    modal(`<h2>🔒 Odkleni za urejanje</h2>
+      <p style="margin-top:0">${esc(reason || "")}</p>
+      <label class="fl lc">Za potrditev izračunaj: <b style="font-size:18px">${a} + ${b} =</b>
+        <input class="f num" id="su_in" inputmode="numeric" autocomplete="off" style="width:100px"></label>
+      <div class="mactions"><button class="btn" data-close>Prekliči</button><button class="btn primary" id="su_ok">Potrdi</button></div>`,
+    (box, close) => {
+      const ok = () => {
+        if (num($("#su_in", box).value) !== a + b) { toast("Napačen rezultat – ostane zaklenjeno.", true); $("#su_in", box).select(); return; }
+        done = true; close(); resolve(true);
+      };
+      $("#su_ok", box).onclick = ok;
+      $("#su_in", box).onkeydown = (e) => { if (e.key === "Enter") ok(); };
+    });
+    const m = $("#modal");
+    const obs = new MutationObserver(() => { if (m.hidden) { obs.disconnect(); if (!done) resolve(false); } });
+    obs.observe(m, { attributes: true, attributeFilter: ["hidden"] });
+  });
+}
+
+// API errors are already shown as a toast; do not also leave them as uncaught errors in the console
+window.addEventListener("unhandledrejection", (e) => {
+  if (e.reason && typeof e.reason.status === "number") e.preventDefault();
+});
+
+// BOM / order panel fills the screen down to the bottom edge; only the table inside it scrolls,
+// so the header fields, the totals line and Shrani stay in view however long the list is
+function fitBom() {
+  $$(".pane-l.bom").forEach((el) => {
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const h = Math.max(320, window.innerHeight - top - 24) + "px";
+    el.style.maxHeight = h;
+    const r = el.parentElement && $(".pane-r", el.parentElement);   // the right panel ends at the same line
+    if (r) r.style.maxHeight = h;
+  });
+}
+window.addEventListener("resize", fitBom);
+(() => {
+  const start = () => { const v = $("#view"); if (!v) return; let t; new ResizeObserver(() => { clearTimeout(t); t = setTimeout(fitBom, 30); }).observe(v); fitBom(); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+})();
+
+// ------------------------------------------------------------ open documents
+// Every opened artikel and order gets its own tab next to ARTIKEL / NAROČILO (labelled with the drawing or
+// order number). Switching tabs keeps unsaved work: the editor's state is put aside and brought back.
+// The editors register hooks: stash() → state, info() → {label, title, dirty}.
+const Docs = {
+  list: [], active: null, seq: 0, MAX: 15, hooks: {},
+  key: (kind, id) => kind + ":" + id,
+  find(key) { return Docs.list.find((d) => d.key === key); },
+  activeDoc() { return Docs.active ? Docs.find(Docs.active) : null; },
+  // called by the editor's route: returns the doc (with any state put aside earlier)
+  open(kind, id) {
+    const key = Docs.key(kind, id);
+    let d = Docs.find(key);
+    if (!d) {
+      d = { key, kind, id: String(id), label: "", title: "", dirty: false, state: null };
+      Docs.list.push(d);
+      // too many tabs: the oldest one without unsaved work closes by itself
+      while (Docs.list.length > Docs.MAX) {
+        const old = Docs.list.find((x) => x !== d && !x.dirty);
+        if (!old) break;
+        Docs.list.splice(Docs.list.indexOf(old), 1);
+      }
+    }
+    d.state = null;                       // the editor now holds it; a later switch stashes it anew
+    Docs.active = key;
+    return d;
+  },
+  newId(kind) {
+    let id;
+    do id = "new-" + (++Docs.seq); while (Docs.find(Docs.key(kind, id)));
+    return id;
+  },
+  stashActive() {
+    const d = Docs.activeDoc();
+    if (!d) return;
+    const h = Docs.hooks[d.kind];
+    if (h) { if (h.beforeStash) h.beforeStash(); d.state = h.stash(); Object.assign(d, h.info()); }
+    Docs.active = null;
+  },
+  // the editor saved a new document: its tab now belongs to the real id
+  // returns this document's tab after the change (null if it was dropped in favour of another tab)
+  rekey(kind, oldId, newId) {
+    const d = Docs.find(Docs.key(kind, oldId));
+    if (!d) return Docs.find(Docs.key(kind, newId)) || null;
+    const nk = Docs.key(kind, newId), other = Docs.find(nk);
+    if (other && other !== d) {
+      // the new kosovnica went into an artikel that is open in another tab (e.g. the empty one from an order)
+      if (other.dirty && !confirm(`${other.label || "Artikel"} je odprt tudi v drugem zavihku z neshranjenimi spremembami. Zaprem tisti zavihek in spremembe zavržem?\n\nPrekliči = obdrži tisti zavihek (ob shranjevanju te bo opozoril, da se je artikel medtem spremenil).`)) {
+        Docs.list.splice(Docs.list.indexOf(d), 1);
+        if (Docs.active === d.key) { Docs.active = null; setTimeout(dispatch, 0); }
+        Docs.save();
+        return null;
+      }
+      Docs.list.splice(Docs.list.indexOf(other), 1);
+    }
+    d.key = nk; d.id = String(newId);
+    if (Docs.active === Docs.key(kind, oldId)) Docs.active = nk;
+    Docs.save();
+    return d;
+  },
+  close(key, force) {
+    const d = Docs.find(key);
+    if (!d) return;
+    const live = Docs.active === key && Docs.hooks[d.kind] ? Docs.hooks[d.kind].info() : d;
+    if (!force && live.dirty && !confirm(`${live.label || "Dokument"} ima neshranjene spremembe. Zaprem zavihek in jih zavržem?`)) return;
+    const i = Docs.list.indexOf(d);
+    Docs.list.splice(i, 1);
+    Docs.save();
+    if (Docs.active === key) {
+      Docs.active = null;
+      const nb = Docs.list[i] || Docs.list[i - 1];
+      location.hash = nb ? `#/${nb.kind}/${nb.id}` : `#/${d.kind}`;
+    } else Docs.render();
+  },
+  anyDirty() {
+    return Docs.list.some((d) => (Docs.active === d.key && Docs.hooks[d.kind] ? Docs.hooks[d.kind].info().dirty : d.dirty));
+  },
+  // only saved documents are remembered for the next visit (unsaved new ones are warned about on closing the browser)
+  save() { lsSet("kos_docs", JSON.stringify(Docs.list.filter((d) => /^\d+$/.test(d.id)).map((d) => ({ kind: d.kind, id: d.id, label: d.label, title: d.title })))); },
+  load() {
+    try { Docs.list = (JSON.parse(lsGet("kos_docs", "[]")) || []).map((d) => ({ ...d, key: Docs.key(d.kind, d.id), dirty: false, state: null })); }
+    catch { Docs.list = []; }
+  },
+  _raf: 0,
+  refresh() { cancelAnimationFrame(Docs._raf); Docs._raf = requestAnimationFrame(Docs.render); },
+  render() {
+    const nav = $("#doctabs");
+    if (!nav) return;
+    const a = Docs.activeDoc();
+    if (a && Docs.hooks[a.kind]) Object.assign(a, Docs.hooks[a.kind].info());
+    nav.innerHTML = Docs.list.map((d) => `<a href="#/${d.kind}/${d.id}" class="${d.key === Docs.active ? "on" : ""} ${d.dirty ? "dirty" : ""}" title="${esc((d.kind === "artikel" ? "Artikel " : "Naročilo ") + (d.label || "") + (d.title ? " – " + d.title : "") + (d.dirty ? " · neshranjeno" : ""))}">
+        <span class="dk">${d.kind === "artikel" ? "A" : "N"}</span><span class="dl">${esc(d.label || (d.kind === "artikel" ? "Nov artikel" : "Novo naročilo"))}</span>${d.dirty ? '<span class="dd" aria-label="neshranjeno">●</span>' : ""}
+        <button type="button" class="dx" data-close="${esc(d.key)}" title="Zapri zavihek" aria-label="Zapri">×</button></a>`).join("");
+    $$("[data-close]", nav).forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); Docs.close(b.dataset.close); }));
+    $$("a", nav).forEach((x) => (x.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); Docs.close(x.querySelector("[data-close]").dataset.close); } }));
+    const on = $("a.on", nav);
+    if (on) on.scrollIntoView({ block: "nearest", inline: "nearest" });
+    Docs.overflow();
+    Docs.save();
+  },
+  // more tabs than fit: they shrink first, then the strip scrolls (mouse wheel works on it) and a
+  // "▾ all" button at the end lists every open tab, the hidden ones too
+  overflow() {
+    const nav = $("#doctabs"), more = $("#docmore"), btn = $("#docmore_b"), list = $("#docmore_l");
+    if (!nav || !more) return;
+    const r = nav.getBoundingClientRect();
+    const hidden = $$("a", nav).filter((a) => { const b = a.getBoundingClientRect(); return b.right > r.right + 1 || b.left < r.left - 1; }).length;
+    more.hidden = !hidden;
+    if (!hidden) { list.hidden = true; return; }
+    btn.textContent = `▾ vsi (${Docs.list.length})`;
+    btn.title = "Seznam vseh odprtih artiklov in naročil";
+    list.innerHTML = Docs.list.map((d) => `<a href="#/${d.kind}/${d.id}" class="${d.key === Docs.active ? "on" : ""}"><span class="dk">${d.kind === "artikel" ? "A" : "N"}</span>
+        <span class="dl">${esc(d.label || (d.kind === "artikel" ? "Nov artikel" : "Novo naročilo"))}</span><span class="dt">${esc(d.title || "")}</span>
+        ${d.dirty ? '<span class="dd" title="neshranjeno">●</span>' : ""}<button type="button" class="dx" data-close="${esc(d.key)}" title="Zapri">×</button></a>`).join("");
+    $$("[data-close]", list).forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); Docs.close(b.dataset.close); }));
+    $$("a", list).forEach((a) => a.addEventListener("click", () => (list.hidden = true)));
+    btn.onclick = (e) => { e.stopPropagation(); list.hidden = !list.hidden; };
+  },
+};
+
+// ------------------------------------------------------------ main menu (the KOSOVNICE logo)
+const ICONS = {
+  gear: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  print: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  info: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>',
+};
+const MainMenu = {
+  // what "Natisni" prints: the artikel / order in the active tab, as it is saved
+  printTarget() {
+    const d = Docs.activeDoc();
+    if (!d) return { why: "Odpri artikel ali naročilo." };
+    if (!/^\d+$/.test(d.id)) return { why: "Najprej shrani." };
+    const live = Docs.hooks[d.kind] ? Docs.hooks[d.kind].info() : d;
+    const count = d.kind === "artikel" ? (typeof ED !== "undefined" && ED.count) || 1 : (typeof Nar !== "undefined" && Nar.count) || 1;
+    return { d, label: live.label, dirty: live.dirty, count };
+  },
+  open() {
+    const m = $("#brandMenu"), b = $("#brandBtn");
+    const t = MainMenu.printTarget();
+    m.innerHTML = `
+      <a class="mi" role="menuitem" href="#/nastavitve" data-mm>${ICONS.gear} Nastavitve</a>
+      <button class="mi" role="menuitem" id="mm_print" ${t.d ? "" : "disabled"}>${ICONS.print} Natisni${t.d ? `<span class="sub">${t.d.kind === "artikel" ? "artikel" : "naročilo"} ${esc(t.label)}</span>` : ""}</button>
+      ${t.d ? (t.dirty ? `<div class="hint">Natisne se shranjena različica – neshranjene spremembe niso vključene.</div>` : "") : `<div class="hint">${esc(t.why)}</div>`}
+      <div class="sep"></div>
+      <button class="mi" role="menuitem" id="mm_about">${ICONS.info} O programu</button>`;
+    m.hidden = false;
+    b.setAttribute("aria-expanded", "true");
+    $$("[data-mm]", m).forEach((a) => (a.onclick = () => MainMenu.close()));
+    const p = $("#mm_print", m);
+    if (p) p.onclick = () => { MainMenu.close(); window.open(`#/tisk/${t.d.kind}/${t.d.id}/kos/${t.count}`, "_blank"); };
+    $("#mm_about", m).onclick = () => { MainMenu.close(); MainMenu.about(); };
+    const first = $(".mi:not(:disabled)", m); if (first) first.focus();
+  },
+  close() { const m = $("#brandMenu"); if (m) m.hidden = true; const b = $("#brandBtn"); if (b) b.setAttribute("aria-expanded", "false"); },
+  async about() {
+    try { App.meta = await App.api("GET", "/api/meta", undefined, { quiet: true }); } catch { /* show what we have */ }
+    const mt = App.meta || {}, c = App.company || {}, p = c.print || {};
+    modal(`<h2>O programu</h2>
+      <p style="margin:0 0 6px"><b>Kosovnice</b> – kosovnice iz tehničnih risb, naročila in baza materialov.</p>
+      <dl class="about">
+        <dt>Različica</dt><dd>${esc(mt.version || "—")}${mt.version_date ? ` · ${esc(mt.version_date)}` : ""}</dd>
+        <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
+        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"} · ${fmt(mt.artikli || 0, 0)} artiklov · ${fmt(mt.narocila || 0, 0)} naročil · ${fmt(mt.materials || 0, 0)} materialov</dd>
+        <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
+        <dt>Uvoz DWG</dt><dd>${mt.dwg ? "da (ODA File Converter)" : "ne – risbe shrani kot DXF"}</dd>
+        <dt>Izvoz .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>
+        <dt>Uporabnik</dt><dd>${esc(App.user() || "—")}</dd>
+      </dl>
+      <p class="small muted" style="margin:10px 0 0">V bazo SAOP program ne piše. Navodila za namestitev in uporabo so v datoteki README.md v mapi programa.</p>
+      <div class="mactions"><button class="btn primary" data-close>Zapri</button></div>`, () => {});
+  },
+};
+(() => {
+  const init = () => {
+    const b = $("#brandBtn");
+    if (!b) return;
+    b.onclick = (e) => { e.stopPropagation(); $("#brandMenu").hidden ? MainMenu.open() : MainMenu.close(); };
+    document.addEventListener("click", (e) => { if (!e.target.closest(".brandwrap")) MainMenu.close(); });
+    document.addEventListener("keydown", (e) => {
+      const m = $("#brandMenu");
+      if (!m || m.hidden) return;
+      if (e.key === "Escape") { MainMenu.close(); b.focus(); }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const it = $$(".mi:not(:disabled)", m), i = it.indexOf(document.activeElement);
+        it[(i + (e.key === "ArrowDown" ? 1 : -1) + it.length) % it.length].focus();
+      }
+    });
+    window.addEventListener("hashchange", () => MainMenu.close());
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
+
+// '1602-01-08ZR' -> '1602-01-08': ZR = mirrored part, made from the same drawing / DXF files (null when not a ZR number)
+function mirrorBase(dn) {
+  const m = String(dn || "").trim().match(/^(.*?\d[0-9A-Z]*?)[\s_\-]*ZR$/i);
+  return m ? m[1].replace(/^[\s_-]+|[\s_-]+$/g, "") : null;
+}

@@ -1,0 +1,10 @@
+# Only for running Kosovnice on SQL Server (config.ini → [db] mssql = ...).
+# Not needed with the SQLite file (home, testing, small team).
+#
+#     py -3 -m pip install -r requirements-sqlserver.txt
+#
+# pyodbc comes ready-made for normal Python 3.10–3.14 (64-bit) on Windows. On a brand-new Python version
+# it may have to be compiled and fail with "Microsoft Visual C++ 14.0 or greater is required" –
+# then use the newest normal (not "free-threaded") Python 3.13 or 3.14 on the server.
+# It also needs Microsoft's "ODBC Driver 18 for SQL Server" installed on the server.
+pyodbc>=5.0

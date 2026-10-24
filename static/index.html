@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="sl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kosovnice</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#1f3954">
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231f3954'/%3E%3Cpath d='M8 9h16M8 16h16M8 23h10' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="topbar">
+  <div class="brandwrap">
+    <button class="brand" id="brandBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Meni">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>
+      KOSOVNICE <span class="caret" aria-hidden="true">▾</span>
+    </button>
+    <div class="brandmenu" id="brandMenu" role="menu" hidden></div>
+  </div>
+  <nav class="maintabs" aria-label="Glavni zavihki">
+    <a href="#/artikel" data-tab="artikel">ARTIKEL</a>
+    <a href="#/narocilo" data-tab="narocilo">NAROČILO</a>
+    <a href="#/materiali" data-tab="materiali">MATERIALI <span class="tabbadge" id="probBadge" hidden></span></a>
+  </nav>
+  <div class="docwrap">
+    <nav class="doctabs" id="doctabs" aria-label="Odprti artikli in naročila"></nav>
+    <div class="docmore" id="docmore" hidden><button type="button" id="docmore_b" aria-haspopup="true" title="Vsi odprti zavihki"></button><div class="dml" id="docmore_l" hidden></div></div>
+  </div>
+  <button class="user" id="btnUser" type="button" title="Tvoje ime in nastavitve"></button>
+</header>
+<main id="view"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" class="modal" hidden><div class="modal-box" role="dialog" aria-modal="true"></div></div>
+<div id="ac" class="ac" hidden></div>
+<script src="/static/core.js"></script>
+<script src="/static/importer.js"></script>
+<script src="/static/artikel.js"></script>
+<script src="/static/narocilo.js"></script>
+<script src="/static/materiali.js"></script>
+<script src="/static/nastavitve.js"></script>
+<script src="/static/tisk.js"></script>
+<script>App.start();</script>
+</body>
+</html>

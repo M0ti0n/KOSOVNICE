@@ -1,0 +1,100 @@
+KOSOVNICE - INSTALLING ON A NEW TEST PC
+======================================
+
+1. INSTALL PYTHON
+-----------------
+1. Go to python.org -> Downloads -> Windows. Download the "Windows installer (64-bit)"
+   of the latest normal version (e.g. Python 3.13.x). Don't use the experimental
+   "free-threaded" build.
+2. Run the installer. FIRST tick "Add python.exe to PATH" at the bottom of the first
+   screen, then click "Install Now".
+3. Check it: Start -> type cmd -> Enter, then type:
+       py --version
+   It should print something like: Python 3.13.x
+
+
+2. INSTALL ODA FILE CONVERTER (needed for DWG)
+----------------------------------------------
+1. Go to opendesign.com/guestfiles/oda_file_converter, accept the licence and
+   download the Windows 64-bit version.
+2. Install it with all default settings; don't change the folder.
+
+
+3. COPY KOSOVNICE TO THE PC
+---------------------------
+1. Copy kosovnice.zip (from the download folder on GitHub) to the PC, e.g. to the Desktop.
+2. Right-click -> Extract All... -> Extract.
+   You get a folder "kosovnice", e.g. C:\Users\<name>\Desktop\kosovnice
+3. OPTIONAL, to keep your test data (materials, artikli, orders):
+   copy the file data\kosovnice.sqlite from the first PC into the same place
+   in the new folder. Without it, the new PC starts empty with the default
+   material base.
+
+
+4. INSTALL THE LIBRARIES (one time)
+-----------------------------------
+1. Open the "kosovnice" folder, click the address bar, type cmd and press Enter.
+   A black window opens in that folder.
+2. Run:
+       py -m pip install -r requirements.txt
+3. Wait until it ends with "Successfully installed ...".
+   Yellow "not on PATH" warnings are fine.
+
+
+5. START KOSOVNICE
+------------------
+1. In the same black window, run:
+       py server.py
+2. Leave the window open; closing it stops Kosovnice.
+3. Open a browser at:  http://localhost:8080   (no full stop at the end)
+4. Enter your name when asked.
+
+Next time: open the "kosovnice" folder -> address bar -> cmd -> py server.py
+
+
+6. CHECK THAT EVERYTHING IS FOUND
+---------------------------------
+Logo menu (top left) -> O programu: it should say DWG import is available.
+If it doesn't, ODA isn't installed in its default folder; restart Kosovnice after
+installing it.
+
+
+7. SET UP DRAWING PRINTING
+--------------------------
+1. Make or use a folder of orders, e.g.:
+       C:\TEST\NAROCILA\N26-0900 Test\RISBE\    <- Inventor DWG files here
+   A real network folder of orders works too, since Kosovnice runs as you.
+2. Logo menu -> Nastavitve -> Tiskanje -> Risbe naročila -> Mapa z naročili:
+   enter C:\TEST\NAROCILA and click Shrani.
+3. While you're there, check the A4 / A3 / Inventor-only ticks.
+
+
+8. TEST
+-------
+1. NAROČILO -> Novo, number N26-0900 (it must match the start of the folder name).
+   Add lines with the drawing numbers of the DWGs in RISBE, then Shrani.
+2. Tick the lines and press "Tiskaj risbe".
+   A new tab shows the overview with A3 / A4 next to each drawing.
+   The first time takes 1-3 seconds per drawing.
+3. Click "Predogled" to look at one, then "Natisni A3 ..." / "Natisni A4 ..."
+   -> print or "Save as PDF".
+4. Folder covers: in the order's "Sklopi" tab, tick sklopi and press "Tiskaj mape".
+
+
+OPTIONAL: APP ICON IN FIREFOX
+-----------------------------
+With Kosovnice open, click the web-app icon in the address bar -> install it,
+and it can be pinned to the taskbar.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+- "py is not recognized"
+      Python was installed without "Add python.exe to PATH".
+      Run the installer again -> Modify, or reinstall with the tick.
+- "Unable to connect" in the browser
+      The black window with "py server.py" isn't running.
+- "namesti paket ezdxf"
+      Step 4 didn't finish. Run it again and send the red text.
+- "V ... ni mape naročila"
+      The order number in Kosovnice doesn't match the start of the folder name.

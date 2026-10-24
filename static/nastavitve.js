@@ -1,0 +1,387 @@
+/* NASTAVITVE – personal (this computer) and company (shared) settings. */
+"use strict";
+
+const NS = { c: null, sec: lsGet("kos_ns_sec", "osebno"), dirty: false, calcOpen: false };
+const NS_SECTIONS = [
+  ["osebno", "Osebno", "samo na tem računalniku"],
+  ["tisk", "Tiskanje in imena datotek", "skupno"],
+  ["izracun", "Izračun", "skupno"],
+  ["pravila", "Posebna pravila", "skupno"],
+  ["zaloga", "Zaloga SAOP", "skupno · kasneje"],
+  ["sistem", "Sistem", "skupno"],
+];
+
+App.route(/^\/nastavitve$/, async () => {
+  await App.refreshMeta();
+  NS.c = JSON.parse(JSON.stringify(App.company));
+  NS.dirty = false;
+  NS.calcOpen = false;  // Izračun is locked every time the page is opened
+  App.leaveGuard = (silent) => !NS.dirty || (!silent && confirm("Neshranjene skupne nastavitve bodo izgubljene. Nadaljujem?"));
+  nsRender();
+});
+
+function nsRender() {
+  const sec = NS.sec, shared = sec !== "osebno";
+  $("#view").innerHTML = `
+  <div class="ns">
+    <nav class="ns-nav" aria-label="Razdelki nastavitev">
+      ${NS_SECTIONS.map(([k, l, h]) => `<a href="#" data-sec="${k}" class="${sec === k ? "on" : ""}">${l}<span>${h}</span></a>`).join("")}
+    </nav>
+    <section class="ns-body">
+      ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
+      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, sistem: nsSistem })[sec]()}</div>
+      ${shared && sec !== "sistem" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
+    </section>
+  </div>`;
+  $$(".ns-nav a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); NS.sec = a.dataset.sec; lsSet("kos_ns_sec", NS.sec); nsRender(); }));
+  if ($("#ns_save")) $("#ns_save").onclick = nsSave;
+  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, sistem: bindSistem })[sec]();
+}
+function nsTouch() { NS.dirty = true; const b = $("#ns_save"); if (b) b.classList.add("primary"); }
+async function nsSave() {
+  App.company = await App.api("PUT", "/api/company", NS.c, { unlock: NS.calcOpen });
+  NS.c = JSON.parse(JSON.stringify(App.company));
+  NS.dirty = false;
+  toast("Skupne nastavitve shranjene.");
+  nsRender();
+}
+const seg = (name, value, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(value) === String(v) ? "on" : ""}">${l}</button>`).join("")}</div>`;
+function bindSeg(name, cb) {
+  const el = $(`[data-seg="${name}"]`);
+  if (!el) return;
+  $$("button", el).forEach((b) => (b.onclick = () => { $$("button", el).forEach((x) => x.classList.toggle("on", x === b)); cb(b.dataset.v); }));
+}
+const row = (label, ctrl, help = "") => `<div class="ns-row"><div class="ns-l">${label}${help ? `<span>${help}</span>` : ""}</div><div class="ns-c">${ctrl}</div></div>`;
+
+// ================================================================ Osebno
+function nsOsebno() {
+  const p = PREFS.get(), e = exportPrefs(), sheets = e.sheets.split(",");
+  return `<h2>Osebno</h2>
+    ${row("Ime", `<input class="f" id="o_name" value="${esc(App.user())}" style="width:240px">`, "zapiše se v zgodovino sprememb")}
+    ${row("Videz", seg("theme", p.theme, [["light", "Svetla"], ["dark", "Temna"], ["auto", "Po sistemu"]]), "»po sistemu« sledi nastavitvi Windows")}
+    ${row("Gostota vrstic", seg("density", p.density, [["normal", "Običajna"], ["compact", "Kompaktna"]]), "kompaktna pokaže več pozicij na zaslonu")}
+    ${row("Velikost pisave", seg("fs", p.fs, [["normal", "Običajna"], ["large", "Večja"]]))}
+    ${row("Stolpec IDENT v kosovnici", seg("ident", p.ident, [["1", "Prikazan"], ["0", "Skrit"]]))}
+    ${row("Ob zagonu odpri", seg("start", p.start, [["artikel", "ARTIKEL"], ["narocilo", "NAROČILO"], ["materiali", "MATERIALI"]]))}
+    <h3>Poraba materiala</h3>
+    ${row("Stolpci", `<div class="ns-cks">${PCOLS.map(([k, l]) => `<label class="ns-ck"><input type="checkbox" data-pcol="${k}" ${pcols().has(k) ? "checked" : ""}> ${l}</label>`).join("")}</div>`,
+      "v zavihku »Poraba materiala« (artikel in naročilo) in na izpisu porabe · Naziv je vedno prikazan")}
+    <h3>Izvoz</h3>
+    ${row("Oblika datoteke", seg("exp_fmt", e.fmt, [["xlsx", ".xlsx"], ...(App.meta.ods ? [["ods", ".ods (LibreOffice)"]] : []), ["csv", ".csv"]]),
+      `.xlsx odpre Excel in LibreOffice${App.meta.ods ? "" : " · .ods ni na voljo (na strežniku ni LibreOffica)"} · .csv: samo kosovnica, brez formul`)}
+    ${row("Listi", `<div class="ns-cks">${["kos:KOSOVNICA", "odpis:ZA ODPIS MATERIALA", "opozorila:OPOZORILA"].map((x) => { const [k, l] = x.split(":"); return `<label class="ns-ck"><input type="checkbox" data-sheet="${k}" ${sheets.includes(k) ? "checked" : ""}> ${l}</label>`; }).join("")}</div>`, "velja za .xlsx / .ods")}
+    ${row("Vsebina", seg("exp_vals", e.vals, [["0", "Žive formule"], ["1", "Samo vrednosti"]]), "formule se preračunajo, če v Excelu spremeniš kos ali mero; vrednosti so primerne za pošiljanje dobavitelju")}
+    ${row("Barve materialov", seg("exp_col", e.col, [["1", "Da"], ["0", "Ne"]]))}
+    ${row("Datum v imenu datoteke", seg("exp_date", e.date, [["0", "Ne"], ["1", "Da"]]), "npr. BOBEN POGONSKI 1567-52-12, 522674 2026-10-09.xlsx")}
+    <p class="small muted">Osebne nastavitve se shranijo takoj in veljajo samo v tem brskalniku na tem računalniku.</p>`;
+}
+function bindOsebno() {
+  $("#o_name").oninput = (e) => { lsSet("kos_user", e.target.value.trim()); renderUser(); };
+  ["theme", "density", "fs", "ident", "start"].forEach((k) => bindSeg(k, (v) => PREFS.set(k, v)));
+  ["fmt", "vals", "col", "date"].forEach((k) => bindSeg("exp_" + k, (v) => lsSet("kos_exp_" + k, v)));
+  $$("[data-pcol]").forEach((c) => (c.onchange = () => lsSet("kos_pcols", $$("[data-pcol]").filter((x) => x.checked).map((x) => x.dataset.pcol).join(",") || "none")));
+  $$("[data-sheet]").forEach((c) => (c.onchange = () => {
+    const on = $$("[data-sheet]").filter((x) => x.checked).map((x) => x.dataset.sheet);
+    if (!on.length) { c.checked = true; toast("Vsaj en list mora ostati.", true); return; }
+    lsSet("kos_exp_sheets", on.join(","));
+  }));
+}
+
+// ================================================================ Tiskanje
+function nsTisk() {
+  const p = NS.c.print, cols = p.cols, ft = p.footer;
+  const ck = (obj, k, l) => `<label class="ns-ck"><input type="checkbox" data-ck="${obj}.${k}" ${(obj === "cols" ? cols : ft)[k] ? "checked" : ""}> ${l}</label>`;
+  return `<h2>Tiskanje</h2>
+    ${row("Logotip", `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+        <div class="ns-logo">${p.logo ? `<img src="${p.logo}" alt="logotip">` : '<span class="muted small">ni logotipa</span>'}</div>
+        <label class="btn sm">Naloži sliko…<input type="file" hidden id="t_logo" accept="image/png,image/jpeg,image/svg+xml"></label>
+        ${p.logo ? '<button class="btn sm" id="t_logo_rm">Odstrani</button>' : ""}</div>`, "PNG, JPG ali SVG – npr. logotip s spletne strani (desni klik → Shrani sliko)")}
+    ${row("Podjetje", `<input class="f" data-p="company" value="${esc(p.company)}" style="width:100%">`)}
+    ${row("Naslov", `<input class="f" data-p="address" value="${esc(p.address)}" style="width:100%">`)}
+    ${row("Kontakt", `<input class="f" data-p="contact" value="${esc(p.contact)}" style="width:100%">`)}
+    ${row("Papir", seg("orient", p.orientation, [["portrait", "A4 pokončno"], ["landscape", "A4 ležeče"]]))}
+    ${row("Velikost pisave", `<input class="f num" data-p="font" value="${fmtIn(p.font)}" style="width:70px"> pt`, "običajno 9–10 pt")}
+    ${row("Barve materialov", seg("colors", p.colors ? "1" : "0", [["1", "Natisni barve"], ["0", "Črno-belo"]]), "črno-belo je bolje za tiskalnike brez barve")}
+    ${row("Stolpci v kosovnici", `<div class="ns-cks">${ck("cols", "mat", "Mat.")}${ck("cols", "ident", "IDENT")}${ck("cols", "dims", "Mere")}${ck("cols", "corr", "Korekcija")}${ck("cols", "mass", "Mase")}</div>`, "delavniški list nima mas in IDENT")}
+    ${row("Noga", `<div class="ns-cks">${ck("footer", "made", "Izdelal + datum")}${ck("footer", "checked", "Pregledal")}${ck("footer", "sign", "Podpis")}</div>`)}
+    ${row("Opomba na dnu", `<input class="f" data-p="note" value="${esc(p.note)}" style="width:100%" placeholder="neobvezno, npr. »Vse mere v mm.«">`)}
+    ${row("", `<button class="btn" id="t_try">Poskusni izpis…</button>`, "")}
+    <h3>Risbe naročila</h3>
+    <p class="small muted">NAROČILO → označi postavke ali sklope → <b>Tiskaj risbe</b>. Risbe se poiščejo v mapi naročila (ime se začne s številko naročila)
+      v podmapi RISBE; datoteka spada k risbi, če se njeno ime začne s številko risbe. Za zdaj samo risbe iz Inventorja.</p>
+    ${row("Mapa z naročili", `<input class="f mono" data-dr="root" value="${esc(NS.c.drawings.root)}" style="width:100%" placeholder="npr. \\\\streznik\\NAROCILA">`, "pot, kot jo vidi strežnik")}
+    ${row("Kaj se natisne", `<div class="ns-cks">
+        <label class="ns-ck"><input type="checkbox" data-drc="a4" ${NS.c.drawings.a4 ? "checked" : ""}> A4</label>
+        <label class="ns-ck"><input type="checkbox" data-drc="a3" ${NS.c.drawings.a3 ? "checked" : ""}> A3</label>
+        <label class="ns-ck"><input type="checkbox" data-drc="other" ${NS.c.drawings.other ? "checked" : ""}> večji formati (A2 …)</label>
+        <label class="ns-ck"><input type="checkbox" data-drc="inventor_only" ${NS.c.drawings.inventor_only ? "checked" : ""}> samo risbe iz Inventorja</label>
+        <label class="ns-ck"><input type="checkbox" data-drc="subs" ${NS.c.drawings.subs ? "checked" : ""}> privzeto tudi risbe podsestavov</label>
+        <label class="ns-ck" title="1602-01-08ZR se izdela po risbi 1602-01-08 – natisne se ta (enkrat); če je ni, risba ZR"><input type="checkbox" data-drc="mirror" ${NS.c.drawings.mirror !== false ? "checked" : ""}> ZR (zrcaljeni del): natisni osnovno risbo</label></div>`,
+      "risbe, ki ne ustrezajo, se preskočijo – v pregledu je zapisano zakaj")}
+    ${row("Kopij vsake risbe", `<input class="f num" data-dr="copies" value="${fmtIn(NS.c.drawings.copies)}" style="width:60px">`)}
+    <h3>Mapa za risbe</h3>
+    <p class="small muted">Naslovnica mape za vsak sklop naročila (NAROČILO → Sklopi → Natisni mape). Predloga je risba DXF/DWG; zaprti pravokotniki
+      v barvah so mesta za podatke in se ne natisnejo: <b style="color:#2b6cb0">modra</b> kupec · <b style="color:#b83280">vijolična</b> naziv naročila ·
+      <b style="color:#b7791f">rumena</b> številka naročila · <b style="color:#2f855a">zelena</b> sklop · <b style="color:#c53030">rdeča</b> seznam risb. Ostalo se natisne, kot je narisano.</p>
+    ${row("Predloga", `<div id="t_mapa" class="small muted">nalagam …</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <label class="btn sm">Naloži predlogo (DXF / DWG)…<input type="file" hidden id="t_mapa_f" accept=".dxf,.dwg"></label>
+          <button class="btn sm" id="t_mapa_def" hidden>Privzeta predloga</button>
+          <button class="btn sm" id="t_mapa_try">Poskusni izpis…</button></div>`, "velja takoj, za vse")}
+    <h3>Imena datotek</h3>
+    <p class="small muted">Za izvoz (.xlsx, .ods, .csv) in za PDF pri tiskanju. Prazni deli izpadejo skupaj z vejico pred njimi.</p>
+    ${row("Artikel", `<input class="f mono" data-fn="artikel" value="${esc(NS.c.files.artikel)}" style="width:100%">
+        <div class="small muted" style="margin-top:4px">primer: <b id="fn_a1"></b> · brez številke artikla: <b id="fn_a2"></b></div>`,
+      "{naziv} {risba} {artikel}")}
+    ${row("Naročilo", `<input class="f mono" data-fn="narocilo" value="${esc(NS.c.files.narocilo)}" style="width:100%">
+        <div class="small muted" style="margin-top:4px">primer: <b id="fn_n1"></b></div>`, "{stevilka} {naziv} {kupec}")}
+    <h3>Uvožene datoteke</h3>
+    ${row("Datoteke iz uvoza", seg("keepimp", NS.c.files.keep_imports ? "1" : "0", [["0", "Ne shranjuj"], ["1", "Shrani k artiklu"]]),
+      "DWG / DXF / PDF / Excel, iz katere je bila kosovnica uvožena. Privzeto se ne shrani – risbe so že na strežniku.")}`;
+}
+function bindTisk() {
+  const p = NS.c.print;
+  $$("[data-p]").forEach((i) => (i.oninput = () => { p[i.dataset.p] = i.dataset.p === "font" ? num(i.value) || 9 : i.value; nsTouch(); }));
+  $$("[data-ck]").forEach((c) => (c.onchange = () => { const [o, k] = c.dataset.ck.split("."); (o === "cols" ? p.cols : p.footer)[k] = c.checked; nsTouch(); }));
+  bindSeg("orient", (v) => { p.orientation = v; nsTouch(); });
+  bindSeg("colors", (v) => { p.colors = v === "1"; nsTouch(); });
+  $("#t_logo").onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      if (f.type === "image/svg+xml") { p.logo = rd.result; nsTouch(); nsRender(); return; }
+      const img = new Image();
+      img.onload = () => {  // shrink big pictures so the setting stays small
+        const k = Math.min(1, 800 / img.width, 300 / img.height);
+        const cv = document.createElement("canvas");
+        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        p.logo = cv.toDataURL(f.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.92);
+        nsTouch(); nsRender();
+      };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(f);
+  };
+  const fnPrev = () => {
+    $("#fn_a1").textContent = fileName(NS.c.files.artikel, { naziv: "BOBEN POGONSKI", risba: "1567-52-12", artikel: "522674" }) + ".xlsx";
+    $("#fn_a2").textContent = fileName(NS.c.files.artikel, { naziv: "BOBEN POGONSKI", risba: "1567-52-12", artikel: "" }) + ".xlsx";
+    $("#fn_n1").textContent = fileName(NS.c.files.narocilo, { stevilka: "N26-658", naziv: "ELEVATOR ET3", kupec: "" }) + ".xlsx";
+  };
+  bindSeg("keepimp", (v) => { NS.c.files.keep_imports = v === "1"; nsTouch(); });
+  $$("[data-fn]").forEach((i) => (i.oninput = () => { NS.c.files[i.dataset.fn] = i.value; nsTouch(); fnPrev(); }));
+  fnPrev();
+  if ($("#t_logo_rm")) $("#t_logo_rm").onclick = () => { p.logo = ""; nsTouch(); nsRender(); };
+  $$("[data-dr]").forEach((i) => (i.oninput = () => { NS.c.drawings[i.dataset.dr] = i.dataset.dr === "copies" ? Math.max(1, Math.min(10, Math.round(num(i.value) || 1))) : i.value.trim(); nsTouch(); }));
+  $$("[data-drc]").forEach((c) => (c.onchange = () => { NS.c.drawings[c.dataset.drc] = c.checked; nsTouch(); }));
+  const mapaShow = (t) => {
+    const box = $("#t_mapa");
+    if (!box) return;
+    if (!t) { box.innerHTML = "Ni predloge."; return; }
+    const miss = Object.keys(MAPA_BOXES).filter((k) => !(t.fields || {})[k]);
+    box.innerHTML = `<div class="mapa-thumb">${mapaSvg(t, { kupec: "KUPEC d.o.o.", naziv: "STROJ X100", stevilka: "N26-0001", sklop: "OBLOGE",
+      risbe: ["1602-02-01", "1602-02-01ZR", "1602-02-02", "1602-02-02ZR", "1602-02-03", "1602-02-05", "1602-02-10", "1602-02-12"] }, { boxes: MAPA_BOXES })}</div>
+      <div class="small muted" style="margin-top:4px">${esc(t.paper)} ${t.w > t.h ? "ležeče" : "pokončno"}${t.scale && t.scale !== 1 ? ` · risba v merilu ${fmtIn(t.scale)}:1` : ""} ·
+      ${t.custom ? "naložena predloga" : "privzeta predloga"}${miss.length ? ` · <span style="color:var(--bad)">manjka: ${miss.join(", ")}</span>` : ""}</div>`;
+    $("#t_mapa_def").hidden = !t.custom;
+  };
+  mapaTemplate(true).then(mapaShow).catch(() => mapaShow(null));
+  $("#t_mapa_f").onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      MAPA_T = await App.api("POST", "/api/mapa/template?filename=" + encodeURIComponent(f.name), f);
+      mapaShow(MAPA_T);
+      toast("Predloga mape je shranjena.");
+    } catch { /* message shown */ }
+  };
+  $("#t_mapa_def").onclick = async () => {
+    if (!confirm("Vrnem privzeto predlogo mape?")) return;
+    MAPA_T = await App.api("DELETE", "/api/mapa/template");
+    mapaShow(MAPA_T);
+  };
+  $("#t_mapa_try").onclick = async () => {
+    const n = await App.api("GET", "/api/narocila?limit=1");
+    const list = Array.isArray(n) ? n : n.items || [];
+    if (!list.length) { toast("Ni še nobenega naročila za poskus.", true); return; }
+    window.open(`#/tisk/mapa/${list[0].id}`, "_blank");
+  };
+  $("#t_try").onclick = async () => {
+    if (NS.dirty) { toast("Najprej shrani – poskusni izpis uporabi shranjene nastavitve.", true); return; }
+    const a = await App.api("GET", "/api/artikli?limit=1");
+    if (!a.length) { toast("Ni še nobenega artikla za poskus.", true); return; }
+    window.open(`#/tisk/artikel/${a[0].id}/kos/1`, "_blank");
+  };
+}
+
+// ================================================================ Izračun
+// Izračun and Posebna pravila share one lock: both change every kosovnica
+function lockBanner(what) {
+  return NS.calcOpen ? `<div class="banner" style="border-radius:8px;margin-bottom:10px">Odklenjeno – spremembe veljajo za vse kosovnice. Ob odhodu s strani se spet zaklene.</div>`
+    : `<div class="warnbox" style="margin-bottom:10px">🔒 Zaklenjeno. ${what} vpliva na vse kosovnice in naročila, zato ga je treba za urejanje namenoma odkleniti.
+       <button class="btn sm" id="calc_unlock" style="margin-left:auto">Odkleni…</button></div>`;
+}
+function lockedSection(what) {
+  if (NS.calcOpen) return false;
+  $$("#ns_sec input, #ns_sec select, #ns_sec button").forEach((el) => { if (el.id !== "calc_unlock") el.disabled = true; });
+  $$("#ns_sec .seg button").forEach((b) => (b.disabled = true));
+  $("#calc_unlock").onclick = async () => {
+    if (!(await softUnlock(`${what} vpliva na vse kosovnice in naročila. Spremeni samo, če veš, kaj spreminjaš.`))) return;
+    NS.calcOpen = true;
+    nsRender();
+  };
+  return true;
+}
+function nsIzracun() {
+  const c = NS.c.calc, cats = (App.meta && App.meta.categories) || [], st = App.meta.cat_stats || {};
+  const catSel = (v, i) => `<select class="f" data-rc="${i}" style="max-width:240px">${cats.map((x) => `<option ${x === v ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
+  return `<h2>Izračun</h2>
+    ${lockBanner("Izračun")}
+    ${row("Cena zvarjenca", `vari <input class="f num" data-c="weld_pct" value="${fmtIn(c.weld_pct)}" style="width:64px"> % · <input class="f num" data-c="weld_eur" value="${fmtIn(c.weld_eur)}" style="width:70px"> €/kg`, "privzeti vrednosti v »Poraba materiala«")}
+    ${row("Decimalke za kg", seg("kgdec", c.kg_dec, [[0, "0"], [1, "1"], [2, "2"], [3, "3"]]), "na zaslonu in pri tiskanju")}
+    <h3>Zaokroževanje za nabavo</h3>
+    <p class="small muted">V »Poraba materiala« in na izpisu se doda stolpec <b>Kupiti</b>: koliko celih palic ali tabel je treba kupiti. Pri tablah je to ocena po površini (brez razreza).</p>
+    <table class="t" id="rc_tab"><tr><th>Kategorija</th><th>Kupujemo kot</th><th>Mera</th><th></th></tr>
+      ${c.rounding.map((r, i) => `<tr><td>${catSel(r.category, i)}</td>
+        <td><select class="f" data-rk="${i}"><option value="bar" ${r.kind === "bar" ? "selected" : ""}>palice / cevi (dolžina)</option><option value="sheet" ${r.kind === "sheet" ? "selected" : ""}>table (š × v)</option></select></td>
+        <td>${r.kind === "bar" ? `<input class="f num" data-rl="${i}" value="${fmtIn(r.length)}" style="width:70px"> m`
+          : `<input class="f num" data-rw="${i}" value="${r.w || ""}" style="width:76px"> × <input class="f num" data-rh="${i}" value="${r.h || ""}" style="width:76px"> mm`}</td>
+        <td><button class="rowx" data-rx="${i}" title="odstrani">✕</button></td></tr>`).join("")}
+    </table>
+    <button class="btn sm" id="rc_add" style="margin-top:8px">+ pravilo</button>
+    <h3>Privzeti izmet po kategorijah</h3>
+    <p class="small muted">Velja za <b>nove</b> materiale. Obstoječi materiali imajo vsak svoj izmet; z gumbom »za vse v bazi« ga nastaviš vsem v kategoriji.</p>
+    <table class="t" id="sc_tab"><tr><th>Kategorija</th><th class="num">Materialov</th><th class="num">Zdaj v bazi (večina)</th><th>Privzeti izmet za nove</th><th></th></tr>
+      ${cats.map((k) => { const s = st[k] || {}, v = c.scrap[k]; return `<tr><td>${esc(k)}</td><td class="num">${s.n || 0}</td><td class="num">${fmt((s.scrap_median || 0) * 100, 1)} %</td>
+        <td><input class="f num" data-sc="${esc(k)}" value="${v != null ? fmtIn(v * 100) : ""}" placeholder="${fmt((s.scrap_default || 0) * 100, 1)}" style="width:70px"> %</td>
+        <td><button class="btn sm" data-scall="${esc(k)}" title="nastavi ta izmet vsem obstoječim materialom v kategoriji">za vse v bazi</button></td></tr>`; }).join("")}
+    </table>`;
+}
+function bindIzracun() {
+  const c = NS.c.calc;
+  if (lockedSection("Izračun")) return;   // read-only until deliberately unlocked
+  $$("[data-c]").forEach((i) => (i.oninput = () => { c[i.dataset.c] = num(i.value) || 0; nsTouch(); }));
+  bindSeg("kgdec", (v) => { c.kg_dec = Number(v); nsTouch(); });
+  const R = c.rounding;
+  $$("[data-rc]").forEach((s) => (s.onchange = () => { R[Number(s.dataset.rc)].category = s.value; nsTouch(); }));
+  $$("[data-rk]").forEach((s) => (s.onchange = () => { const r = R[Number(s.dataset.rk)]; r.kind = s.value; if (r.kind === "bar") r.length = r.length || 6; else { r.w = r.w || 2000; r.h = r.h || 1000; } nsTouch(); nsRender(); }));
+  $$("[data-rl]").forEach((i) => (i.oninput = () => { R[Number(i.dataset.rl)].length = num(i.value) || 0; nsTouch(); }));
+  $$("[data-rw]").forEach((i) => (i.oninput = () => { R[Number(i.dataset.rw)].w = num(i.value) || 0; nsTouch(); }));
+  $$("[data-rh]").forEach((i) => (i.oninput = () => { R[Number(i.dataset.rh)].h = num(i.value) || 0; nsTouch(); }));
+  $$("[data-rx]").forEach((b) => (b.onclick = () => { R.splice(Number(b.dataset.rx), 1); nsTouch(); nsRender(); }));
+  $("#rc_add").onclick = () => { R.push({ category: (App.meta.categories || [""])[0], kind: "bar", length: 6 }); nsTouch(); nsRender(); };
+  $$("[data-sc]").forEach((i) => (i.oninput = () => { const v = num(i.value); if (v == null) delete c.scrap[i.dataset.sc]; else c.scrap[i.dataset.sc] = v / 100; nsTouch(); }));
+  $$("[data-scall]").forEach((b) => (b.onclick = async () => {
+    const k = b.dataset.scall, inp = $(`[data-sc="${CSS.escape(k)}"]`), v = num(inp.value);
+    if (v == null) { toast("Najprej vpiši izmet.", true); inp.focus(); return; }
+    if (!confirm(`Nastavim izmet ${fmtIn(v)} % vsem materialom v kategoriji »${k}«?`)) return;
+    const r = await App.api("POST", "/api/materials/apply-scrap", { category: k, scrap: v / 100 }, { unlock: true });
+    toast(`Posodobljenih ${r.count} materialov.`);
+    await App.refreshMeta();
+    nsRender();
+  }));
+}
+
+// ================================================================ Posebna pravila
+// Each rule is a card with a check mark. New rules are added here over time.
+const RULES = [
+  { key: "whole_sheet", title: "Cela tabla pri mrežah",
+    text: "Za kategorije, ki se kupujejo v celih tablah (pletene mreže MRE). Če kos zasede več kot nastavljeni delež table, je bruto <b>cela tabla</b> namesto neto + izmet. Kos, ki gre na eno tablo, nikoli ne šteje več kot eno tablo. Kosi, večji od table, se računajo navadno.",
+    body: (r) => {
+      const cats = (App.meta && App.meta.categories) || [];
+      return `<table class="t" id="ws_tab"><tr><th>Kategorija</th><th>Tabla</th><th>Cela tabla, ko kos zasede več kot</th><th></th></tr>
+        ${r.items.map((it, i) => `<tr><td><select class="f" data-wc="${i}" style="max-width:240px">${cats.map((x) => `<option ${x === it.category ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></td>
+          <td><input class="f num" data-ww="${i}" value="${it.w || ""}" style="width:76px"> × <input class="f num" data-wh="${i}" value="${it.h || ""}" style="width:76px"> mm</td>
+          <td><input class="f num" data-wo="${i}" value="${fmtIn(it.over)}" style="width:60px"> % table</td>
+          <td><button class="rowx" data-wx="${i}" title="odstrani">✕</button></td></tr>`).join("")}
+      </table><button class="btn sm" id="ws_add" style="margin-top:8px">+ kategorija</button>`;
+    },
+    bind: (r) => {
+      const W = r.items;
+      $$("[data-wc]").forEach((s) => (s.onchange = () => { W[Number(s.dataset.wc)].category = s.value; nsTouch(); }));
+      $$("[data-ww]").forEach((i) => (i.oninput = () => { W[Number(i.dataset.ww)].w = num(i.value) || 0; nsTouch(); }));
+      $$("[data-wh]").forEach((i) => (i.oninput = () => { W[Number(i.dataset.wh)].h = num(i.value) || 0; nsTouch(); }));
+      $$("[data-wo]").forEach((i) => (i.oninput = () => { W[Number(i.dataset.wo)].over = num(i.value) ?? 0; nsTouch(); }));
+      $$("[data-wx]").forEach((b) => (b.onclick = () => { W.splice(Number(b.dataset.wx), 1); nsTouch(); nsRender(); }));
+      $("#ws_add").onclick = () => { W.push({ category: (App.meta.categories || []).find((x) => /mre/i.test(x)) || (App.meta.categories || [""])[0], w: 2000, h: 1000, over: 60 }); nsTouch(); nsRender(); };
+    } },
+  { key: "dxf_holes", title: "Luknje in okna v DXF pozicijah",
+    text: "Pri uvozu DXF pozicij za laser se zaprte konture znotraj obrisa (luknje, okna) odštejejo od površine. Tukaj nastaviš, kolikšen delež njihove površine se odšteje – npr. 100 % = točno izrezani del, 0 % = kot da lukenj ni. Konture znotraj luknje (otoki, ki padejo ven z njo) so že del luknje.",
+    body: (r) => `<label class="small" style="display:flex;gap:8px;align-items:center">Odštej <input class="f num" id="dh_pct" value="${fmtIn(r.pct ?? 100)}" style="width:64px"> % površine lukenj in oken</label>`,
+    bind: (r) => { $("#dh_pct").oninput = (e) => { const v = num(e.target.value); r.pct = v == null ? 100 : Math.max(0, Math.min(100, v)); nsTouch(); }; } },
+  { key: "grade_check", title: "Neprepoznan material z risbe → preveri",
+    text: "Ko je oblika prepoznana, material z risbe pa ne (npr. »PL 8« in »XYZ-500«), se vrstica privzeto zapiše kot navadno jeklo. S tem pravilom ostane oranžna <b>preveri</b>, dokler nekdo ne potrdi materiala. Velja za uvoz risb, preglednic in starih kosovnic ter za ročno vpisan naziv." },
+];
+function nsPravila() {
+  const R = NS.c.rules;
+  return `<h2>Posebna pravila</h2>
+    ${lockBanner("Pravilo")}
+    <p class="small muted">Pravila, ki odstopajo od navadnega izračuna ali uvoza. Vsako vklopiš ali izklopiš s kljukico; nastavitve izklopljenega pravila ostanejo shranjene.</p>
+    ${RULES.map((d) => { const r = R[d.key] || { on: false }; return `<div class="rulecard ${r.on ? "on" : ""}">
+      <label class="rulehead"><input type="checkbox" data-rule="${d.key}" ${r.on ? "checked" : ""}> <b>${esc(d.title)}</b></label>
+      <p class="small">${d.text}</p>
+      ${d.body ? `<div class="rulebody">${d.body(r)}</div>` : ""}
+    </div>`; }).join("")}`;
+}
+function bindPravila() {
+  const R = NS.c.rules;
+  if (lockedSection("Pravilo")) return;
+  $$("[data-rule]").forEach((c) => (c.onchange = () => { R[c.dataset.rule].on = c.checked; c.closest(".rulecard").classList.toggle("on", c.checked); nsTouch(); }));
+  RULES.forEach((d) => d.bind && d.bind(R[d.key]));
+}
+
+// ================================================================ Zaloga
+function nsZaloga() {
+  const s = NS.c.stock;
+  return `<h2>Zaloga SAOP</h2>
+    <div class="warnbox" style="margin-bottom:12px">Povezava z zalogo SAOP še ni narejena – nastavitev se bo upoštevala, ko bo.</div>
+    ${row("Odštej potrebe drugih potrjenih naročil", seg("subtract", s.subtract_other ? "1" : "0", [["1", "Da"], ["0", "Ne"]]),
+      "SAOP pokaže material šele, ko je izdan; z »Da« ena tabla ne šteje dvakrat za dve naročili")}`;
+}
+function bindZaloga() { bindSeg("subtract", (v) => { NS.c.stock.subtract_other = v === "1"; nsTouch(); }); }
+
+// ================================================================ Sistem
+function nsSistem() {
+  return `<h2>Sistem</h2>
+    ${row("Najvišji IDENT v SAOP", `<input class="f mono" id="s_floor" value="${esc(App.meta.ident_floor || "")}" style="width:120px"> <button class="btn sm" id="s_floor_ok">Shrani</button>`, "gumb »Predlagaj« pri novem materialu predlaga naslednjo številko")}
+    ${row("Geslo za skupne nastavitve", `<input class="f" type="password" id="s_pw" placeholder="${App.company.has_password ? "novo geslo" : "geslo"}" style="width:200px" autocomplete="new-password">
+        <button class="btn sm" id="s_pw_ok">${App.company.has_password ? "Zamenjaj" : "Nastavi"}</button>
+        ${App.company.has_password ? '<button class="btn sm" id="s_pw_rm">Odstrani geslo</button>' : ""}`,
+      "neobvezno – ščiti skupne nastavitve in Prepoznavanje (oblike, pripone). Pozabljeno geslo: na strežniku v mapi aplikacije zaženi ponastavi_geslo.bat (podatki ostanejo)")}
+    ${row("Baza", `${App.meta.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"} · ${App.meta.materials} materialov
+        ${App.meta.dialect !== "mssql" ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}
+    <h3>Shranjeni profili stolpcev pri uvozu</h3>
+    <p class="small muted">Nastanejo sami, ko pri uvozu potrdiš stolpce. Če se je oblika tabele spremenila in uvoz bere napačne stolpce, profil izbriši.</p>
+    <div id="s_prof" class="muted small">Nalagam…</div>`;
+}
+async function bindSistem() {
+  $("#s_floor_ok").onclick = async () => { await App.api("PUT", "/api/settings", { ident_floor: $("#s_floor").value }); await App.refreshMeta(); toast("Shranjeno."); };
+  $("#s_pw_ok").onclick = async () => {
+    const pw = $("#s_pw").value;
+    if (pw.length < 4) { toast("Geslo naj ima vsaj 4 znake.", true); return; }
+    App.company = await App.api("PUT", "/api/company", { new_password: pw });
+    App.adminPw = pw;
+    toast("Geslo nastavljeno.");
+    nsRender();
+  };
+  if ($("#s_pw_rm")) $("#s_pw_rm").onclick = async () => {
+    if (!confirm("Odstranim geslo? Skupne nastavitve bo lahko spreminjal vsak.")) return;
+    App.company = await App.api("PUT", "/api/company", { new_password: "" });
+    toast("Geslo odstranjeno.");
+    nsRender();
+  };
+  const prof = await App.api("GET", "/api/import/profiles");
+  const fl = App.meta ? null : null;
+  $("#s_prof").innerHTML = prof.length ? `<table class="t"><tr><th>Glava tabele</th><th>Stolpci</th><th>Zadnjič</th><th></th></tr>
+    ${prof.map((p, i) => `<tr><td class="mono small">${esc(p.signature.slice(0, 60))}</td>
+      <td class="small">${Object.entries(p.mapping).map(([k, v]) => `${Number(k) + 1}→${esc(v)}`).join(", ")}</td>
+      <td class="small muted">${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td>
+      <td><button class="rowx" data-pdel="${i}" title="izbriši profil">✕</button></td></tr>`).join("")}</table>` : "Ni shranjenih profilov.";
+  $$("[data-pdel]").forEach((b) => (b.onclick = async () => {
+    await App.api("POST", "/api/import/profiles/delete", { signature: prof[Number(b.dataset.pdel)].signature });
+    bindSistem();
+  }));
+  void fl;
+}

@@ -1,0 +1,945 @@
+"""KOSOVNICE – BOM web app for the company network.
+
+    python server.py                       SQLite file in ./data, port 8080
+    python server.py --config config.ini   settings incl. SQL Server (see config.example.ini)
+
+Needs Python 3.9+ and openpyxl. Optional: pdfplumber (PDF import), pyodbc (SQL Server),
+xlrd (old .xls files). DWG needs the free ODA File Converter (path in config.ini).
+"""
+import argparse
+import configparser
+import csv
+import io
+import json
+import mimetypes
+import re
+import sqlite3
+import sys
+
+import kos
+import tempfile
+import traceback
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from kos import dxfgeom, imports, mapa, risbe, xlsx
+from kos.db import Database
+from kos.match import Matcher
+from kos.repo import AppError, Conflict, Forbidden, Locked, Repo, file_name, fnum, nkey
+
+ROOT = Path(__file__).resolve().parent
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("image/x-icon", ".ico")
+STATIC = ROOT / "static"
+MAX_UPLOAD = 60 * 1024 * 1024
+
+
+class App:
+    def __init__(self, cfg):
+        mssql = cfg.get("db", "mssql", fallback="").strip()
+        if mssql:
+            self.db = Database(mssql_conn=mssql)
+        else:
+            data_dir = Path(cfg.get("db", "data_dir", fallback="") or (ROOT / "data"))
+            if not data_dir.is_absolute():
+                data_dir = ROOT / data_dir
+            data_dir.mkdir(parents=True, exist_ok=True)
+            self.db = Database(sqlite_path=data_dir / "kosovnice.sqlite")
+        self.repo = Repo(self.db, ROOT / "data" / "materials_seed.csv")
+        conv = cfg.get("dwg", "converter", fallback="").strip()
+        if conv:
+            imports.DWG_CONVERTER = conv
+        self._matcher = None
+        self._matcher_key = None
+
+    @property
+    def matcher(self):
+        key = getattr(self.repo, "mver", 0)  # bumped whenever materials or recognition groups change
+        if self._matcher is None or self._matcher_key != key:
+            self._matcher = Matcher(self.repo.materials(), self.repo.groups)
+            self._matcher_key = key
+        return self._matcher
+
+
+def mat_pub(m, groups=None):
+    out = {k: m.get(k) for k in ("id", "name", "ident", "unit_mass", "calc", "scrap", "category", "mat_short",
+                                 "grade", "en", "din", "wnr", "note", "active", "sap_pending", "updated", "updated_by", "alt")}
+    if groups:
+        g = groups.group_of_name(m["name"])
+        out["group"] = g["name"] if g else ""
+        out["color"] = (g or {}).get("color") or ""
+    return out
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Kosovnice/" + kos.VERSION
+    app: App = None
+
+    # ------------------------------------------------------------ plumbing
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (datetime.now().strftime("%H:%M:%S"), fmt % args))
+
+    def send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
+        elif isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def ok(self, body):
+        self.send(200, body)
+
+    def body(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise AppError("Napačna dolžina zahteve.")
+        if n < 0:
+            raise AppError("Napačna dolžina zahteve.")
+        if n > MAX_UPLOAD:
+            raise AppError("Datoteka je prevelika.")
+        return self.rfile.read(n) if n else b""
+
+    def js(self):
+        b = self.body()
+        return json.loads(b.decode("utf-8")) if b else {}
+
+    @property
+    def user(self):
+        return unquote(self.headers.get("X-User") or "")[:60]
+
+    @property
+    def repo(self):
+        return self.app.repo
+
+    def download(self, data, filename, ctype, inline=False):
+        self.send(200, data, ctype, {"Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(filename)}",
+                                     "X-Content-Type-Options": "nosniff"})
+
+    def route(self, method):
+        url = urlparse(self.path)
+        path = url.path.rstrip("/") or "/"
+        qs = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        try:
+            if method == "GET" and not path.startswith("/api/"):
+                return self.static(path)
+            for pattern, meth, fn in ROUTES:
+                if meth == method:
+                    m = re.fullmatch(pattern, path)
+                    if m:
+                        return fn(self, qs, *[int(g) if g.isdigit() else g for g in m.groups()])
+            self.send(404, {"error": "Ni najdeno."})
+        except Conflict as e:
+            self.send(409, {"error": str(e)})
+        except Forbidden as e:
+            self.send(403, {"error": str(e), "need_password": True})
+        except Locked as e:
+            self.send(423, {"error": str(e), "locked": True})
+        except (AppError, ValueError, KeyError) as e:
+            self.send(400, {"error": str(e)})
+        except Exception as e:  # noqa
+            traceback.print_exc()
+            try:
+                self.app.db.rollback()
+            except Exception:  # noqa
+                pass
+            self.send(500, {"error": f"Napaka na strežniku: {e}"})
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    def static(self, path):
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        if rel.startswith("static/"):
+            rel = rel[7:]
+        f = (STATIC / rel).resolve()
+        if not str(f).startswith(str(STATIC.resolve())) or not f.is_file():
+            f = STATIC / "index.html"
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        if ctype.startswith("text/") or "javascript" in ctype:
+            ctype += "; charset=utf-8"
+        self.send(200, f.read_bytes(), ctype)
+
+    # ------------------------------------------------------------ meta / groups
+    def meta(self, qs):
+        cats = sorted({m["category"] for m in self.repo.materials() if m["category"]})
+        cats_ordered = []  # in the order of the old Excel database (its green category buttons)
+        for m in sorted(self.repo.materials(), key=lambda m: m["id"]):
+            if m["category"] and m["category"] not in cats_ordered:
+                cats_ordered.append(m["category"])
+        probs = self.repo.problems()
+        cat_info = {}
+        for m in self.repo.materials():
+            if m["category"]:
+                cat_info.setdefault(m["category"], []).append(m)
+        cat_stats = {}
+        for c, ms in cat_info.items():
+            calcs = [m["calc"] for m in ms]
+            calc_t = max(set(calcs), key=calcs.count)
+            sc = sorted(m["scrap"] or 0 for m in ms)
+            cat_stats[c] = {"n": len(ms), "calc": calc_t, "scrap_median": sc[len(sc) // 2],
+                            "scrap_default": self.repo.default_scrap(c, calc_t)}
+        self.ok({"groups": self.repo.groups_public(), "categories": cats, "categories_ordered": cats_ordered,
+                 "problems": len(probs), "cat_stats": cat_stats,
+                 "materials": len(self.repo.materials()), "dialect": self.app.db.dialect,
+                 "ident_floor": self.repo.setting("ident_floor", ""), "ods": bool(soffice_path()),
+                 "version": kos.VERSION, "version_date": kos.VERSION_DATE, "python": sys.version.split()[0],
+                 "artikli": self.app.db.one("SELECT COUNT(*) AS n FROM artikli")["n"],
+                 "narocila": self.app.db.one("SELECT COUNT(*) AS n FROM narocila")["n"],
+                 "dwg": bool(imports.find_converter())})
+
+    def groups_get(self, qs):
+        self.ok(self.repo.groups_public())
+
+    def groups_put(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        self.repo.save_groups(self.js(), self.user)
+        self.ok(self.repo.groups_public())
+
+    def groups_test(self, qs):
+        """Full recognition as on import: shape (oblike) + material (pripone) + lookup in the base."""
+        m, status, cands, info = self.app.matcher.match_row(qs.get("naziv", ""), qs.get("mat", ""))
+        g = next((x for x in self.repo.groups.rows if x["name"] == info["group"]), {})
+        self.ok({"naziv": info["target"], "shape": info.get("shape", ""), "group": info["group"],
+                 "color": info["color"], "suffix": g.get("suffix") or "", "fallback": info["fallback"],
+                 "notice": info["notice"], "status": status,
+                 "material": mat_pub(m) if m and status != "unknown" else None,
+                 "candidates": [mat_pub(c) for c in cands[:5]] if status != "ok" else []})
+
+    def shapes_get(self, qs):
+        self.ok(self.repo.shapes())
+
+    def shapes_put(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        self.ok(self.repo.save_shapes(self.js(), self.user))
+
+    def shapes_reset(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        self.repo.reset_shapes(self.user)
+        self.ok(self.repo.shapes())
+
+    @property
+    def unlocked(self):
+        return self.headers.get("X-Unlock") == "1"
+
+    @property
+    def admin_pw(self):
+        return unquote(self.headers.get("X-Admin") or "")
+
+    def company_get(self, qs):
+        self.ok(self.repo.company())
+
+    def company_put(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        self.ok(self.repo.save_company(self.js(), self.user, self.admin_pw, self.unlocked))
+
+    # ---------------------------------------------------------------- printing an order's drawings
+    def _risbe_dir(self, number):
+        root = (self.repo.company().get("drawings") or {}).get("root") or ""
+        if not root:
+            raise AppError("Mapa z naročili ni nastavljena (Nastavitve → Tiskanje → Risbe).")
+        if not Path(root).is_dir():
+            raise AppError(f"Strežnik ne vidi mape z naročili: {root}")
+        od = risbe.order_folder(root, number)
+        if not od:
+            raise AppError(f"V {root} ni mape naročila {number} (ime mape se mora začeti s številko naročila).")
+        rd = risbe.risbe_folder(od)
+        if not rd:
+            raise AppError(f"V mapi {od.name} ni podmape RISBE.")
+        return od, rd
+
+    def risbe_plan(self, qs):
+        """Which file prints for each selected drawing (and its sub-assembly drawings), what is skipped and why."""
+        d = self.js()
+        od, rd = self._risbe_dir(str(d.get("number") or "").strip())
+        files = risbe.list_files(rd)
+        mirror = (self.repo.company().get("drawings") or {}).get("mirror", True)
+        rows, seen, done = [], {}, set()
+
+        def add(dn, name, sklop, level, parent):
+            k = nkey(dn)
+            if not k or k in done:
+                return
+            done.add(k)
+            # ZR (mirrored part) is made from the base drawing: print that one, once
+            base = risbe.mirror_base(dn) if mirror else None
+            cand = risbe.files_for(base, files) if base else []
+            eff = base if cand else dn
+            if not cand:
+                cand = risbe.files_for(dn, files)
+            ek = nkey(eff)
+            if ek in seen:
+                if nkey(dn) != ek:
+                    seen[ek].setdefault("also", []).append(dn)
+            else:
+                row = {"drawing_no": eff, "name": name or "", "sklop": sklop or "", "level": level, "parent": parent,
+                       "files": [str(p.relative_to(rd)) for p in cand], "file": str(cand[0].relative_to(rd)) if cand else ""}
+                if eff != dn:
+                    row["also"] = [dn]
+                if cand:
+                    row.update(risbe.dwg_summary(cand[0]))
+                rows.append(row)
+                seen[ek] = row
+            if d.get("subs"):
+                a = self.repo.artikel_by_drawing(dn)
+                full = self.repo.artikel(a["id"]) if a else None
+                for ln in (full or {}).get("lines") or []:
+                    if ln["kind"] == "sub" and ln["child_id"]:
+                        ch = self.repo.artikel(ln["child_id"], with_lines=False)
+                        if ch:
+                            add(ch["drawing_no"], ch["drawing_name"], sklop, level + 1, dn)
+
+        for x in d.get("drawings") or []:
+            add(str(x.get("drawing_no") or "").strip(), x.get("name"), x.get("sklop"), 0, "")
+        used = {f for r in rows for f in r["files"]}
+        extra = sorted(str(p.relative_to(rd)) for p in files if str(p.relative_to(rd)) not in used)
+        self.ok({"folder": str(od), "risbe": str(rd), "rows": rows, "extra": extra[:200], "n_files": len(files)})
+
+    def risbe_sheet(self, qs):
+        """The drawn sheets of one file in the order's RISBE folder (converted and cached on first use)."""
+        od, rd = self._risbe_dir(qs.get("number", ""))
+        rel = qs.get("file", "")
+        path = (rd / rel).resolve()
+        if rd.resolve() not in path.parents or path.suffix.lower() not in risbe.EXTS or not path.is_file():
+            raise AppError("Datoteka ni v mapi RISBE.")
+        try:
+            sh = risbe.sheets_cached(path)
+        except ValueError as e:
+            raise AppError(str(e))
+        except Exception as e:  # noqa – one broken drawing must not stop the others
+            traceback.print_exc()
+            raise AppError(f"Risbe ni bilo mogoče prebrati ({type(e).__name__}).")
+        self.ok({"file": rel, "sheets": sh})
+
+    # ---------------------------------------------------------------- folder cover (MAPA) template
+    def mapa_get(self, qs):
+        raw = self.repo.setting("mapa_template")
+        t = json.loads(raw) if raw else mapa.default_template()
+        if t is not None:
+            t["custom"] = bool(raw)
+        self.ok(t)
+
+    def mapa_put(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        fname = qs.get("filename", "mapa.dxf")
+        data = self.body()
+        if fname.lower().endswith(".dwg"):
+            data = imports.dwg_to_dxf(data)
+        try:
+            t = mapa.parse(data)
+        except ValueError as e:
+            raise AppError(str(e))
+        with self.app.db.transaction():
+            self.repo.set_setting("mapa_template", json.dumps(t))
+            self.repo.log("company", 0, self.user, f"predloga mape: {fname}")
+        t["custom"] = True
+        self.ok(t)
+
+    def mapa_delete(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        with self.app.db.transaction():
+            self.app.db.exec("DELETE FROM settings WHERE k=?", ("mapa_template",))
+            self.repo.log("company", 0, self.user, "predloga mape: privzeta")
+        self.mapa_get(qs)
+
+    def admin_check(self, qs):
+        self.repo.check_admin(self.admin_pw, strict=qs.get("strict") == "1")
+        self.ok({"ok": True})
+
+    def materials_apply_scrap(self, qs):
+        from kos.repo import require_unlock
+        self.repo.check_admin(self.admin_pw)  # a settings action: also needs the password when one is set
+        require_unlock(self.unlocked)
+        d = self.js()
+        sc = fnum(d.get("scrap"))
+        if sc is None or not d.get("category"):
+            raise AppError("Manjka kategorija ali izmet.")
+        self.ok({"count": self.repo.apply_scrap(d["category"], sc, self.user)})
+
+    def profiles_list(self, qs):
+        rows = self.app.db.q("SELECT signature, mapping, updated FROM import_profiles")
+        self.ok([{"signature": r["signature"], "mapping": json.loads(r["mapping"] or "{}"), "updated": r["updated"]}
+                 for r in sorted(rows, key=lambda r: r["updated"] or "", reverse=True)])
+
+    def profile_delete(self, qs):
+        self.app.db.exec("DELETE FROM import_profiles WHERE signature=?", (self.js().get("signature", ""),))
+        self.app.db.commit()
+        self.ok({"ok": True})
+
+    def settings_put(self, qs):
+        self.repo.check_admin(self.admin_pw)
+        d = self.js()
+        if "ident_floor" in d:
+            v = re.sub(r"\D", "", str(d["ident_floor"]))
+            self.repo.set_setting("ident_floor", v or "0")
+            self.app.db.commit()
+        self.ok({"ok": True})
+
+    # ------------------------------------------------------------ materials
+    def materials_list(self, qs):
+        q = qs.get("q", "").strip()
+        mats = self.app.matcher.search(q, limit=100000) if q else sorted(
+            self.repo.materials(qs.get("all") == "1"), key=lambda m: (m["category"] or "", m["id"]))
+        if qs.get("cat"):
+            mats = [m for m in mats if m["category"] == qs["cat"]]
+        if qs.get("group"):
+            mats = [m for m in mats if (self.repo.groups.group_of_name(m["name"]) or {}).get("name") == qs["group"]]
+        if qs.get("issues") == "1":
+            ids = set()
+            for p in self.repo.problems():
+                ids |= set(p["ids"])
+            mats = [m for m in mats if m["id"] in ids]
+        if qs.get("noident") == "1":
+            mats = [m for m in mats if not m["ident"]]
+        if qs.get("pending") == "1":
+            mats = [m for m in mats if m["sap_pending"]]
+        lim = int(qs.get("limit", 300))
+        probs = {}
+        for p in self.repo.problems():
+            for i in p["ids"]:
+                probs.setdefault(i, []).append(p["type"])
+        items = []
+        for m in mats[:lim]:
+            d = mat_pub(m, self.repo.groups)
+            d["problems"] = sorted(set(probs.get(m["id"], [])))
+            items.append(d)
+        self.ok({"total": len(mats), "items": items})
+
+    def material_get(self, qs, mid):
+        m = self.repo.material(mid)
+        if not m:
+            return self.send(404, {"error": "Material ne obstaja."})
+        d = mat_pub(m, self.repo.groups)
+        d["usage"] = self.repo.material_usage(mid)
+        d["same_name"] = [mat_pub(x) for x in self.repo.materials() if nkey(x["name"]) == nkey(m["name"]) and x["id"] != mid]
+        d["problems"] = [p for p in self.repo.problems() if mid in p["ids"]]
+        d["history"] = self.repo.history("material", mid, 20)
+        self.ok(d)
+
+    def material_save(self, qs, mid=None):
+        mid = self.repo.save_material(self.js(), mid, self.user, self.unlocked)
+        self.material_get({}, mid)
+
+    def material_propose(self, qs):
+        self.ok(self.repo.new_material_proposal(qs.get("name", "")))
+
+    def material_suggest_ident(self, qs):
+        self.ok({"ident": self.repo.suggest_ident()})
+
+    def materials_export(self, qs):
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Materiali"
+        cols = ["id", "name", "ident", "mat_short", "unit_mass", "calc", "scrap", "category", "grade", "en", "din",
+                "wnr", "note", "active", "sap_pending", "alt"]
+        ws.append(cols)
+        for m in sorted(self.repo.materials(True), key=lambda m: m["id"]):
+            ws.append([m[c] for c in cols])
+        buf = io.BytesIO()
+        wb.save(buf)
+        self.download(buf.getvalue(), f"materiali_{datetime.now():%Y%m%d}.xlsx",
+                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    def materials_import(self, qs):
+        """XLSX/CSV with the export's columns: rows with id update, rows without id are added.
+        ?apply=1 writes; otherwise returns the changes for review."""
+        sheets = imports.read_sheets(qs.get("filename", "materiali.xlsx"), self.body())
+        rows = sheets[0][1]
+        if not rows:
+            raise AppError("Datoteka je prazna.")
+        head = [str(h).strip().lower() for h in rows[0]]
+        if "name" not in head and "naziv" in head:
+            head = ["name" if h == "naziv" else h for h in head]
+        if "name" not in head:
+            raise AppError("Manjka stolpec 'name' (ali 'naziv').")
+        new, changed, errors = [], [], []
+        for i, r in enumerate(rows[1:], start=2):
+            d = {h: (r[k] if k < len(r) else "") for k, h in enumerate(head)}
+            if not str(d.get("name", "")).strip():
+                continue
+            mid = int(fnum(d.get("id")) or 0) or None
+            old = self.repo.material(mid) if mid else None
+            if old:
+                merged = dict(old)
+                merged.update({k: v for k, v in d.items() if k in old and k != "id" and str(v).strip() != ""})
+                diff = {k: [old[k], merged[k]] for k in ("name", "ident", "unit_mass", "calc", "scrap", "mat_short", "category")
+                        if str(old[k]) != str(merged[k]) and not (fnum(old[k]) is not None and fnum(old[k]) == fnum(merged[k]))}
+                if diff:
+                    changed.append({"id": mid, "name": merged["name"], "diff": diff, "data": merged})
+            else:
+                if not d.get("unit_mass") or not d.get("calc"):
+                    prop = self.repo.new_material_proposal(d["name"])
+                    d.setdefault("unit_mass", prop["unit_mass"])
+                    d["unit_mass"] = d.get("unit_mass") or prop["unit_mass"]
+                    d["calc"] = d.get("calc") or prop["calc"]
+                    d["category"] = d.get("category") or prop["category"]
+                    d["scrap"] = d.get("scrap") or prop["scrap"]
+                if not fnum(d.get("unit_mass")):
+                    errors.append(f"Vrstica {i}: {d['name']} – manjka masa")
+                    continue
+                new.append({"name": d["name"], "data": d})
+        # check every row the same way saving would (IDENT format and uniqueness, names, masses) before anything is written
+        names = {}
+        for c in changed:
+            try:
+                self.repo.material_row(c["data"], c["id"], self.user, True)
+            except AppError as e:
+                errors.append(f"{c['name']}: {e}")
+        for n in new:
+            k = nkey(n["name"])
+            if k in names:
+                errors.append(f"{n['name']}: v datoteki je dvakrat")
+            names[k] = 1
+            try:
+                self.repo.material_row(n["data"], None, self.user, True)
+            except AppError as e:
+                errors.append(f"{n['name']}: {e}")
+        if qs.get("apply") == "1":
+            if errors:
+                raise AppError("Najprej popravi napake.")
+            if any(k in c["diff"] for c in changed for k in ("unit_mass", "calc", "scrap")):
+                from kos.repo import require_unlock
+                require_unlock(self.unlocked)
+            for c in changed:
+                self.repo.save_material(c["data"], c["id"], self.user, True)
+            for n in new:
+                self.repo.save_material(n["data"], None, self.user)
+        self.ok({"new": [n["name"] for n in new], "changed": [{k: c[k] for k in ("id", "name", "diff")} for c in changed],
+                 "errors": errors, "applied": qs.get("apply") == "1"})
+
+    def problems(self, qs):
+        self.ok(self.repo.problems())
+
+    # ------------------------------------------------------------ search (grid autocomplete)
+    def search(self, qs):
+        q = qs.get("q", "")
+        mats = [mat_pub(m, self.repo.groups) for m in self.app.matcher.search(q, limit=int(qs.get("limit", 15)))]
+        arts = []
+        if qs.get("artikli", "1") == "1" and len(q.strip()) >= 2:
+            arts = [{"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"],
+                     "artikel_no": a["artikel_no"], "n_lines": a["n_lines"]}
+                    for a in self.repo.search_artikli(q, 8) if a["id"] != int(qs.get("exclude", 0) or 0)]
+        self.ok({"materials": mats, "artikli": arts})
+
+    # ------------------------------------------------------------ artikli
+    def artikli_attention(self, qs):
+        self.ok(self.repo.artikli_attention())
+
+    def artikli_list(self, qs):
+        self.ok(self.repo.search_artikli(qs.get("q", ""), int(qs.get("limit", 60))))
+
+    def artikel_get(self, qs, aid):
+        a = self.repo.artikel_full(aid)
+        if not a:
+            return self.send(404, {"error": "Artikel ne obstaja."})
+        self.ok(a)
+
+    def artikel_save(self, qs, aid=None):
+        d = self.js()
+        adopted = None if aid else self.repo.empty_artikel_for(d.get("drawing_no"))
+        aid = self.repo.save_artikel(d, aid, self.user, d.get("base_updated"))
+        a = self.repo.artikel_full(aid)
+        if adopted:
+            # tells the screen the kosovnica went into the artikel the order had already created
+            a["adopted"] = {"orders": [n["number"] for n in a.get("used_in_nar", [])]}
+        self.ok(a)
+
+    def artikel_delete(self, qs, aid):
+        self.repo.delete_artikel(aid, self.user)
+        self.ok({"ok": True})
+
+    def artikel_copy(self, qs, aid):
+        self.ok({"id": self.repo.copy_artikel(aid, self.js().get("drawing_no", ""), self.user)})
+
+    def artikel_from_positions(self, qs, aid):
+        self.ok({"id": self.repo.artikel_from_positions(aid, self.js().get("positions", []), self.user)})
+
+    def artikel_report(self, qs, aid):
+        self.ok(self.repo.report_artikel(aid, fnum(qs.get("n")) or 1))
+
+    def _export(self, qs, rep, title, subtitle, kind, fname):
+        """Export as the user set it in Nastavitve → Osebno → Izvoz (sent as query parameters)."""
+        n = fnum(qs.get("n")) or 1
+        fmt = qs.get("fmt", "xlsx")
+        if qs.get("date") == "1":
+            fname += f" {datetime.now():%Y-%m-%d}"
+        if fmt == "csv":
+            return self.download(xlsx.export_csv(rep, n), fname + ".csv", "text/csv; charset=utf-8")
+        opts = {"sheets": [x for x in qs.get("sheets", "kos,odpis,opozorila").split(",") if x],
+                "values": qs.get("vals") == "1", "colors": qs.get("col", "1") == "1"}
+        data = xlsx.export(rep, title, subtitle, n, kind, opts)
+        if fmt == "ods":
+            return self.download(_to_ods(data), fname + ".ods", "application/vnd.oasis.opendocument.spreadsheet")
+        self.download(data, fname + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    def artikel_xlsx(self, qs, aid):
+        rep = self.repo.report_artikel(aid, 1)
+        a = rep["root"]
+        self._export(qs, rep, a["drawing_no"], a["drawing_name"] + (f"  (artikel {a['artikel_no']})" if a["artikel_no"] else ""),
+                     "ARTIKEL", file_name(self.repo.company()["files"]["artikel"],
+                                          {"naziv": a["drawing_name"], "risba": a["drawing_no"], "artikel": a["artikel_no"]}))
+
+    def attachment_add(self, qs, aid):
+        if not self.repo.artikel(aid, with_lines=False):
+            return self.send(404, {"error": "Artikel ne obstaja."})
+        name = qs.get("filename", "datoteka")
+        self.repo.add_attachment(aid, name, mimetypes.guess_type(name)[0] or "application/octet-stream",
+                                 self.body(), self.user)
+        self.ok({"ok": True})
+
+    def attachment_get(self, qs, att):
+        a = self.repo.attachment(att)
+        if not a:
+            return self.send(404, {"error": "Ni datoteke."})
+        mime = a["mime"] or "application/octet-stream"
+        safe = mime in ("application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp")
+        if not safe:  # never show uploaded HTML/SVG/scripts inside the app – download only
+            mime = "application/octet-stream"
+        self.download(bytes(a["data"]), a["filename"], mime, qs.get("inline") == "1" and safe)
+
+    # ------------------------------------------------------------ import
+    def import_preview(self, qs):
+        fname = qs.get("filename", "uvoz.xlsx")
+        data = self.body()
+        tok = imports.store_upload(fname, data)
+        prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
+                               purpose=qs.get("purpose", "artikel"))
+        prev["token"] = tok
+        prev["filename"] = fname
+        self.ok(prev)
+
+    def import_part(self, qs):
+        """One laser-part DXF (e.g. 1561-12-13_P1_3KOS.dxf): position, pieces and the exact area of its contour."""
+        fname = qs.get("filename", "del.dxf")
+        name = dxfgeom.parse_part_name(fname)
+        try:
+            data = self.body()
+            if fname.lower().endswith(".dwg"):          # closed format: converted to DXF by ODA File Converter first
+                data = imports.dwg_to_dxf(data)
+            geo = dxfgeom.part_geometry(data)
+            err = ""
+        except ValueError as e:
+            geo, err = None, str(e)
+        except Exception:  # noqa – a broken file must not stop the other files
+            geo, err = None, "DXF ni mogoče prebrati."
+        self.ok({"filename": fname, "name": name, "geo": geo, "error": err})
+
+    def import_remap(self, qs):
+        d = self.js()
+        fname, data = imports.UPLOADS.get(d["token"], (None, None))
+        if data is None:
+            raise AppError("Datoteka ni več na voljo – naloži jo znova.")
+        prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
+                               mapping_override=d.get("mapping"), sheet=d.get("sheet"),
+                               purpose=d.get("purpose", "artikel"))
+        prev["token"] = d["token"]
+        prev["filename"] = fname
+        self.ok(prev)
+
+    def import_profile(self, qs):
+        d = self.js()
+        imports.save_profile(self.app.db, d["signature"], {int(k): v for k, v in d["mapping"].items() if v})
+        self.ok({"ok": True})
+
+    def import_attach(self, qs):
+        d = self.js()
+        fname, data = imports.UPLOADS.get(d["token"], (None, None))
+        if data is not None and self.repo.company()["files"].get("keep_imports"):
+            self.repo.add_attachment(int(d["artikel_id"]), fname, mimetypes.guess_type(fname)[0] or "application/octet-stream",
+                                     data, self.user)
+        self.ok({"ok": True})
+
+    def import_legacy_order(self, qs):
+        """Apply an old KOSOVNICA of a whole machine: artikli for every drawing + an order."""
+        d = self.js()
+        prev, existing = d["preview"], d.get("existing", "link")
+        lines = []
+        created = []
+        # check the order first, so nothing is written when the order can't take the import
+        nid = int(d.get("narocilo_id") or 0) or None
+        if nid:
+            cur = self.repo.narocilo(nid)
+            if not cur:
+                raise AppError("Naročilo ne obstaja.")
+            if cur["status"] == "potrjeno":
+                raise AppError("Naročilo je potrjeno. Za uvoz ga najprej odkleni.")
+        else:
+            number = str(d.get("number") or "").strip()
+            if not number:
+                raise AppError("Številka naročila je obvezna.")
+            if any(nkey(r["number"]) == nkey(number) for r in self.app.db.q("SELECT number FROM narocila")):
+                raise AppError(f"Naročilo {number} že obstaja.")
+
+        def art_lines(src):
+            out = []
+            for l in src:
+                m = l.get("material")
+                row = {"pos": l.get("pos"), "qty": l.get("qty"), "length": l.get("length"), "width": l.get("width"),
+                       "d_out": l.get("d_out"), "d_in": l.get("d_in"), "corr": l.get("corr"),
+                       "mat_text": l.get("mat_raw"), "source": "stara kosovnica"}
+                if m:
+                    row["material_id"] = m["id"]
+                    row["flag"] = "ambiguous" if l.get("status") == "ambiguous" else ""
+                else:
+                    row.update(naziv=l.get("target") or l.get("naziv_raw"), unit_mass=l.get("unit_mass"),
+                               calc=l.get("calc") or ("B" if l.get("width") or l.get("d_out") else "A"), flag="unknown")
+                if l.get("notice"):
+                    row["note"] = l["notice"]
+                out.append(row)
+            return out
+        for dr in prev["drawings"]:
+            ex = self.repo.artikel_by_drawing(dr["drawing_no"])
+            if ex and existing == "link":
+                aid = ex["id"]
+            else:
+                aid = self.repo.save_artikel({"drawing_no": dr["drawing_no"], "drawing_name": dr["name"],
+                                              "lines": art_lines(dr["lines"]), "_log": "uvoženo iz stare kosovnice"},
+                                             ex["id"] if ex else None, self.user)
+                created.append(dr["drawing_no"])
+            lines.append({"artikel_id": aid, "drawing_no": dr["drawing_no"], "name": dr["name"], "qty": dr["qty"],
+                          "pos": str(len(lines) + 1)})
+        if prev.get("machine_lines"):
+            dn = f"{d['number']}-SKUPNO"
+            ex = self.repo.artikel_by_drawing(dn)          # a second import into the same order reuses it
+            aid = self.repo.save_artikel({"drawing_no": dn, "drawing_name": "pozicije brez risbe",
+                                          "lines": art_lines(prev["machine_lines"])}, ex["id"] if ex else None, self.user)
+            lines.insert(0, {"artikel_id": aid, "drawing_no": dn, "name": "pozicije brez risbe", "qty": 1, "pos": "0"})
+        if nid:  # append to an existing order
+            have = {l["artikel_id"] for l in cur["lines"]}
+            lines = [{k: l.get(k) for k in ("pos", "drawing_no", "name", "artikel_no", "artikel_id", "qty", "note", "sklop")}
+                     for l in cur["lines"]] + [l for l in lines if l["artikel_id"] not in have]
+            nid, _ = self.repo.save_narocilo({"number": cur["number"], "name": cur["name"] or prev.get("machine_name", ""),
+                                              "customer": cur["customer"], "note": cur["note"], "lines": lines,
+                                              "sklopi": self.repo._sklopi_of(cur)}, nid, self.user)   # keep the SKLOPI
+        else:
+            nid, _ = self.repo.save_narocilo({"number": d["number"], "name": d.get("name") or prev.get("machine_name", ""),
+                                              "customer": d.get("customer", ""), "lines": lines}, None, self.user)
+        self.ok({"id": nid, "created": created})
+
+    # ------------------------------------------------------------ naročila
+    def narocila_list(self, qs):
+        self.ok(self.repo.search_narocila(qs.get("q", ""), qs.get("status", "")))
+
+    def narocilo_get(self, qs, nid):
+        n = self.repo.narocilo_full(nid)
+        if not n:
+            return self.send(404, {"error": "Naročilo ne obstaja."})
+        self.ok(n)
+
+    def narocilo_save(self, qs, nid=None):
+        d = self.js()
+        nid, created = self.repo.save_narocilo(d, nid, self.user, d.get("base_updated"),
+                                               create_missing=d.get("create_missing", True))
+        n = self.repo.narocilo_full(nid)
+        n["created_artikli"] = created
+        self.ok(n)
+
+    def narocilo_delete(self, qs, nid):
+        self.repo.delete_narocilo(nid, self.user)
+        self.ok({"ok": True})
+
+    def narocilo_confirm(self, qs, nid):
+        self.repo.confirm_narocilo(nid, self.user)
+        self.narocilo_get({}, nid)
+
+    def narocilo_refresh_line(self, qs, nid):
+        self.repo.refresh_narocilo_line(nid, self.js().get("line_id"), self.user)
+        self.narocilo_get({}, nid)
+
+    def narocilo_unlock(self, qs, nid):
+        self.repo.unlock_narocilo(nid, self.user)
+        self.narocilo_get({}, nid)
+
+    @staticmethod
+    def _sk(qs):
+        return [x for x in str(qs.get("sk") or "").split(",") if x]
+
+    def narocilo_report(self, qs, nid):
+        self.ok(self.repo.report_narocilo(nid, fnum(qs.get("n")) or 1, self._sk(qs)))
+
+    def narocilo_sklopi(self, qs, nid):
+        d = self.js()
+        self.repo.save_sklopi(nid, d.get("sklopi"), d.get("lines"), self.user)
+        self.narocilo_get({}, nid)
+
+    def narocilo_xlsx(self, qs, nid):
+        rep = self.repo.report_narocilo(nid, 1, self._sk(qs))
+        r = rep["root"]
+        sk = ", ".join(rep.get("sklopi") or [])
+        self._export(qs, rep, r["number"], (r["name"] or "") + (f" · {r['customer']}" if r["customer"] else "")
+                     + (f" · SKLOP: {sk}" if sk else "") + (" · POTRJENO" if r["status"] == "potrjeno" else ""), "NAROČILO",
+                     file_name(self.repo.company()["files"]["narocilo"],
+                               {"stevilka": r["number"], "naziv": r["name"], "kupec": r["customer"]})
+                     + (" - " + re.sub(r'[\\/:*?"<>|]+', "-", sk)[:80] if sk else ""))
+
+    # ------------------------------------------------------------ backup
+    def backup(self, qs):
+        db = self.app.db
+        if db.dialect != "sqlite":
+            raise AppError("Pri SQL Serverju uporabite varnostno kopijo SQL Serverja.")
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "b.sqlite"
+            with db.lock:
+                bk = sqlite3.connect(str(dst))
+                db.conn.backup(bk)
+                bk.close()
+            self.download(dst.read_bytes(), f"kosovnice_{datetime.now():%Y%m%d_%H%M}.sqlite", "application/octet-stream")
+
+
+SOFFICE = None
+
+
+def soffice_path():
+    """LibreOffice on the server (only needed for .ods export)."""
+    import shutil
+    if SOFFICE:
+        return SOFFICE
+    for name in ("soffice", "libreoffice"):
+        p = shutil.which(name)
+        if p:
+            return p
+    for p in (r"C:\Program Files\LibreOffice\program\soffice.exe", r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"):
+        if Path(p).exists():
+            return p
+    return None
+
+
+def _to_ods(data):
+    import subprocess
+    exe = soffice_path()
+    if not exe:
+        raise AppError("Za izvoz .ods mora biti na strežniku nameščen LibreOffice. Izberi .xlsx (odpre se tudi v LibreOfficu).")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "izvoz.xlsx"
+        src.write_bytes(data)
+        subprocess.run([exe, "--headless", "--convert-to", "ods", "--outdir", tmp, str(src)], check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out = Path(tmp) / "izvoz.ods"
+        if not out.exists():
+            raise AppError("Pretvorba v .ods ni uspela.")
+        return out.read_bytes()
+
+
+def _safe(s):
+    return re.sub(r"[^\w.\-]+", "_", str(s or "x"))
+
+
+H = Handler
+ROUTES = [
+    (r"/api/meta", "GET", H.meta),
+    (r"/api/groups", "GET", H.groups_get),
+    (r"/api/groups", "PUT", H.groups_put),
+    (r"/api/groups/test", "GET", H.groups_test),
+    (r"/api/shapes", "GET", H.shapes_get),
+    (r"/api/shapes", "PUT", H.shapes_put),
+    (r"/api/shapes/reset", "POST", H.shapes_reset),
+    (r"/api/settings", "PUT", H.settings_put),
+    (r"/api/company", "GET", H.company_get),
+    (r"/api/company", "PUT", H.company_put),
+    (r"/api/mapa/template", "GET", H.mapa_get),
+    (r"/api/risbe/plan", "POST", H.risbe_plan),
+    (r"/api/risbe/sheet", "GET", H.risbe_sheet),
+    (r"/api/mapa/template", "POST", H.mapa_put),
+    (r"/api/mapa/template", "DELETE", H.mapa_delete),
+    (r"/api/admin/check", "POST", H.admin_check),
+    (r"/api/materials/apply-scrap", "POST", H.materials_apply_scrap),
+    (r"/api/import/profiles", "GET", H.profiles_list),
+    (r"/api/import/profiles/delete", "POST", H.profile_delete),
+    (r"/api/materials", "GET", H.materials_list),
+    (r"/api/materials", "POST", H.material_save),
+    (r"/api/materials/propose", "GET", H.material_propose),
+    (r"/api/materials/suggest-ident", "POST", H.material_suggest_ident),
+    (r"/api/materials/export\.xlsx", "GET", H.materials_export),
+    (r"/api/materials/import", "POST", H.materials_import),
+    (r"/api/materials/(\d+)", "GET", H.material_get),
+    (r"/api/materials/(\d+)", "PUT", H.material_save),
+    (r"/api/problems", "GET", H.problems),
+    (r"/api/search", "GET", H.search),
+    (r"/api/artikli", "GET", H.artikli_list),
+    (r"/api/artikli/attention", "GET", H.artikli_attention),
+    (r"/api/artikli", "POST", H.artikel_save),
+    (r"/api/artikli/(\d+)", "GET", H.artikel_get),
+    (r"/api/artikli/(\d+)", "PUT", H.artikel_save),
+    (r"/api/artikli/(\d+)", "DELETE", H.artikel_delete),
+    (r"/api/artikli/(\d+)/copy", "POST", H.artikel_copy),
+    (r"/api/artikli/(\d+)/from-positions", "POST", H.artikel_from_positions),
+    (r"/api/artikli/(\d+)/report", "GET", H.artikel_report),
+    (r"/api/artikli/(\d+)/export\.xlsx", "GET", H.artikel_xlsx),
+    (r"/api/artikli/(\d+)/attachments", "POST", H.attachment_add),
+    (r"/api/attachments/(\d+)", "GET", H.attachment_get),
+    (r"/api/import/preview", "POST", H.import_preview),
+    (r"/api/import/part", "POST", H.import_part),
+    (r"/api/import/remap", "POST", H.import_remap),
+    (r"/api/import/profile", "POST", H.import_profile),
+    (r"/api/import/attach", "POST", H.import_attach),
+    (r"/api/import/legacy-order", "POST", H.import_legacy_order),
+    (r"/api/narocila", "GET", H.narocila_list),
+    (r"/api/narocila", "POST", H.narocilo_save),
+    (r"/api/narocila/(\d+)", "GET", H.narocilo_get),
+    (r"/api/narocila/(\d+)", "PUT", H.narocilo_save),
+    (r"/api/narocila/(\d+)", "DELETE", H.narocilo_delete),
+    (r"/api/narocila/(\d+)/confirm", "POST", H.narocilo_confirm),
+    (r"/api/narocila/(\d+)/unlock", "POST", H.narocilo_unlock),
+    (r"/api/narocila/(\d+)/refresh-line", "POST", H.narocilo_refresh_line),
+    (r"/api/narocila/(\d+)/report", "GET", H.narocilo_report),
+    (r"/api/narocila/(\d+)/sklopi", "PUT", H.narocilo_sklopi),
+    (r"/api/narocila/(\d+)/export\.xlsx", "GET", H.narocilo_xlsx),
+    (r"/api/backup", "GET", H.backup),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Kosovnice")
+    ap.add_argument("--config", default=str(ROOT / "config.ini"))
+    ap.add_argument("--host")
+    ap.add_argument("--port", type=int)
+    ap.add_argument("--data", help="folder za SQLite bazo (če ni SQL Serverja)")
+    ap.add_argument("--reset-password", action="store_true",
+                    help="izbriši geslo za skupne nastavitve (če je pozabljeno) in končaj")
+    a = ap.parse_args()
+    cfg = configparser.ConfigParser()
+    cfg.read(a.config, encoding="utf-8")
+    for sec in ("server", "db", "dwg"):
+        if not cfg.has_section(sec):
+            cfg.add_section(sec)
+    if a.data:
+        cfg.set("db", "data_dir", a.data)
+    host = a.host or cfg.get("server", "host", fallback="0.0.0.0")
+    port = a.port or cfg.getint("server", "port", fallback=8080)
+    if a.reset_password:  # only someone who can run programs on the server can do this
+        app = App(cfg)
+        app.db.exec("DELETE FROM settings WHERE k=?", ("admin_hash",))
+        app.repo.log("company", 0, "strežnik", "geslo za skupne nastavitve izbrisano (--reset-password)")
+        app.db.commit()
+        print("Geslo je izbrisano. Novo nastaviš v aplikaciji: Nastavitve → Sistem.")
+        return
+    Handler.app = App(cfg)
+    srv = ThreadingHTTPServer((host, port), Handler)
+    print(f"Kosovnice teče: http://{'localhost' if host == '0.0.0.0' else host}:{port}  (baza: {Handler.app.db.dialect})")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

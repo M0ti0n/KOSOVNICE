@@ -1,0 +1,144 @@
+/* Uvoz ▾ dropdown and the review panel ("Pregled uvoza") shared by ARTIKEL and NAROČILO. */
+"use strict";
+
+const Importer = {
+  /* Returns html for the button + dropdown. Call bind() after inserting. */
+  html(id, purpose, extraOptions = "") {
+    const fm = purpose === "artikel"
+      ? `<span>DWG</span><span>DXF</span><span>PDF</span><span>XLSX / XLS / CSV</span><span class="off">STEP · kasneje</span>`
+      : `<span>PDF</span><span>XLSX / XLS / CSV</span><span>stara KOSOVNICA</span><span>mapa DXF (laser)</span>`;
+    const what = purpose === "artikel" ? "risbo ali kosovnico" : "seznam artiklov s količinami";
+    return `<div class="dd" id="${id}">
+      <button type="button" class="btn primary sm" data-dd>Uvoz ▾</button>
+      <div class="ddp" hidden>
+        <div class="drop">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--link)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7 9l5-5 5 5"></path><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"></path></svg>
+          <div style="font-weight:600;margin:4px 0">Povleci ${what} sem</div>
+          <div style="font-size:13px">ali <label style="color:var(--link);text-decoration:underline;cursor:pointer">izberi…<input type="file" hidden data-file multiple accept=".dwg,.dxf,.pdf,.xlsx,.xlsm,.xls,.csv,.txt"></label></div>
+          <div class="fmts">${fm}</div>
+          ${purpose === "narocilo" ? `<div class="small muted" style="margin-top:6px">DXF pozicij za laser za celo naročilo: povleci mapo (npr. LASER) ali
+            <label style="color:var(--link);text-decoration:underline;cursor:pointer">izberi mapo…<input type="file" hidden data-dir webkitdirectory multiple></label>
+            – podmape so sklopi (npr. POGON), v njih mape debelin (npr. PL 5).</div>` : ""}
+          ${purpose === "artikel" ? `<div class="small muted" style="margin-top:6px">DXF pozicij za laser (npr. <span class="mono">1561-12-13_P1_3KOS</span>): izberi ali povleci vse naenkrat – ali cele mape
+            (<label style="color:var(--link);text-decoration:underline;cursor:pointer">izberi mapo…<input type="file" hidden data-dir webkitdirectory multiple></label>); ime mape, npr. »5 mm« ali »PL 5«, da debelino.</div>` : ""}
+        </div>
+        <label class="fl lc">ali prilepi tabelo (Ctrl+V iz Excela)<textarea class="f" rows="2" data-paste placeholder="prilepi vrstice z glavo…" style="font-family:var(--mono);font-size:12px"></textarea></label>
+        ${extraOptions}
+        <div class="small muted">Po uvozu se vrstice pokažejo desno v »Pregled uvoza«, kjer jih potrdiš.</div>
+      </div>
+    </div>`;
+  },
+  isPart(name) { return /[\s_-](P|POZ|POS)\.?\s*\d+[A-Za-z]?([\s_-]+\d+\s*(KOS|KOSA|KOSI|KOM|PCS|X)?\.?)?(\s*\(\d+\))?\.(dxf|dwg)$/i.test(name); },
+  bind(root, purpose, onPreview) {
+    const btn = $("[data-dd]", root), panel = $(".ddp", root), drop = $(".drop", root);
+    btn.onclick = () => { closeDropdowns(panel); panel.hidden = !panel.hidden; };
+    const send = async (name, blob) => {
+      panel.hidden = true;
+      toast("Berem " + name + " …");
+      const nav = App.nav;
+      const prev = await App.api("POST", `/api/import/preview?purpose=${purpose}&filename=${encodeURIComponent(name)}`, blob);
+      if (nav !== App.nav) { toast(`Uvoz ${name} prekinjen – med branjem si odprl drug zavihek. Uvozi znova.`, true); return; }
+      onPreview(prev, Importer.options(root));
+    };
+    // laser parts: one DXF per position, named "1561-12-13_P1_3KOS" – several files at once
+    const sendParts = async (files) => {
+      panel.hidden = true;
+      toast(`Berem ${files.length} DXF …`);
+      const nav = App.nav;
+      const parts = [];
+      for (const f of files) {
+        // the folder a part is stored in says the sheet thickness (e.g. "PL 5", "5 mm", "INOX 3")
+        const path = f._path || f.webkitRelativePath || "", folder = path.split("/").slice(-2, -1)[0] || "";
+        let r;
+        try { r = await App.api("POST", `/api/import/part?filename=${encodeURIComponent(f.name)}`, f, { quiet: true }); }
+        catch (e) { r = { filename: f.name, name: null, geo: null, error: e.message }; }
+        r.folder = folder;
+        r.path = path;
+        parts.push(r);
+        if (nav !== App.nav) { toast("Uvoz DXF prekinjen – med branjem si odprl drug zavihek. Uvozi znova.", true); return; }
+        if (parts.length % 20 === 0) toast(`Berem DXF … ${parts.length}/${files.length}`);
+      }
+      onPreview({ kind: "parts", filename: files.length === 1 ? files[0].name : `${files.length} DXF datotek`, parts }, Importer.options(root));
+    };
+    const take = (list) => {
+      const files = [...list];
+      if (!files.length) return;
+      if (files.every((f) => /\.(dxf|dwg)$/i.test(f.name)) && (purpose === "narocilo" || files.length > 1 || Importer.isPart(files[0].name))) return sendParts(files);
+      if (files.length > 1) toast("Več datotek hkrati gre samo za DXF pozicij (npr. 1561-12-13_P1_3KOS.dxf). Berem prvo.", true);
+      send(files[0].name, files[0]);
+    };
+    $("[data-file]", root).onchange = (e) => { take(e.target.files); e.target.value = ""; };
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+    drop.ondragleave = () => drop.classList.remove("over");
+    drop.ondrop = async (e) => {
+      e.preventDefault(); drop.classList.remove("over");
+      // folders dropped: read all DXF inside them (and remember each file's folder – it holds the thickness)
+      const entries = [...(e.dataTransfer.items || [])].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+      if (entries.some((en) => en.isDirectory)) {
+        const out = [];
+        const walk = (en) => new Promise((res) => {
+          if (en.isFile) return en.file((f) => { f._path = en.fullPath.replace(/^\//, ""); if (/\.(dxf|dwg)$/i.test(f.name)) out.push(f); res(); }, () => res());
+          const rd = en.createReader(), all = [];
+          const more = () => rd.readEntries(async (batch) => { if (!batch.length) { for (const c of all) await walk(c); return res(); } all.push(...batch); more(); }, () => res());
+          more();
+        });
+        for (const en of entries) await walk(en);
+        if (!out.length) { toast("V mapi ni DXF datotek.", true); return; }
+        return sendParts(out);
+      }
+      take(e.dataTransfer.files);
+    };
+    const dirIn = $("[data-dir]", root);
+    if (dirIn) dirIn.onchange = (e) => { const fs = [...e.target.files].filter((f) => /\.(dxf|dwg)$/i.test(f.name)); e.target.value = ""; if (fs.length) sendParts(fs); else toast("V mapi ni DXF datotek.", true); };
+    $("[data-paste]", root).addEventListener("paste", (e) => {
+      const text = (e.clipboardData || window.clipboardData).getData("text");
+      if (!text || !text.includes("\n")) return;
+      e.preventDefault();
+      send("prilepljeno.csv", new Blob([text], { type: "text/csv" }));
+    });
+  },
+  options(root) {
+    const o = {};
+    $$("[data-opt]", root).forEach((el) => { o[el.dataset.opt] = el.type === "checkbox" ? el.checked : (el.type === "radio" ? (el.checked ? el.value : o[el.dataset.opt]) : el.value); });
+    return o;
+  },
+
+  /* ---------- mapping bar (table imports) */
+  mappingHtml(prev) {
+    if (prev.kind !== "table" || !prev.headers || !prev.headers.length) return "";
+    const opts = Object.entries(prev.fields || {});
+    return `<div style="margin-bottom:10px">
+      <div class="small muted" style="text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Stolpci → polja ${prev.profile_used ? '<span class="badge navy">shranjen profil</span>' : ""}
+        ${prev.sheets && prev.sheets.length > 1 ? ` · list <select class="f" data-sheet style="padding:1px 4px;font-size:12px">${prev.sheets.map((s) => `<option ${s === prev.sheet ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : ""}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px">
+      ${prev.headers.map((h, k) => h ? `<label style="display:inline-flex;gap:4px;align-items:center;padding:2px 4px 2px 8px;border:1px solid var(--line);border-radius:5px">
+        <span class="mono">${esc(h.slice(0, 24))}</span> →
+        <select data-map="${k}" style="font-size:12px;border:0;background:transparent">${opts.map(([v, l]) => `<option value="${v}" ${(prev.mapping[k] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : "").join("")}
+      </div></div>`;
+  },
+  bindMapping(box, prev, purpose, rerender) {
+    const remap = async (sheet) => {
+      const mapping = {};
+      $$("[data-map]", box).forEach((s) => { if (s.value) mapping[s.dataset.map] = s.value; });
+      const p = await App.api("POST", "/api/import/remap", { token: prev.token, mapping: sheet ? null : mapping, sheet: sheet || prev.sheet, purpose });
+      rerender(p);
+    };
+    $$("[data-map]", box).forEach((s) => (s.onchange = () => remap()));
+    const sh = $("[data-sheet]", box);
+    if (sh) sh.onchange = () => remap(sh.value);
+  },
+  saveProfile(prev) {
+    if (prev.kind === "table" && prev.signature && prev.mapping && Object.keys(prev.mapping).length) {
+      App.api("POST", "/api/import/profile", { signature: prev.signature, mapping: prev.mapping }, { quiet: true }).catch(() => {});
+    }
+  },
+  dims(l) {
+    if (l.d_out) return `Ø${fmtIn(l.d_out)}/${fmtIn(l.d_in || 0)}`;
+    return [l.length, l.width].filter((x) => x != null).map(fmtIn).join(" × ");
+  },
+  dot(st) {
+    if (st === "ok") return `<span title="ujemanje" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#2f7a4b"></span>`;
+    if (st === "ambiguous") return `<span title="izberi različico" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:#c26a00"></span>`;
+    return `<span title="ni v bazi" style="display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:10px solid #b3261e"></span>`;
+  },
+};
