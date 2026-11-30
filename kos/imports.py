@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 from . import recog
-from .repo import nkey, fnum
+from .repo import nkey, fnum, snum
 from .db import now
 
 FIELDS = {
@@ -60,8 +60,24 @@ def cell(v):
 
 # ---------------------------------------------------------------- reading sources
 def read_sheets(filename, data):
-    """-> list of (sheet_name, rows)"""
+    """-> list of (sheet_name, rows). A damaged file or a file of another kind under this name gives a plain
+    message (ValueError), never a server error."""
+    try:
+        return _read_sheets(filename, data)
+    except ValueError:
+        raise
+    except MemoryError:
+        raise ValueError(f"Datoteka {filename} je prevelika za branje.")
+    except Exception as e:  # noqa – every reader (pdfminer, openpyxl, csv, xlrd) has its own error types
+        kind = Path(filename).suffix.lower().lstrip(".").upper() or "?"
+        raise ValueError(f"Datoteke {filename} ni mogoče prebrati kot {kind} – je poškodovana ali v drugi obliki "
+                         f"({type(e).__name__}).") from e
+
+
+def _read_sheets(filename, data):
     ext = Path(filename).suffix.lower()
+    if ext in (".csv", ".txt", ".pdf") and not data.strip():
+        raise ValueError(f"Datoteka {filename} je prazna.")
     if ext in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
         try:
@@ -84,11 +100,15 @@ def read_sheets(filename, data):
             raise ValueError(f"Datoteke {filename} ni mogoče odpreti kot .xls – je poškodovana ali v drugi obliki.") from e
         return [(sh.name, [[cell(c.value) for c in sh.row(i)] for i in range(sh.nrows)]) for sh in book.sheets()]
     if ext in (".csv", ".txt"):
+        if data[:2] == b"PK" or data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" or b"\x00" in data[:4096]:
+            raise ValueError(f"Datoteka {filename} ni besedilo (CSV) – je morda Excel? Shrani jo kot .xlsx ali .csv.")
         text = _decode(data)
         sample = text[:3000]
         delim = ";" if sample.count(";") > sample.count(",") else ("\t" if sample.count("\t") > sample.count(",") else ",")
         return [("csv", [[cell(c) for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim)])]
     if ext == ".pdf":
+        if not data.lstrip()[:5].startswith(b"%PDF"):
+            raise ValueError(f"Datoteka {filename} ni PDF – je poškodovana ali ima napačno končnico.")
         return [("pdf", read_pdf(data))]
     if ext == ".dxf":
         rows, title = read_dxf(data)
@@ -192,6 +212,12 @@ def read_pdf_list(pdf):
                 # where the name's own text starts: back at the column's left edge (the number may run past it)
                 i = next((k for k in at if ch[k - 1]["x1"] > ch[k]["x0"] + 1), at[0] if at else None)
                 if i is None:
+                    # the name is not exactly under the header word (padding, centred header): split at the gap
+                    # between two words nearest to the column, not inside a word ('1.1001-02-11 RO' + 'CICA 1')
+                    gaps = [k for k in range(1, len(ch)) if ch[k]["text"].strip() and ch[k]["x0"] - ch[k - 1]["x1"] > 1.2
+                            and abs(ch[k]["x0"] - hdr["name"]) < 25 and ch[k]["x0"] < hdr["qty"] - 1]
+                    i = min(gaps, key=lambda k: abs(ch[k]["x0"] - hdr["name"])) if gaps else None
+                if i is None:
                     i = next((k for k, c in enumerate(ch) if c["x0"] >= hdr["name"] - 0.25), len(ch))
                 left = _text_of(ch[:i])
                 m = re.match(r"^(\d+)\s*[.)]\s*(\S.*)$", left)
@@ -213,22 +239,47 @@ def read_pdf_list(pdf):
     return [head] + [r[:5] for r in rows]
 
 
+def _pdf_continued(best, at, tables):
+    """A list printed over several pages is one table per page: the table with the header goes on with the
+    tables of the same width on the following pages (a repeated header row on them is left out)."""
+    ncol = len(best[0])
+    hi = max(range(min(15, len(best))), key=lambda i: _header_score(best[i])[0])
+    head = [hnorm(c) for c in best[hi]]
+    out, page = list(best), at[0]
+    for pi, ti, rows in tables:
+        if (pi, ti) <= at or pi > page + 1:
+            continue
+        if len(rows[0]) != ncol:
+            continue
+        if pi == at[0]:
+            continue   # another table on the header's own page (title block, notes …)
+        k = 0
+        while k < len(rows) and k < 15 and ([hnorm(c) for c in rows[k]] == head or _header_score(rows[k])[0] >= 2):
+            k += 1     # the header printed again on top of the page
+        out += rows[k:]
+        page = pi
+    return out
+
+
 def read_pdf(data):
     import pdfplumber
-    best, best_score = None, -1
-    words_all = []
+    best, best_score, best_at = None, -1, None
+    words_all, tables = [], []
     with pdfplumber.open(io.BytesIO(data)) as pdf:
-        for page in pdf.pages[:20]:
-            for t in page.extract_tables() or []:
+        for pi, page in enumerate(pdf.pages[:60]):
+            for ti, t in enumerate(page.extract_tables() or []):
                 rows = [[cell(c) for c in r] for r in t if r]
+                if not rows:
+                    continue
+                tables.append((pi, ti, rows))
                 sc = max((_header_score(r)[0] for r in rows[:15]), default=0) * 100 + len(rows)
                 if sc > best_score:
-                    best, best_score = rows, sc
+                    best, best_score, best_at = rows, sc, (pi, ti)
             for w in page.extract_words(keep_blank_chars=False, use_text_flow=False):
                 words_all.append({"x": w["x0"], "y": -w["top"] - page.page_number * 10000, "h": w["bottom"] - w["top"],
                                   "text": w["text"]})
         if best and best_score >= 200:
-            return best
+            return _pdf_continued(best, best_at, tables)
         listed = read_pdf_list(pdf)
         if listed:
             return listed
@@ -609,7 +660,7 @@ def parse_legacy(rows, divide=True):
     warnings, machine_name = [], ""
     for idx, raw in enumerate(rows[3:], start=4):
         r = [(raw[i] if i < len(raw) else "") for i in range(21)]
-        pos, number, qty, mat = r[0], r[1], fnum(r[3]), r[5]
+        pos, number, qty, mat = r[0], r[1], snum(r[3]), r[5]
         h_text = r[7]
         if not mat:
             if number or (h_text and not pos):
@@ -668,11 +719,20 @@ def table_to_lines(rows, header_i, mapping):
             continue
         if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):
             continue
+        qraw = str(d.get("qty") if d.get("qty") is not None else "").strip()
+        qty = snum(qraw)
+        warn = []
+        if qraw and (qty is None or qty <= 0):
+            warn.append(f"količina »{qraw[:20]}« ni prebrana – vpisano 1, preveri")
+        for f, lab in (("length", "dolžina"), ("width", "širina")):
+            v = str(d.get(f) if d.get(f) is not None else "").strip()
+            if v and snum(v) is None:
+                warn.append(f"{lab} »{v[:20]}« ni prebrana – preveri")
         line = {"pos": d.get("pos", ""), "naziv_raw": d.get("naziv", ""), "mat_raw": d.get("mat", ""),
-                "qty": fnum(d.get("qty")) or 1.0, "length": fnum(d.get("length")), "width": fnum(d.get("width")),
+                "qty": qty if qty and qty > 0 else 1.0, "length": snum(d.get("length")), "width": snum(d.get("width")),
                 "d_out": None, "d_in": None, "corr": fnum(d.get("corr")), "note": d.get("note", ""),
                 "drawing_no": d.get("drawing_no", ""), "artikel_no": d.get("artikel_no", ""),
-                "cells": r}
+                "cells": r, "qwarn": warn}
         dims = parse_dims(d.get("dims", ""))
         if not dims and line["length"] is None:
             m = re.search(r"\bL\s*=\s*(\d+(?:[.,]\d+)?)", line["naziv_raw"] or "", re.I)
@@ -700,6 +760,11 @@ def propose(lines, matcher, groups):
             # special rule: the drawing names a material we don't know – don't let it pass as plain steel unnoticed
             ln["status"] = "ambiguous"
             ln["notice"] = ((ln["notice"] + " · ") if ln["notice"] else "") + f"material »{ln.get('mat_raw') or ''}« ni prepoznan – preveri"
+        if ln.get("qwarn"):
+            ln["notice"] = " · ".join(([ln["notice"]] if ln["notice"] else []) + ln["qwarn"])
+            if ln["status"] == "ok":
+                ln["status"] = "ambiguous"
+        ln.pop("qwarn", None)
         ln["material"] = _pub(m) if m else None
         ln["candidates"] = [_pub(c) for c in cands[:8]]
         if m and not any(c["id"] == m["id"] for c in ln["candidates"]):
@@ -802,6 +867,7 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
                 l["drawing_no"] = ""
             l["name"] = l.get("naziv_raw", "")
             l["artikel"] = {"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"]} if a else None
+            l["warn"] = [w for w in l.pop("qwarn", []) if w.startswith("količina")]
             l.pop("cells", None)
     return {"kind": "table", "sheet": sh[0], "sheets": [s[0] for s in sheets], "headers": headers,
             "mapping": {str(k): v for k, v in mapping.items()}, "profile_used": bool(prof) and mapping_override is None,

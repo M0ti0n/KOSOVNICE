@@ -29,6 +29,10 @@ KOSOVNICE - INSTALLING ON A NEW TEST PC
    copy the file data\kosovnice.sqlite from the first PC into the same place
    in the new folder. Without it, the new PC starts empty with the default
    material base.
+   Version 2.8 upgrades an older database the first time it starts (a backup copy
+   goes to data\backup). After that, don't start an older Kosovnice (2.2 or
+   earlier) on it: the old version doesn't check the database version and has no
+   sign-in. To go back, use the copy in data\backup.
 
 
 4. INSTALL THE LIBRARIES (one time)
@@ -100,3 +104,11 @@ IF SOMETHING GOES WRONG
       Step 4 didn't finish. Run it again and send the red text.
 - "V ... ni mape naročila"
       The order number in Kosovnice doesn't match the start of the folder name.
+- Pages load only partly now and then, or a screen stays empty ("... is not defined")
+      An antivirus that inspects web traffic (e.g. Avast) can interrupt it.
+      Add an exception for http://localhost:8080 (or the server's address) in the
+      antivirus' web shield.
+- A backup of the database was given to someone before version 2.8.1
+      Old backups held the key that signs sign-ins. As admin, change it with:
+          py server.py --new-signin-key
+      Everyone then signs in again.

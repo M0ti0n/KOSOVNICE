@@ -161,7 +161,8 @@ const calcOfLine = (ln) => (ln.kind === "sub" ? "S" : ln.material ? ln.material.
 // same checks as the server's "preveri" (kos/calc.py explode + repo._art_state), so the artikel and the
 // order it is used in agree: flagged rows, empty positions and material rows without the size they need
 function lineProblem(l) {
-  if (l.flag) return true;
+  if (l.flag || BAD_KEYS.some((k) => l[k])) return true;
+  if (!isEmptyLine(l) && !Number(l.qty) && (l.kind === "sub" || l.material || l.naziv)) return true;   // 0 kos
   if (l.kind === "sub") return false;
   if (isPlaceholder(l)) return true;
   const c = l.material ? l.material.calc : l.naziv ? l.calc || "C" : null;
@@ -304,10 +305,10 @@ function rowHtml(ln, i) {
     <td><div style="display:flex;align-items:center"><input class="c nm" data-f="naziv" value="${esc(label)}" placeholder="Išči: pl 5, ipe 180, cev p 80x40… ali risbo">${tag}</div></td>
     <td><input class="c" data-f="mat" value="${esc(matTxt)}" style="${matSt}" ${isSub ? "disabled" : ""}></td>
     <td class="c-ident"><span class="ident">${isSub ? esc((ln.child || {}).artikel_no || "") : m ? (m.ident ? esc(m.ident) : '<span class="badge warn">ni IDENT</span>') : ""}</span></td>
-    <td><input class="c n" data-f="qty" value="${fmtIn(ln.qty)}"></td>
-    <td><input class="c n" data-f="l" ${dis1} value="${ring ? "Ø" + fmtIn(ln.d_out) : fmtIn(ln.length)}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm / Ø" : ""}"></td>
-    <td><input class="c n" data-f="w" ${dis2} value="${ring ? fmtIn(ln.d_in) : fmtIn(ln.width)}" placeholder="${c === "B" ? (ring ? "d" : "mm") : ""}"></td>
-    <td class="corrc">${ln.corr_expr ? '<span class="fxmark" title="formula">ƒ</span>' : ""}<input class="c n ${ln.corr_expr ? "fx" : ""}" data-f="corr" ${dis3} value="${corrShow}" title="${esc(ln.corr_expr || "")}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm²" : ""}"></td>
+    <td><input class="c n${cellErr(ln, "qty")}" data-f="qty" value="${esc(cellVal(ln, "qty", fmtIn(ln.qty)))}"></td>
+    <td><input class="c n${cellErr(ln, "l")}" data-f="l" ${dis1} value="${esc(cellVal(ln, "l", ring ? "Ø" + fmtIn(ln.d_out) : fmtIn(ln.length)))}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm / Ø" : ""}"></td>
+    <td><input class="c n${cellErr(ln, "w")}" data-f="w" ${dis2} value="${esc(cellVal(ln, "w", ring ? fmtIn(ln.d_in) : fmtIn(ln.width)))}" placeholder="${c === "B" ? (ring ? "d" : "mm") : ""}"></td>
+    <td class="corrc">${ln.corr_expr ? '<span class="fxmark" title="formula">ƒ</span>' : ""}<input class="c n ${ln.corr_expr ? "fx" : ""}${ln.corr_bad ? " err" : ""}" data-f="corr" ${dis3} value="${esc(ln.corr_bad && ln.raw && ln.raw.corr != null ? ln.raw.corr : corrShow)}" title="${esc(ln.corr_expr || "")}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm²" : ""}"></td>
     <td class="massc" data-net>${fmt(net, 3)}</td>
     <td style="white-space:nowrap"><button class="rowx" data-ins="${i}" tabindex="-1" title="Vstavi vrstico pod to (pozicije pod njo se premaknejo) · Ctrl+I vstavi nad trenutno · razdeljeno pozicijo označi z 2a, 2b …">+</button></td>
   </tr>`;
@@ -432,6 +433,17 @@ function restoreLabel(i) {
   inp.value = labelOf(ln);
 }
 
+// a cell holding text that is not a valid value: red, and the line keeps the reason so saving is refused
+function badCell(inp, ln, key, why) {
+  inp.classList.toggle("err", !!why);
+  const f = key.split("_")[0];
+  if (why) { ln[key] = why; inp.title = why; (ln.raw || (ln.raw = {}))[f] = inp.value; }
+  else { delete ln[key]; if (ln.raw) delete ln.raw[f]; if (inp.title && key !== "corr_bad") inp.title = ""; }
+}
+// what a cell shows when re-drawn: the typed text while it is invalid, otherwise the value
+const cellVal = (ln, f, v) => (ln.raw && ln.raw[f] != null ? ln.raw[f] : v);
+const cellErr = (ln, f) => (ln.raw && ln.raw[f] != null ? " err" : "");
+const BAD_KEYS = ["qty_bad", "l_bad", "w_bad", "corr_bad"];
 function bindCell(inp) {
   const f = inp.dataset.f;
   const i = () => Number(inp.closest("tr").dataset.i);
@@ -450,8 +462,11 @@ function bindCell(inp) {
     const k = i(), ln = ED.lines[k], v = inp.value;
     if (f === "pos") ln.pos = v;
     else if (f === "mat") ln.mat_text = v;
-    else if (f === "qty") ln.qty = num(v) ?? 0;
-    else if (f === "l") {
+    else if (f === "qty") {
+      const q = num(v);
+      badCell(inp, ln, "qty_bad", v.trim() && (q === null || q < 0) ? (q === null ? `»${v.trim()}« ni število` : "kos ne more biti negativna") : "");
+      if (!ln.qty_bad) ln.qty = q ?? 0;
+    } else if (f === "l") {
       const m = v.trim().match(/^[dDøØ]\s*([^/]*)(?:\/\s*[dDøØ]?\s*(.*))?$/);   // D320 or D320/D100 (ring: outer / hole)
       if (m && calcOfLine(ln) === "B") {
         const wIn = $('input[data-f="w"]', inp.closest("tr"));
@@ -463,14 +478,19 @@ function bindCell(inp) {
         if (ln.d_out) { ln.width = ln.d_in; ln.d_in = null; }
         ln.d_out = null; ln.length = num(v);
       }
-    } else if (f === "w") { if (ln.d_out) ln.d_in = num(v); else ln.width = num(v); }
+      const bad = m && calcOfLine(ln) === "B" ? (m[1].trim() && num(m[1]) === null) || (m[2] && m[2].trim() && num(m[2]) === null) : v.trim() && ln.length === null;
+      badCell(inp, ln, "l_bad", bad ? `»${v.trim()}« ni mera` : "");
+    } else if (f === "w") {
+      if (ln.d_out) ln.d_in = num(v); else ln.width = num(v);
+      badCell(inp, ln, "w_bad", v.trim() && num(v) === null ? `»${v.trim()}« ni mera` : "");
+    }
     else if (f === "corr") {
       try {
         const val = evalFormula(v);
         ln.corr = val;
         ln.corr_expr = v.trim().startsWith("=") ? v.trim() : "";
-        inp.classList.remove("err"); inp.title = ln.corr_expr;
-      } catch (err) { inp.classList.add("err"); inp.title = err.message; }
+        inp.classList.remove("err"); inp.title = ln.corr_expr; delete ln.corr_bad; if (ln.raw) delete ln.raw.corr;
+      } catch (err) { inp.classList.add("err"); inp.title = err.message; ln.corr_bad = `korekcija »${v.trim()}« – ${err.message}`; (ln.raw || (ln.raw = {})).corr = v; }
     }
     if (!isEmptyLine(ln) && !ln.pos && f !== "pos") { ln.pos = nextPos(); const pe = $('input[data-f="pos"]', inp.closest("tr")); if (pe) pe.value = ln.pos; }
     dirty();
@@ -655,6 +675,8 @@ function updateRow(i) {
   const tr = $(`#grid tr[data-i="${i}"]`);
   if (!tr) return;
   $("[data-net]", tr).textContent = fmt(lineMass(ED.lines[i]).net, 3);
+  const st = $(".ehead .status");
+  if (st) st.outerHTML = artStatus();   // "V redu" / "N za preveriti" follows what is typed
   updateTotals();
   if (i === ED.cur) showDetail();
 }
@@ -1130,7 +1152,7 @@ function renderArtImport(box) {
   box.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px">
       <span class="mono" style="font-weight:600">${esc(p.filename)}</span>
-      <span class="small muted">${p.kind === "legacy" ? "stara KOSOVNICA" : "tabela"} · ${lines.length} vrstic</span>
+      <span class="small muted">${p.kind === "legacy" ? "stara KOSOVNICA" : "tabela"} · ${nn(lines.length, "vrstic")}</span>
       ${p.title && p.title.drawing_no ? `<span class="badge navy">glava: ${esc(p.title.drawing_no)} ${esc(p.title.drawing_name || "")}</span>` : ""}
     </div>
     ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
@@ -1272,6 +1294,13 @@ async function saveArtikel() {
   const a = ED.a;
   if (ED.saving) return;
   if (!String(a.drawing_no || "").trim()) { toast("Vpiši številko risbe.", true); $("#h_drawing").focus(); return; }
+  const badI = ED.lines.findIndex((l) => BAD_KEYS.some((k) => l[k]));
+  if (badI >= 0) {
+    const l = ED.lines[badI], k = BAD_KEYS.find((x) => l[x]);
+    toast(`Ni shranjeno – poz. ${l.pos || "?"}: ${l[k]}. Popravi rdečo celico.`, true);
+    focusCell(badI, { qty_bad: "qty", l_bad: "l", w_bad: "w", corr_bad: "corr" }[k]);
+    return;
+  }
   const unknown = ED.lines.filter((l) => l.kind === "mat" && !l.material && l.naziv && !l.unit_mass);
   if (unknown.length) toast(`${unknown.length} vrstic nima materiala iz baze – shranjene so označene.`);
   const body = artikelBody(a, ED.lines), sent = JSON.stringify(body);

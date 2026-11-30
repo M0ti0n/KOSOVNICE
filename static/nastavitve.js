@@ -356,7 +356,7 @@ function nsSistem() {
         ${App.company.has_password ? '<button class="btn sm" id="s_pw_rm">Odstrani geslo</button>' : ""}`,
       "neobvezno – ščiti skupne nastavitve in Prepoznavanje (oblike, pripone). Pozabljeno geslo: na strežniku v mapi aplikacije zaženi ponastavi_geslo.bat (podatki ostanejo)")}
     ${row("Baza", `${App.meta.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"} · ${App.meta.materials} materialov
-        ${App.meta.dialect !== "mssql" ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}
+        ${App.meta.dialect !== "mssql" && Auth.isAdmin() ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}
     <h3>Shranjeni profili stolpcev pri uvozu</h3>
     <p class="small muted">Nastanejo sami, ko pri uvozu potrdiš stolpce. Če se je oblika tabele spremenila in uvoz bere napačne stolpce, profil izbriši.</p>
     <div id="s_prof" class="muted small">Nalagam…</div>`;

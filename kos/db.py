@@ -9,11 +9,23 @@ SQL Server connection string example (config.ini or --mssql):
 """
 import sqlite3
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
+
+
+_last_now = [""]
+_now_lock = threading.Lock()
 
 
 def now():
-    return datetime.now().isoformat(timespec="seconds")
+    """Time of a change, to the millisecond, and never the same twice: 'updated' is also the version an
+    edit starts from, so two saves (even in the same millisecond) must never get the same value."""
+    with _now_lock:
+        t = datetime.now().isoformat(timespec="milliseconds")
+        if t <= _last_now[0]:
+            d = datetime.fromisoformat(_last_now[0]) + timedelta(milliseconds=1)
+            t = d.isoformat(timespec="milliseconds")
+        _last_now[0] = t
+        return t
 
 
 # ---------------------------------------------------------------- schema

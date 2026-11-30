@@ -229,6 +229,8 @@ def explode(load_artikel, mats, roots, groups=None, rules=None):
                     issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {ch['drawing_no']} vsebuje samega sebe – izpuščeno")
                     continue
                 total = (ln["qty"] or 0) * mult
+                if not ln["qty"]:
+                    issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {ch['drawing_no']} – ni količine (0 kos)")
                 row = {"type": "sub", "level": level, "pos": ln["pos"], "artikel_id": ch["id"],
                        "drawing_no": ch["drawing_no"], "name": ch["drawing_name"], "artikel_no": ch["artikel_no"],
                        "qty": ln["qty"], "total_qty": total, "parent": a["drawing_no"]}
@@ -262,8 +264,11 @@ def explode(load_artikel, mats, roots, groups=None, rules=None):
                 issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – manjka dolžina")
             elif mc == "B" and not ln.get("d_out") and not (ln.get("length") and ln.get("width")):
                 issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – manjka mera (dolžina × širina ali premer)")
-            if n < 0:
-                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: korekcija je večja od mere – negativna masa")
+            if not ln["qty"]:
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – ni količine (0 kos)")
+            elif n < 0:
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: "
+                              + ("negativna količina" if ln["qty"] < 0 else "korekcija je večja od mere") + " – negativna masa")
             if m["id"] and not m.get("ident"):
                 issues.append(f"{m['name']} nima IDENT ({a['drawing_no']} poz. {ln['pos'] or '?'})")
             t = totals.setdefault(key, {"key": key, "material_id": m["id"], "name": m["name"],

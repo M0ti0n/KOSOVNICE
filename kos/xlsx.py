@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from . import calc
@@ -31,6 +32,26 @@ BASE_ROW = 23      # first material row on List1 (as in VESOLJSKA BAZA, List1!$B
 SUB_FILL_L = PatternFill("solid", fgColor="E4EAF2")
 
 
+# characters the lookups would not take literally: VLOOKUP and SUMIF read * ? ~ as wildcards (Excel and Calc)
+_WILD = str.maketrans({"*": "×", "?": "？", "~": "∼"})
+
+
+def _clean(v):
+    """Text for a cell: without the control characters Excel refuses (they come from copies and PDFs)."""
+    return ILLEGAL_CHARACTERS_RE.sub("", v) if isinstance(v, str) else v
+
+
+def _put(ws, ref, v):
+    """Write a value; text is always text – never a formula, even when it starts with '=' (a name typed as
+    '= VRATA (leva' would make Excel refuse the whole file, '=HYPERLINK(…)' would become a live link)."""
+    v = _clean(v)
+    c = ws[ref]
+    c.value = v
+    if isinstance(v, str) and v.startswith("="):
+        c.data_type = "s"
+    return c
+
+
 def _dnum(v):
     """A diameter for the old ring text 'D320/D100' (decimal comma, as typed in Slovenian Excel)."""
     v = float(v or 0)
@@ -49,10 +70,10 @@ def _base_rows(rep, base):
     rows, key_of, used, by_key = [], {}, set(), {}
 
     def add(m):
-        name = (m.get("name") or "").strip() or "?"
+        name = _clean((m.get("name") or "").strip()).translate(_WILD) or "×"
         key = name
         if key.upper() in used:
-            extra = (m.get("mat_short") or m.get("grade") or m.get("ident") or "").strip()
+            extra = _clean((m.get("mat_short") or m.get("grade") or m.get("ident") or "").strip()).translate(_WILD)
             key = f"{name} {extra}".strip()
             n = 2
             while key.upper() in used:
@@ -121,10 +142,11 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
             wl[f"{col}{BASE_ROW - 1}"].font = BOLD
         for i, m in enumerate(brows):
             r = BASE_ROW + i
-            wl[f"B{r}"], wl[f"C{r}"], wl[f"D{r}"], wl[f"G{r}"] = m["key"], m.get("unit_mass") or 0, 1, m.get("calc") or "C"
-            wl[f"H{r}"], wl[f"I{r}"] = m.get("grade") or None, m.get("ident") or None
-            wl[f"J{r}"], wl[f"K{r}"], wl[f"L{r}"] = m.get("din") or None, m.get("en") or None, m.get("wnr") or None
-            wl[f"N{r}"], wl[f"O{r}"] = m.get("klas") or None, m.get("scrap") or 0
+            _put(wl, f"B{r}", m["key"])
+            wl[f"C{r}"], wl[f"D{r}"], wl[f"G{r}"] = m.get("unit_mass") or 0, 1, m.get("calc") or "C"
+            for col, k in (("H", "grade"), ("I", "ident"), ("J", "din"), ("K", "en"), ("L", "wnr"), ("N", "klas")):
+                _put(wl, f"{col}{r}", m.get(k) or None)
+            wl[f"O{r}"] = m.get("scrap") or 0
         for col, wd in zip("BCDGHIJKLNO", (24, 10, 6, 6, 14, 9, 14, 14, 9, 8, 7)):
             wl.column_dimensions[col].width = wd
         wl["B1"] = "Baza materialov, kot jo berejo formule na listih KOSOVNICA in ZA ODPIS MATERIALA."
@@ -132,9 +154,10 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
 
     # ---------------------------------------------------------------- KOSOVNICA
     tpl = {c.column_letter: copy(c._style) for c in ws[FIRST]}
-    ws["B1"] = title
-    ws["F1"] = f"{kind_label}: {title}"
-    ws["F2"] = subtitle or None
+    title, subtitle = _clean(title or ""), _clean(subtitle or "")
+    _put(ws, "B1", title)
+    _put(ws, "F1", f"{kind_label}: {title}")
+    _put(ws, "F2", subtitle or None)
     ws["H1"] = date.today().strftime("%d.%m.%Y")
     ws["F1"].font, ws["F2"].font = Font(name="Arial CE", bold=True, size=12), Font(name="Arial CE", size=9)
     ws["F2"].alignment = Alignment(wrap_text=True, vertical="top")
@@ -148,7 +171,7 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
         for col, st in tpl.items():
             ws[f"{col}{r}"]._style = copy(st)
         ws.row_dimensions[r].height = ws.row_dimensions[FIRST].height or 24.95
-        ws[f"A{r}"] = _num(t["pos"])
+        _put(ws, f"A{r}", _num(t["pos"]))
         prow = parent_row.get(lvl - 1) if lvl > 0 else None
         if vals or prow is None:
             ws[f"D{r}"] = t["total_qty"] if vals else t["qty"]
@@ -157,11 +180,12 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
         ws[f"E{r}"] = t["total_qty"] * count if vals else f"=$D$2*D{r}"
         if t["type"] == "sub":
             parent_row[lvl] = r
-            ws[f"B{r}"], ws[f"C{r}"] = t["drawing_no"], t.get("artikel_no") or None
-            nm = t["name"] or None
-            if nm and nm.strip().upper() in keys_up:   # a drawing named like a material would be found by the lookups
+            _put(ws, f"B{r}", t["drawing_no"])
+            _put(ws, f"C{r}", t.get("artikel_no") or None)
+            nm = _clean(t["name"] or "") or None
+            if nm and nm.translate(_WILD).strip().upper() in keys_up:   # a drawing named like a material would be found by the lookups
                 nm += " (sklop)"
-            ws[f"F{r}"] = nm
+            _put(ws, f"F{r}", nm)
             for col in "ABCDEFGHIJK":
                 c = ws[f"{col}{r}"]
                 c.font = Font(name="Arial CE", size=12, bold=True)
@@ -169,9 +193,10 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
             r += 1
             continue
         key = t.get("_key") or t["name"]
-        ws[f"C{r}"], ws[f"F{r}"], ws[f"J{r}"] = t["ident"] or None, key, t.get("mat") or None
-        ws[f"W{r}"] = t.get("note") or None
-        if t["d_out"]:
+        for col, v in (("C", t["ident"] or None), ("F", key), ("J", t.get("mat") or None), ("W", t.get("note") or None)):
+            _put(ws, f"{col}{r}", v)
+        ring = bool(t["d_out"]) and t["calc"] == "B"   # a diameter only counts on a sheet (B); elsewhere it would be #VALUE!
+        if ring:
             ws[f"H{r}"] = f"D{_dnum(t['d_out'])}/D{_dnum(t['d_in'])}"
         else:
             ws[f"H{r}"] = t["length"]
@@ -198,12 +223,12 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
             ws[f"U{r}"] = (f'=IF({sel}="A",E{r}*G{r}*(H{r}*(1+V{r}))*0.001,'
                            f'IF({sel}="B",K{r}*(1+V{r}),E{r}*G{r}*(1+V{r})))')
             ws[f"V{r}"] = f"=(VLOOKUP({f},{L1O},14,FALSE()))"
-            rule = None if t["d_out"] else calc.whole_sheet_rule({"category": t.get("category"), "calc": t["calc"]},
-                                                                 rep.get("ws_rules"))
+            rule = calc.whole_sheet_rule({"category": t.get("category"), "calc": t["calc"]}, rep.get("ws_rules"))
             if rule:
                 # the app's whole-sheet rule (e.g. woven mesh): a piece over `over` % of the sheet takes the whole
-                # sheet – the only gross formula that is not the old one
-                a, sh = f"(H{r}*I{r})", rule["w"] * rule["h"]
+                # sheet – the only gross formula that is not the old one. A disc or ring is cut from a D × D square.
+                a = f"((MID(H{r},2,SEARCH(\"/\",H{r})-2))^2)" if ring else f"(H{r}*I{r})"
+                sh = rule["w"] * rule["h"]
                 full, g = f"E{r}*G{r}*{sh}/1000000", f"K{r}*(1+V{r})"
                 ws[f"U{r}"] = (f"=IF(OR(E{r}=0,{a}<=0,{a}>{sh}),{g},"
                                f"IF(OR({a}>{round(sh * (rule.get('over') or 0) / 100, 3)!r},{g}>{full}),MAX({full},K{r}),{g}))")
@@ -245,7 +270,7 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
         for col, st in otpl.items():
             wo[f"{col}{rr}"]._style = copy(st)
         k = t["_key"]
-        wo[f"A{rr}"] = k
+        _put(wo, f"A{rr}", k)
         if vals:
             um = t["unit_mass"] or 0
             n, g = totals[k]
@@ -254,16 +279,17 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
         else:
             wo[f"B{rr}"] = f"=(VLOOKUP(A{rr},KOSOVNICA!$F${FIRST}:$G${last},2,FALSE()))"
             wo[f"C{rr}"] = f"=(VLOOKUP(A{rr},{L1O},8,FALSE()))"
-            wo[f"D{rr}"] = f"=SUMIF(KOSOVNICA!F:F,A{rr},KOSOVNICA!K:K)"
-            wo[f"E{rr}"] = f"=D{rr}/B{rr}"
+            # "="&A: the name is compared as text, so one starting with > < = is not read as a condition
+            wo[f"D{rr}"] = f'=SUMIF(KOSOVNICA!F:F,"="&A{rr},KOSOVNICA!K:K)'
+            wo[f"E{rr}"] = f"=IF(B{rr}=0,0,D{rr}/B{rr})"
             if edit:
                 # gross follows the net amount on this sheet (net quantity × unit mass × (1 + scrap)), so a
                 # net mass or net quantity typed in here carries over; scrap is in column H and can be changed too
                 wo[f"H{rr}"] = f"=(VLOOKUP(A{rr},{L1O},14,FALSE()))"
                 wo[f"F{rr}"] = f"=IF(B{rr}=0,D{rr},E{rr}*B{rr})*(1+H{rr})"
             else:
-                wo[f"F{rr}"] = f"=SUMIF(KOSOVNICA!F:F,A{rr},KOSOVNICA!U:U)"
-            wo[f"G{rr}"] = f"=F{rr}/B{rr}"
+                wo[f"F{rr}"] = f'=SUMIF(KOSOVNICA!F:F,"="&A{rr},KOSOVNICA!U:U)'
+            wo[f"G{rr}"] = f"=IF(B{rr}=0,0,F{rr}/B{rr})"
         tc = tint(t.get("color")) if colors else None
         if tc:
             wo[f"A{rr}"].fill = PatternFill("solid", fgColor=tc)
@@ -282,14 +308,14 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
         wo["D1"], wo["F1"] = rep["net"] * count, rep["gross"] * count
     else:
         wo["D1"], wo["F1"] = f"=SUM(D3:D{olast})", f"=SUM(F3:F{olast})"
-    wo["I1"] = f"{kind_label}: {title}"
-    wo["I2"] = subtitle or None
+    _put(wo, "I1", f"{kind_label}: {title}")
+    _put(wo, "I2", subtitle or None)
     wo["I1"].font = BOLD
     wo.print_area = f"A1:{'H' if edit else 'G'}{olast}"
 
     # ---------------------------------------------------------------- page headers (as in the old template)
     # Excel refuses a header longer than 255 characters (all three parts together)
-    firm = (o.get("company") or "")[:50].replace("&", "&&")
+    firm = _clean(o.get("company") or "")[:50].replace("&", "&&")
     ttl = f"{title} {subtitle or ''}".strip()[:100].replace("&", "&&")
     ws.oddHeader.left.text = firm or None
     ws.oddHeader.center.text = f"KOSOVNICA – {kind_label}: {ttl}"
@@ -323,6 +349,11 @@ def export_csv(rep, count):
     """Kosovnica as CSV for Slovenian Excel/LibreOffice: ';' separator, decimal comma, UTF-8 with BOM."""
     import csv
 
+    def tx(v):
+        """Text that Excel would run as a formula (=…, +…, @…, -text) gets a leading apostrophe."""
+        v = _clean(str(v or ""))
+        return "'" + v if v[:1] in ("=", "+", "@") or (v[:1] == "-" and not v[1:2].isdigit()) else v
+
     def n(v, d=3):
         return "" if v is None or v == "" else (f"{v:.{d}f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)).replace(".", ",")
     out = io.StringIO()
@@ -332,13 +363,13 @@ def export_csv(rep, count):
     for t in rep["tree"]:
         ind = "  " * t["level"]
         if t["type"] == "sub":
-            w.writerow([t["pos"], t["drawing_no"], ind + (t["name"] or ""), "", t.get("artikel_no") or "", n(t["qty"]),
+            w.writerow([tx(t["pos"]), tx(t["drawing_no"]), ind + tx(t["name"]), "", t.get("artikel_no") or "", n(t["qty"]),
                         n(t["total_qty"] * count), "", "", "", "", "", n(t["net"] * count), n(t["gross"] * count), ""])
         else:
             l1, l2 = (("Ø" + n(t["d_out"]), n(t["d_in"] or 0)) if t["d_out"] else (n(t["length"]), n(t["width"])))
-            w.writerow([t["pos"], t["parent"], ind + t["name"], t.get("mat") or "", t["ident"] or "", n(t["qty"]),
+            w.writerow([tx(t["pos"]), tx(t["parent"]), ind + tx(t["name"]), tx(t.get("mat")), tx(t["ident"]), n(t["qty"]),
                         n(t["total_qty"] * count), n(t["unit_mass"]), UNIT.get(t["calc"], ""), l1, l2, n(t["corr"]),
-                        n(t["net"] * count), n(t["gross"] * count), t.get("note") or ""])
+                        n(t["net"] * count), n(t["gross"] * count), tx(t.get("note"))])
     w.writerow([])
     w.writerow(["", "", "SKUPAJ", "", "", "", "", "", "", "", "", "", n(rep["net"] * count), n(rep["gross"] * count), ""])
     return ("\ufeff" + out.getvalue()).encode("utf-8")

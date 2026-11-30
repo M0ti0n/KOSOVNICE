@@ -283,12 +283,25 @@ def main():
     a = ap.parse_args()
 
     cfg = configparser.ConfigParser()
-    cfg.read(a.config, encoding="utf-8")
+    cfg.read(a.config, encoding="utf-8-sig")
     for sec in ("server", "db", "dwg"):
         if not cfg.has_section(sec):
             cfg.add_section(sec)
     if a.data:
         cfg.set("db", "data_dir", a.data)
+    tmp = None
+    if not a.write and not cfg.get("db", "mssql", fallback="").strip():
+        # trial run: work on a copy, so the real database is not even upgraded or created ("nič se ne zapiše")
+        import shutil
+        import tempfile
+        src = Path(cfg.get("db", "data_dir", fallback="") or (ROOT / "data"))
+        src = (src if src.is_absolute() else ROOT / src) / "kosovnice.sqlite"
+        tmp = Path(tempfile.mkdtemp(prefix="kos_preizkus_"))
+        if src.is_file():
+            import sqlite3
+            with sqlite3.connect(f"file:{src}?mode=ro", uri=True) as s_, sqlite3.connect(str(tmp / "kosovnice.sqlite")) as d_:
+                s_.backup(d_)
+        cfg.set("db", "data_dir", str(tmp))
     try:
         app = server.App(cfg)
     except server.MigrationError as e:
@@ -315,6 +328,12 @@ def main():
                 el = time.time() - t0
                 print(f"  {i}/{len(files)}  ({el / i * (len(files) - i) / 60:.0f} min do konca)  " +
                       " · ".join(f"{k} {v}" for k, v in counts.items()), flush=True)
+    if tmp:
+        try:
+            app.db.conn.close()
+        except Exception:  # noqa
+            pass
+        shutil.rmtree(tmp, ignore_errors=True)
     print("Poročilo:", report.resolve())
     print(json.dumps(counts, ensure_ascii=False))
 

@@ -15,15 +15,30 @@ function fmtIn(n) {
   if (n === null || n === undefined || n === "") return "";
   return String(Math.round(n * 10000) / 10000).replace(".", ",");
 }
+// "1 postavka", "2 postavki", "3 postavke", "5 postavk": Slovenian has four forms after a number
+const SL_FORMS = {
+  postavk: ["postavka", "postavki", "postavke", "postavk"], artiklov: ["artikel", "artikla", "artikli", "artiklov"],
+  vrstic: ["vrstica", "vrstici", "vrstice", "vrstic"], risb: ["risba", "risbi", "risbe", "risb"],
+  naročil: ["naročilo", "naročili", "naročila", "naročil"], materialov: ["material", "materiala", "materiali", "materialov"],
+  datotek: ["datoteka", "datoteki", "datoteke", "datotek"], pozicij: ["pozicija", "poziciji", "pozicije", "pozicij"],
+  kosovnic: ["kosovnica", "kosovnici", "kosovnice", "kosovnic"],
+};
+function nn(n, word, shown) {
+  const f = SL_FORMS[word], k = Math.abs(Math.round(Number(n) || 0)) % 100;
+  return `${shown ?? n} ${f ? f[k === 1 ? 0 : k === 2 ? 1 : k === 3 || k === 4 ? 2 : 3] : word}`;
+}
 function num(v) {
   if (v === null || v === undefined) return null;
-  let s = String(v).trim().replace(/[\s\u00a0']/g, "");
+  let s = String(v).trim().replace(/[\s\u00a0\u202f']/g, "");
   if (s === "") return null;
+  s = s.replace(/^[x×]/i, "").replace(/(mm|kos\.?|kom\.?|pcs\.?|x|×)$/i, "");   // '1250 mm', '2 kos', '4x'
   // "1.250,5" (Slovene) and "1,250.5" (English): the last separator is the decimal one
   if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");   // "1.250" = 1250 (Slovene thousands)
   else s = s.replace(",", ".");
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s)) return null;   // Number() would take "0x10", "Infinity", "1e999"
   const n = Number(s);
-  return isNaN(n) ? null : n;
+  return Number.isFinite(n) ? n : null;
 }
 // "2026-11-29T20:13:05" → "29. 11. 2026 20:13" (date only with time=false)
 function fmtWhen(iso, time = true) {
@@ -226,7 +241,9 @@ const Auth = {
   isAdmin() { return !Auth.required || !!(Auth.user && Auth.user.is_admin); },
   // full-screen sign-in; resolves once signed in
   signIn(reason) {
-    return new Promise((resolve) => {
+    // several requests can hit an ended session at once (home screen: artikli + orders): one sign-in for all
+    if (Auth.pending) return Auth.pending;
+    Auth.pending = new Promise((resolve) => {
       let el = $("#signin");
       if (!el) { el = document.createElement("div"); el.id = "signin"; document.body.appendChild(el); }
       el.innerHTML = `<form class="si-card" autocomplete="on">
@@ -246,17 +263,27 @@ const Auth = {
       $("form", el).onsubmit = async (e) => {
         e.preventDefault();
         $("#si_err", el).textContent = "";
-        const r = await fetch("/api/auth/signin", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: name.value.trim(), password: pw.value }) });
-        const d = await r.json().catch(() => ({}));
+        const go = $(".si-go", el);
+        go.disabled = true;
+        let r, d;
+        try {
+          r = await fetch("/api/auth/signin", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: name.value.trim(), password: pw.value }) });
+          d = await r.json().catch(() => ({}));
+        } catch {
+          $("#si_err", el).textContent = "Strežnik se ne odziva – preveri, ali Kosovnice tečejo, in poskusi znova.";
+          return;
+        } finally { go.disabled = false; }
         if (!r.ok) { $("#si_err", el).textContent = d.error || "Prijava ni uspela."; pw.select(); return; }
         Auth.user = d; Auth.defaultAdmin = Auth.defaultAdmin && !(d.name === "Admin" && d.has_password);
         lsSet("kos_last_user", d.name);
         el.hidden = true; el.innerHTML = "";
         if (typeof renderUser === "function" && $("#btnUser")) renderUser();
+        Auth.pending = null;
         resolve(d);
       };
     });
+    return Auth.pending;
   },
   async signOut() {
     if (Docs.anyDirty() && !confirm("Nekateri zavihki imajo neshranjene spremembe. Se vseeno odjavim?")) return;
@@ -829,7 +856,7 @@ const MainMenu = {
       <dl class="about">
         <dt>Različica</dt><dd>${esc(mt.version || "—")}${mt.version_date ? ` · ${esc(mt.version_date)}` : ""}</dd>
         <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
-        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${fmt(mt.artikli || 0, 0)} artiklov · ${fmt(mt.narocila || 0, 0)} naročil · ${fmt(mt.materials || 0, 0)} materialov</dd>
+        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${nn(mt.artikli || 0, "artiklov", fmt(mt.artikli || 0, 0))} · ${nn(mt.narocila || 0, "naročil", fmt(mt.narocila || 0, 0))} · ${nn(mt.materials || 0, "materialov", fmt(mt.materials || 0, 0))}</dd>
         <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
         <dt>Uvoz DWG</dt><dd>${mt.dwg ? "da (ODA File Converter)" : "ne – risbe shrani kot DXF"}</dd>
         <dt>Izvoz .xls / .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>

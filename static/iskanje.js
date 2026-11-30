@@ -28,6 +28,7 @@ function sortTable(el, key, cols, rows, opts = {}) {
       list.sort((x, y) => {
         const a = get(x), b = get(y);
         if (empty(a) || empty(b)) return empty(a) - empty(b);   // empty values last, in both directions
+        if (col.group) { const g = col.group(x) - col.group(y); if (g) return g; }   // e.g. odd order numbers last, both directions
         const c = cmp(a, b);
         return sd === "desc" ? -c : c;
       });
@@ -192,7 +193,7 @@ function srRender(openMenu) {
   const ncols = [
     { k: "pin", label: "", fixed: true, cls: "pin-c", title: "pripeta naročila so vedno na vrhu", sort: (n) => (pins.has(n.id) ? 0 : 1),
       html: (n) => `<button type="button" class="pin ${pins.has(n.id) ? "on" : ""}" data-pin="${n.id}" title="${pins.has(n.id) ? "Odpni" : "Pripni na vrh (na tem računalniku)"}" aria-label="Pripni"><svg width="15" height="15" viewBox="0 0 24 24" fill="${pins.has(n.id) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/></svg></button>` },
-    { k: "number", label: "Naročilo", cls: "mono b", fixed: true, sort: (n) => { const k = narNumKey(n.number); return [k[0], k[1], k[2], k[3]]; },
+    { k: "number", label: "Naročilo", cls: "mono b", fixed: true, sort: (n) => { const k = narNumKey(n.number); return [k[1], k[2], k[3]]; }, group: (n) => narNumKey(n.number)[0],
       title: "Razvrsti po letu in številki (N25-0869 = leto 25, naročilo 869)" },
     { k: "name", label: "Naziv" },
     { k: "customer", label: "Kupec" },

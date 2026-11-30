@@ -144,10 +144,10 @@ class Users:
         name = clean_name(data.get("name"))
         if not name:
             raise AppError("Vpiši ime (do 60 znakov).")
-        if self.by_name(name):
-            raise AppError(f"Uporabnik {name} že obstaja.")
         pw = data.get("password") or ""
         with self.db.transaction():
+            if self.by_name(name):   # inside the transaction: two admins adding the same name at once get one
+                raise AppError(f"Uporabnik {name} že obstaja.")
             uid = self.db.insert("users", {"name": name, "name_key": name.lower(), "pw_hash": hash_password(pw) if pw else "",
                                            "is_admin": 1 if data.get("is_admin") else 0, "stamp": new_stamp(),
                                            "created": now(), "last_signin": ""})
@@ -184,6 +184,12 @@ class Users:
         if sets:
             sets["stamp"] = new_stamp()   # signed in with the old name / rights / password: signed out
             with self.db.transaction():
+                if "name" in sets:
+                    other = self.by_name(sets["name"])
+                    if other and other["id"] != uid:
+                        raise AppError(f"Uporabnik {sets['name']} že obstaja.")
+                if sets.get("is_admin") == 0 and not self.db.one("SELECT id FROM users WHERE is_admin=1 AND id<>?", (uid,)):
+                    raise AppError("Zadnji skrbnik ostane skrbnik.")
                 self.db.exec("UPDATE users SET " + ", ".join(f"{k}=?" for k in sets) + " WHERE id=?", (*sets.values(), uid))
                 self.repo.log("uporabnik", uid, who, f"{u['name']}: " + ", ".join(notes))
         return self.get(uid)
@@ -196,6 +202,8 @@ class Users:
         if u["is_admin"] and not self.db.one("SELECT id FROM users WHERE is_admin=1 AND id<>?", (uid,)):
             raise AppError("Zadnjega skrbnika ni mogoče odstraniti.")
         with self.db.transaction():
+            if u["is_admin"] and not self.db.one("SELECT id FROM users WHERE is_admin=1 AND id<>?", (uid,)):
+                raise AppError("Zadnjega skrbnika ni mogoče odstraniti.")
             self.db.exec("DELETE FROM users WHERE id=?", (uid,))
             self.repo.log("uporabnik", uid, who, f"odstranjen uporabnik {u['name']}")
 

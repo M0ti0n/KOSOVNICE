@@ -3,9 +3,11 @@
 
 // ================================================================ home screen: the NAROČILO half
 // order number N25-0869 = year 25, order 869 of that year (numbers compared, so N25-869 = N25-0869)
+// N25-0869 → year 25, number 869; also NA1-26_1352 (year 26, 1352): the last "two digits – separator – number"
 function narNumKey(num) {
-  const m = String(num || "").match(/^\s*([A-Za-z]*)\s*(\d{2})\D+(\d+)/);
-  return m ? [0, parseInt(m[2], 10), parseInt(m[3], 10), m[1].toUpperCase()] : [1, 0, 0, String(num || "").toUpperCase()];
+  const s = String(num || ""), all = [...s.matchAll(/(?:^|\D)(\d{2})(?:\s*[-_/.]\s*|\s+)(\d+)/g)], m = all[all.length - 1];
+  const pre = (s.match(/^\s*([A-Za-z]*)/) || ["", ""])[1].toUpperCase();
+  return m ? [0, parseInt(m[1], 10), parseInt(m[2], 10), pre] : [1, 0, 0, s.toUpperCase()];
 }
 const NarPins = {   // orders pinned to the top of the list (this computer)
   get() { try { return new Set(JSON.parse(lsGet("kos_pins", "[]")).map(Number)); } catch { return new Set(); } },
@@ -40,7 +42,7 @@ const NAR_SORTS = [["upd", "Nazadnje spremenjena", "Nazadnje spremenjena na vrhu
 function narRowHtml(r, pins, extra = "") {
   return `<a class="r" href="#/narocilo/${r.id}">
         <span class="k2">${esc(r.number)}</span><span class="k3">${esc(r.name)}${r.customer ? ` <span class="muted">· ${esc(r.customer)}</span>` : ""}</span>
-        ${extra}<span class="small muted">${r.n_lines} postavk</span>
+        ${extra}<span class="small muted">${nn(r.n_lines, "postavk")}</span>
         ${r.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : '<span class="badge">osnutek</span>'}
         <button type="button" class="pin ${pins.has(r.id) ? "on" : ""}" data-pin="${r.id}" tabindex="-1"
           title="${pins.has(r.id) ? "Odpni" : "Pripni na vrh seznama (na tem računalniku)"}" aria-label="Pripni"><svg width="15" height="15" viewBox="0 0 24 24" fill="${pins.has(r.id) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/></svg></button>
@@ -140,11 +142,11 @@ const Nar = {
       </div>
     </section>
     ${fr ? `<div class="banner">Potrjeno ${esc((n.confirmed_at || "").replace("T", " ").slice(0, 16))}${n.confirmed_by ? " · " + esc(n.confirmed_by) : ""} – kosovnice so zamrznjene. Kasnejše spremembe artiklov ne vplivajo na to naročilo.
-      ${changed ? `<span class="badge warn">${changed} artiklov spremenjenih po potrditvi</span>` : ""}</div>` : ""}
+      ${changed ? `<span class="badge warn">po potrditvi spremenjeno: ${nn(changed, "artiklov")}</span>` : ""}</div>` : ""}
     <div class="split">
       <section class="pane-l bom" aria-label="Postavke naročila">
         <div class="ptool">
-          <h2>Postavke</h2><span class="small muted">${real.length} artiklov</span>
+          <h2>Postavke</h2><span class="small muted">${nn(real.length, "artiklov")}</span>
           ${Nar.skToolbar()}
           <span class="sp"></span>
           ${fr ? "" : `<button class="btn sm" id="nl_add">+ postavka</button>
@@ -287,7 +289,7 @@ const Nar = {
       const r = rank(i);
       if (r !== last) {
         const k = sk[r], n = body.filter((j) => rank(j) === r).length;
-        out += `<tr class="skhead"><td colspan="9"><span class="skdot" style="background:${(k && k.color) || "var(--line-2)"}"></span>${esc(k ? k.name : "brez sklopa")} <span class="muted">· ${n} postavk</span></td></tr>`;
+        out += `<tr class="skhead"><td colspan="9"><span class="skdot" style="background:${(k && k.color) || "var(--line-2)"}"></span>${esc(k ? k.name : "brez sklopa")} <span class="muted">· ${nn(n, "postavk")}</span></td></tr>`;
         last = r;
       }
       out += Nar.rowHtml(L[i], i);
@@ -527,7 +529,7 @@ const Nar = {
     const real = Nar.lines.filter((l) => l.drawing_no || l.artikel_id);
     const net = real.reduce((s, l) => s + (l.net || 0) * (l.qty || 0), 0);
     const el = $("#n_tot");
-    if (el) el.innerHTML = `${real.length} postavk · ${fmt(real.reduce((s, l) => s + (l.qty || 0), 0), 0)} kosov${net ? ` · neto <b>${fmt(net, 1)}</b> kg` : ""}`;
+    if (el) el.innerHTML = `${nn(real.length, "postavk")} · ${fmt(real.reduce((s, l) => s + (l.qty || 0), 0), 0)} kosov${net ? ` · neto <b>${fmt(net, 1)}</b> kg` : ""}`;
   },
   bindCell(inp) {
     const f = inp.dataset.f, i = () => Number(inp.closest("tr").dataset.i);
@@ -623,7 +625,7 @@ const Nar = {
     box.innerHTML = `
       <div class="stats"><div class="stat"><div class="v">${fmt(r.net, 1)} kg</div><div class="l">neto</div></div>
         <div class="stat"><div class="v">${fmt(r.gross, 1)} kg</div><div class="l">bruto</div></div>
-        <span class="small muted" style="margin-left:auto">${r.tree.filter((t) => t.type === "sub").length} artiklov · ${r.tree.filter((t) => t.type === "mat").length} materialnih pozicij</span></div>
+        <span class="small muted" style="margin-left:auto">${nn(r.tree.filter((t) => t.type === "sub").length, "artiklov")} · ${r.tree.filter((t) => t.type === "mat").length} materialnih pozicij</span></div>
       ${r.issues.length ? `<div class="issues"><b>Za preveriti (${r.issues.length})</b><ul>${r.issues.slice(0, 25).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
       <table class="t" id="stree" style="font-size:12px">
         <tr><th>Poz.</th><th>Artikel / material</th><th class="num">Kos</th><th class="num">Skupaj</th><th class="num">Neto kg</th></tr>
@@ -772,7 +774,7 @@ const Nar = {
     box.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px">
         <span class="mono" style="font-weight:600">${esc(p.filename)}</span>
-        <span class="small muted">${good.length} risb · ${p.parts.filter((f) => f.geo).length} kontur${anySk ? ` · ${new Set(good.map((g) => g.sklop).filter(Boolean)).size} sklopov` : ""}</span>
+        <span class="small muted">${nn(good.length, "risb")} · ${p.parts.filter((f) => f.geo).length} kontur${anySk ? ` · ${new Set(good.map((g) => g.sklop).filter(Boolean)).size} sklopov` : ""}</span>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:8px;font-size:13px">
         <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="np_qty" ${o.qty ? "checked" : ""}> število kosov iz imen datotek</label>
@@ -905,7 +907,7 @@ const Nar = {
     const lines = p.lines.filter((l) => l.drawing_no || l.artikel_no);
     const notes = lines.some((l) => l.note);
     box.innerHTML = `
-      <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${lines.length} postavk</span></div>
+      <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${nn(lines.length, "postavk")}</span></div>
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
       ${Importer.mappingHtml(p)}
       ${notes ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="npr. »B10x10S - Obloge« pod nazivom postavke"><input type="checkbox" id="ni_sk" ${Nar.impNoteSk ? "checked" : ""}> opombe uporabi kot SKLOPE (postavke z isto opombo v isti sklop)</label>` : ""}
@@ -913,10 +915,10 @@ const Nar = {
         <tr><th><input type="checkbox" id="ni_all" checked aria-label="vse"></th><th>Poz.</th><th>Risba / artikel</th><th>Naziv</th><th class="num">Kos</th>${notes ? "<th>Opomba</th>" : ""}<th>Povezava</th></tr>
         ${lines.map((l, k) => `<tr><td><input type="checkbox" data-inc="${k}" checked></td><td>${esc(l.pos)}</td>
           <td class="mono">${esc(l.drawing_no || "")}${l.artikel_no ? ` <span class="muted">${esc(l.artikel_no)}</span>` : ""}</td><td>${esc(l.name || "")}</td>
-          <td class="num">${fmtIn(l.qty)}</td>${notes ? `<td class="small muted">${esc(l.note || "")}</td>` : ""}<td>${l.artikel ? '<span class="badge ok">obstaja</span>' : '<span class="badge bad">nov</span>'}</td></tr>`).join("")}
+          <td class="num">${fmtIn(l.qty)}${(l.warn || []).map((w) => `<div><span class="badge warn" style="white-space:normal">${esc(w)}</span></div>`).join("")}</td>${notes ? `<td class="small muted">${esc(l.note || "")}</td>` : ""}<td>${l.artikel ? '<span class="badge ok">obstaja</span>' : '<span class="badge bad">nov</span>'}</td></tr>`).join("")}
       </table>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
-        <span class="small muted">${lines.filter((l) => l.artikel).length} obstoječih · ${lines.filter((l) => !l.artikel).length} novih artiklov</span>
+        <span class="small muted">obstoječi: ${lines.filter((l) => l.artikel).length} · novi artikli: ${lines.filter((l) => !l.artikel).length}</span>
         <span style="flex:1"></span><button class="btn sm" id="ni_drop">Zavrzi</button><button class="btn primary sm" id="ni_ok">Dodaj postavke</button>
       </div>`;
     Importer.bindMapping(box, p, "narocilo", (np) => { Nar.imp = np; Nar.renderImport(box); });
@@ -941,7 +943,7 @@ const Nar = {
     const nNew = p.drawings.filter((d) => !d.exists_id).length;
     box.innerHTML = `
       <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span>
-        <span class="small muted">· stara KOSOVNICA ${esc(p.machine_name || "")} · ${p.drawings.length} risb</span></div>
+        <span class="small muted">· stara KOSOVNICA ${esc(p.machine_name || "")} · ${nn(p.drawings.length, "risb")}</span></div>
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
       <table class="t" style="font-size:12px">
         <tr><th>Risba</th><th>Naziv</th><th class="num">Kos</th><th class="num">Poz.</th><th></th></tr>
@@ -1004,7 +1006,7 @@ const Nar = {
   async confirm() {
     if (Nar.dirty) { toast("Najprej shrani.", true); return; }
     const notDone = Nar.lines.filter((l) => l.state !== "ok").length;
-    if (!confirm(`Potrdim naročilo ${Nar.n.number}? Kosovnice vseh artiklov se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.` + (notDone ? `\n\nPozor: ${notDone} postavk ni v stanju ✓ (nov / preveri).` : ""))) return;
+    if (!confirm(`Potrdim naročilo ${Nar.n.number}? Kosovnice vseh artiklov se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.` + (notDone ? `\n\nPozor: niso v stanju ✓ (nov / preveri): ${nn(notDone, "postavk")}.` : ""))) return;
     Nar.n = await App.api("POST", `/api/narocila/${Nar.n.id}/confirm`);
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     toast("Naročilo potrjeno.");

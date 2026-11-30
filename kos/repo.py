@@ -18,6 +18,10 @@ class Conflict(AppError):
     pass
 
 
+class NotFound(AppError):
+    pass
+
+
 def nkey(s):
     """Key for comparing names / drawing numbers: upper case, no spaces or dashes."""
     return re.sub(r"[\s\-_]+", "", str(s or "").upper())
@@ -25,6 +29,34 @@ def nkey(s):
 
 def clean_text(s, maxlen=400):
     return re.sub(r"\s+", " ", str(s or "")).strip()[:maxlen]
+
+
+_UNIT_RX = re.compile(r"^\s*(?:x|×)?\s*(.*?)\s*(?:mm|kos\.?|kom\.?|pcs\.?|pc\.?|stk\.?|st\.?|stück|stuck|x|×)?\s*$", re.I)
+_THOUSANDS_DOT = re.compile(r"^-?[1-9]\d{0,2}(?:\.\d{3})+$")
+_THOUSANDS_SPACE = re.compile(r"^-?[1-9]\d{0,2}(?:[ \u00a0\u202f']\d{3})+(?:[.,]\d+)?$")
+
+
+def snum(v):
+    """A quantity or a size as people write it in drawings, lists and the BOM grid (Slovenian habits):
+    '2 kos', '4x', '3 pcs', '1250 mm', '1.250,5', '1 250', '1.250' (= 1250: a dot followed by groups of exactly
+    three digits is a thousands separator), '1,25' and '1.25'. None when it is not a usable number."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+        return f if math.isfinite(f) else None
+    t = str(v).strip()
+    if not t:
+        return None
+    m = _UNIT_RX.match(t)
+    t = (m.group(1) if m else t).strip()
+    if _THOUSANDS_SPACE.match(t):
+        t = re.sub(r"[ \u00a0\u202f']", "", t)
+    if "." in t and "," in t:          # 1.250,5 (Slovenian) or 1,250.5 (English): the last one is the decimal mark
+        t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
+    elif _THOUSANDS_DOT.match(t):
+        t = t.replace(".", "")
+    return fnum(t)
 
 
 def fnum(v):
@@ -97,7 +129,7 @@ def file_name(pattern, values):
     out = re.sub(r"\{(\w+)\}", lambda m: "\x00" + str(values.get(m.group(1)) or "").strip() + "\x00", pattern or "")
     out = re.sub(r"[,;\-_ ]*\x00\x00", "", out)          # separator before an empty value
     out = out.replace("\x00", "")
-    out = re.sub(r'[\\/:*?"<>|\r\n\t]+', "-", out)
+    out = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]+', "-", out)
     out = re.sub(r"\s+", " ", out).strip(" ,;-_.")
     return out[:150] or "izvoz"
 
@@ -118,9 +150,15 @@ def _norm(v):
 
 
 def _merge(base, over):
+    """Settings over the defaults; a section sent as something else than a section (files: null) keeps the
+    stored one – it would break every export and printout."""
     out = dict(base)
-    for k, v in (over or {}).items():
-        out[k] = _merge(base[k], v) if isinstance(base.get(k), dict) and isinstance(v, dict) else v
+    for k, v in (over if isinstance(over, dict) else {}).items():
+        if isinstance(base.get(k), dict):
+            if isinstance(v, dict):
+                out[k] = _merge(base[k], v)
+        else:
+            out[k] = v
     return out
 
 
@@ -921,9 +959,12 @@ class Repo:
             if not v:
                 return None
             try:
-                return int(v)
-            except (TypeError, ValueError):
+                v = int(v)
+            except (TypeError, ValueError, OverflowError):
+                v = 0
+            if not 0 < v < 2 ** 53:
                 raise AppError(f"Poz. {ln.get('pos') or '?'}: neveljaven {k}.")
+            return v
         out = {"pos": clean_text(ln.get("pos"), 20), "kind": kind,
                "material_id": ref("material_id"), "child_id": ref("child_id"),
                "naziv": clean_text(ln.get("naziv"), 200).upper(), "mat_text": clean_text(ln.get("mat_text"), 60),
@@ -998,6 +1039,8 @@ class Repo:
                 for k in ("parent_id", "positions"):
                     if data.get(k):
                         head[k] = data[k] if k == "parent_id" else clean_text(data[k], 100)
+        if not isinstance(data.get("lines") or [], list) or not all(isinstance(l, dict) for l in data.get("lines") or []):
+            raise AppError("Vrstice kosovnice niso prave oblike.")
         lines = [self._clean_line(l) for l in (data.get("lines") or [])]
         # a row with only its position number is kept: a position still to be filled in
         lines = [l for l in lines if l["material_id"] or l["child_id"] or l["naziv"] or (l["kind"] == "mat" and l["pos"])]
@@ -1028,6 +1071,15 @@ class Repo:
         self._aidx_put(aid, head)
         return aid
 
+    def check_artikel(self, data, aid=None):
+        """Everything save_artikel would refuse, without writing (an import that makes many artikli checks
+        them all first, so a bad one does not leave the others half written)."""
+        self._check_artikel_header(data, aid)
+        for l in data.get("lines") or []:
+            if not isinstance(l, dict):
+                raise AppError("Vrstica kosovnice ni prave oblike.")
+            self._clean_line(l)
+
     def _aidx_put(self, aid, head=None):
         """Keep the in-memory search index current without rebuilding it (saved artikel goes to the top)."""
         with self._aidx_lock:
@@ -1057,7 +1109,7 @@ class Repo:
     def delete_artikel(self, aid, who=""):
         a = self.artikel_full(aid)
         if not a:
-            return
+            raise NotFound("Artikel ne obstaja.")
         if a["used_in_art"] or a["used_in_nar"]:
             raise AppError("Artikel je uporabljen v: " + ", ".join(
                 [x["drawing_no"] for x in a["used_in_art"]] + [x["number"] for x in a["used_in_nar"]]))
@@ -1132,7 +1184,7 @@ class Repo:
         flagged = any(t.get("flag") for t in rep["tree"] if t["type"] == "mat")
         empty_sub = any(x in i for i in rep["issues"] for x in (
             "kosovnica še ni vnesena", ": prazne pozicije ", "podsestav ne obstaja več", "vsebuje samega sebe",
-            "negativna masa", " – manjka dolžina", " – manjka mera"))
+            "negativna masa", " – manjka dolžina", " – manjka mera", " – ni količine"))
         return ("preveri" if flagged or empty_sub else "ok"), rep
 
     def artikel_states(self, ids):
@@ -1251,29 +1303,39 @@ class Repo:
         number = clean_text(data.get("number"), 60)
         if not number:
             raise AppError("Številka naročila je obvezna.")
-        for r in self.db.q("SELECT id, number FROM narocila"):
-            if nkey(r["number"]) == nkey(number) and r["id"] != nid:
-                raise AppError(f"Naročilo {number} že obstaja.")
-        if nid:
-            cur = self.db.one("SELECT updated, status FROM narocila WHERE id=?", (nid,))
-            if not cur:
-                raise AppError("Naročilo ne obstaja.")
-            if cur["status"] == "potrjeno":
-                raise AppError("Naročilo je potrjeno. Za spremembe ga najprej odkleni.")
-            if base_updated and cur["updated"] != base_updated:
-                raise Conflict("Naročilo je medtem shranil nekdo drug. Osveži stran.")
+        def checks():
+            for r in self.db.q("SELECT id, number FROM narocila"):
+                if nkey(r["number"]) == nkey(number) and r["id"] != nid:
+                    raise AppError(f"Naročilo {number} že obstaja.")
+            if nid:
+                cur = self.db.one("SELECT updated, status FROM narocila WHERE id=?", (nid,))
+                if not cur:
+                    raise AppError("Naročilo ne obstaja.")
+                if cur["status"] == "potrjeno":
+                    raise AppError("Naročilo je potrjeno. Za spremembe ga najprej odkleni.")
+                if base_updated and cur["updated"] != base_updated:
+                    raise Conflict("Naročilo je medtem shranil nekdo drug. Osveži stran.")
+        checks()
         created = []
         lines = []
         sklopi = self.clean_sklopi(data.get("sklopi"))
         sk_ids = {x["id"] for x in sklopi}
+        if not isinstance(data.get("lines") or [], list) or not all(isinstance(l, dict) for l in data.get("lines") or []):
+            raise AppError("Postavke naročila niso prave oblike.")
         for ln in data.get("lines") or []:
             dn = clean_text(ln.get("drawing_no"), 120)
             an = re.sub(r"\D", "", str(ln.get("artikel_no") or ""))
             if not (dn or an or ln.get("artikel_id")):
                 continue
+            q = fnum(ln.get("qty")) if fnum(ln.get("qty")) is not None else 1.0
+            if q <= 0:
+                raise AppError(f"Postavka {clean_text(ln.get('pos'), 20) or dn or an}: kos mora biti večji od 0 ({q:g}).")
+            aid0 = ln.get("artikel_id")
+            if aid0 is not None and not (isinstance(aid0, int) and not isinstance(aid0, bool) and 0 < aid0 < 2 ** 53):
+                raise AppError(f"Postavka {dn or an}: neveljaven artikel.")
             lines.append({"pos": clean_text(ln.get("pos"), 20), "drawing_no": dn, "name": clean_text(ln.get("name"), 200),
-                          "artikel_no": an, "artikel_id": ln.get("artikel_id"),
-                          "qty": fnum(ln.get("qty")) if fnum(ln.get("qty")) is not None else 1.0,
+                          "artikel_no": an, "artikel_id": aid0,
+                          "qty": q,
                           "note": clean_text(ln.get("note"), 500),
                           "sklop": str(ln.get("sklop") or "") if str(ln.get("sklop") or "") in sk_ids else ""})
         head = {"number": number, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
@@ -1289,6 +1351,7 @@ class Repo:
                 ln["name"] = ln["name"] or a["drawing_name"]
                 ln["artikel_no"] = a["artikel_no"] or ln["artikel_no"]
         with self.db.transaction():
+            checks()   # again, now that no other save can run in between (two people, or a double click)
             if nid:
                 head.update(updated=now(), author=who)
                 self.db.update("narocila", nid, head)
@@ -1469,6 +1532,11 @@ class Repo:
 
     def delete_narocilo(self, nid, who=""):
         with self.db.transaction():
+            cur = self.db.one("SELECT status FROM narocila WHERE id=?", (nid,))
+            if not cur:
+                raise NotFound("Naročilo ne obstaja.")
+            if cur["status"] == "potrjeno":
+                raise AppError("Naročilo je potrjeno – ne morem ga izbrisati. Najprej ga odkleni.")
             self.db.exec("DELETE FROM nar_lines WHERE narocilo_id=?", (nid,))
             self.db.exec("DELETE FROM narocila WHERE id=?", (nid,))
             self.log("narocilo", nid, who, "izbrisano")

@@ -85,13 +85,18 @@ py tools/test/api_test.py --no-signin
 py tools/test/ui_test.py --shots test_screens
 ```
 
-* `api_test.py` – ~70 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
+* `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
   correction formula, sub-assemblies, validation, cycles, edit conflicts), orders (states, confirm/freeze,
   unlock), combined search, Excel export (old KOSOVNICA layout), robustness (bad JSON, broken upload, path
-  traversal), imports of the sample files, and "no traceback in the server log".
+  traversal), imports of the sample files, and "no traceback in the server log". The checks marked `#1`–`#31`
+  repeat the findings of the 2.8 test report (backup, units in imports, multi-page PDF, Excel wildcards and
+  formulas, negative/zero pieces, confirmed-order delete, same-second saves, parallel saves, broken files …);
+  some of them recalculate the exported file with LibreOffice or build a PDF with `reportlab` and SKIP without.
 * `ui_test.py` – drives Chromium through every screen at 1920×1080: sign-in, home, menu, search (material,
   sorting, column chooser), artikel grid keyboard, order tabs, materials, settings, printouts, Administracija,
-  a non-admin user, sign-out, dark theme. Fails on any JS error or 5xx. Saves 17 screenshots – **look at them**.
+  a non-admin user, sign-out, dark theme, invalid grid cells (`1.250`, broken formula, `x` pieces), an ended
+  session on the home screen and sign-in with the server down. Fails on any JS error or 5xx. Saves 18
+  screenshots – **look at them**.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed
@@ -201,7 +206,7 @@ listu ZA ODPIS" (from KOSOVNICA / from net), colours, date in file name.
    and read values with openpyxl `data_only=True`).
    **Expected:** sheets ZA ODPIS MATERIALA and KOSOVNICA (+ hidden List1); columns as in the old template
    (POZ., ST.RISBE, IDENT, KOS/IZD., KOSOV ZA IZDELAVO, NAZIV, MASA/m…, DOLZINA, SIRINA, MATERIAL, MASA, …,
-   KOREKCIJA); K2 total ≈ app's net mass (rings differ by ~0.0005 % because the old formula uses 3.1415).
+   KOREKCIJA); K2 total ≈ app's net mass (rings and discs come out ~0.003 % lower because the old formula uses 3.1415 instead of π).
 2. Change KOS/IZD. or DOLZINA on KOSOVNICA → masses and ZA ODPIS follow.
 3. Mode "Iz neto": typing a net mass / net quantity on ZA ODPIS updates the gross columns.
 4. Values mode: numbers only, same layout. `.xls`: opens in Excel 97-2003 format.

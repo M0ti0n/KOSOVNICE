@@ -29,7 +29,7 @@ from kos import dxfgeom, imports, mapa, risbe, xlsx
 from kos.db import Database
 from kos.migrate import MigrationError
 from kos.match import Matcher
-from kos.repo import AppError, Conflict, Forbidden, Locked, Repo, file_name, fnum, nkey
+from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
 from kos.auth import Users
 
 ROOT = Path(__file__).resolve().parent
@@ -87,6 +87,16 @@ def mat_pub(m, groups=None):
     return out
 
 
+_PY_MSG = re.compile(r"invalid literal|could not convert|codec can't|Expecting |not enough values|too many values|"
+                     r"is not in list|out of range|unconverted data|does not match format|Invalid isoformat|"
+                     r"math domain|substring not found|empty separator", re.I)
+
+
+def _internal(e):
+    """A Python error text ("invalid literal for int() …") rather than one of the app's own messages."""
+    return bool(_PY_MSG.search(str(e))) or not str(e)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Kosovnice/" + kos.VERSION
     app: App = None
@@ -110,7 +120,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", self._cookie)
             self._cookie = None
         self.end_headers()
-        self.wfile.write(body)
+        # in pieces of 8 KB: some antivirus programs that inspect HTTP on the PC (seen with Avast) now and then
+        # reset or stall one large write – the browser then misses a script file
+        try:
+            for i in range(0, len(body), 8192):
+                self.wfile.write(body[i:i + 8192])
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+            self.close_connection = True   # the browser went away (page closed, reloaded)
 
     def ok(self, body):
         self.send(200, body)
@@ -128,7 +144,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def js(self):
         b = self.body()
-        return json.loads(b.decode("utf-8")) if b else {}
+        try:
+            d = json.loads(b.decode("utf-8")) if b else {}
+        except (UnicodeDecodeError, ValueError):
+            raise AppError("Zahteva ni veljaven JSON.")
+        if not isinstance(d, dict):
+            raise AppError("Zahteva mora biti JSON objekt.")
+        return d
 
     @property
     def me(self):
@@ -184,25 +206,39 @@ class Handler(BaseHTTPRequestHandler):
                 if meth == method:
                     m = re.fullmatch(pattern, path)
                     if m:
-                        return fn(self, qs, *[int(g) if g.isdigit() else g for g in m.groups()])
+                        args = [int(g) if g.isdigit() else g for g in m.groups()]
+                        if any(isinstance(a, int) and a >= 2 ** 53 for a in args):
+                            return self.send(404, {"error": "Ni najdeno."})   # no such id (and too big for the database)
+                        return fn(self, qs, *args)
             self.send(404, {"error": "Ni najdeno."})
         except Conflict as e:
             self.send(409, {"error": str(e)})
+        except NotFound as e:
+            self.send(404, {"error": str(e)})
         except AdminOnly as e:
             self.send(403, {"error": str(e), "admin_only": True})
         except Forbidden as e:
             self.send(403, {"error": str(e), "need_password": True})
         except Locked as e:
             self.send(423, {"error": str(e), "locked": True})
-        except (AppError, ValueError, KeyError) as e:
+        except AppError as e:
             self.send(400, {"error": str(e)})
-        except (AttributeError, TypeError) as e:   # nearly always data of the wrong shape sent to the API
-            traceback.print_exc()
+        except ValueError as e:
+            if _internal(e):
+                self.log_message("neveljavna zahteva %s %s: %s", method, path, str(e)[:200])
+                self.send(400, {"error": "Neveljavna zahteva: številka ali besedilo ni veljavno."})
+            else:   # the app's own messages ("Datoteke … ni mogoče odpreti …")
+                self.send(400, {"error": str(e)})
+        except (KeyError, AttributeError, TypeError, OverflowError) as e:
+            # nearly always data of the wrong shape sent to the API: one line in the log, a plain message back
+            self.log_message("neveljavna zahteva %s %s: %s: %s", method, path, type(e).__name__, str(e)[:200])
             try:
                 self.app.db.rollback()
             except Exception:  # noqa
                 pass
-            self.send(400, {"error": f"Neveljavni podatki ({e})."})
+            what = (f"manjka podatek »{e.args[0]}«" if isinstance(e, KeyError) and e.args else
+                    "številka je prevelika" if isinstance(e, OverflowError) else "podatki niso prave oblike")
+            self.send(400, {"error": f"Neveljavna zahteva: {what}."})
         except Exception as e:  # noqa
             traceback.print_exc()
             try:
@@ -837,6 +873,18 @@ class Handler(BaseHTTPRequestHandler):
                     row["note"] = l["notice"]
                 out.append(row)
             return out
+        # check every artikel and the order's quantities before anything is written
+        for dr in prev["drawings"]:
+            if (fnum(dr.get("qty")) or 0) <= 0:
+                raise AppError(f"Risba {dr.get('drawing_no')}: kos mora biti večji od 0.")
+            ex = self.repo.artikel_by_drawing(dr["drawing_no"])
+            if not (ex and existing == "link"):
+                self.repo.check_artikel({"drawing_no": dr["drawing_no"], "drawing_name": dr["name"],
+                                         "lines": art_lines(dr["lines"])}, ex["id"] if ex else None)
+        if prev.get("machine_lines"):
+            self.repo.check_artikel({"drawing_no": f"{d.get('number') or (cur['number'] if nid else '')}-SKUPNO",
+                                     "lines": art_lines(prev["machine_lines"])},
+                                    (self.repo.artikel_by_drawing(f"{d.get('number')}-SKUPNO") or {}).get("id"))
         for dr in prev["drawings"]:
             ex = self.repo.artikel_by_drawing(dr["drawing_no"])
             if ex and existing == "link":
@@ -927,6 +975,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # ------------------------------------------------------------ backup
     def backup(self, qs):
+        """A copy of the whole database – admins only. The key that signs the sign-in cookies is left out of the
+        copy (with it anyone could make himself a sign-in for any user); a restored copy simply makes a new key
+        and everybody signs in once more."""
+        self.require_admin()
         db = self.app.db
         if db.dialect != "sqlite":
             raise AppError("Pri SQL Serverju uporabite varnostno kopijo SQL Serverja.")
@@ -935,6 +987,9 @@ class Handler(BaseHTTPRequestHandler):
             with db.lock:
                 bk = sqlite3.connect(str(dst))
                 db.conn.backup(bk)
+                bk.execute("DELETE FROM settings WHERE k='auth_secret'")
+                bk.commit()
+                bk.execute("VACUUM")
                 bk.close()
             self.download(dst.read_bytes(), f"kosovnice_{datetime.now():%Y%m%d_%H%M}.sqlite", "application/octet-stream")
 
@@ -1065,6 +1120,13 @@ ROUTES = [
 
 
 def main():
+    # output redirected to a file or a service log uses the Windows code page (cp1250 …): a '→' or 'č' it cannot
+    # write must not stop the server
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(description="Kosovnice")
     ap.add_argument("--config", default=str(ROOT / "config.ini"))
     ap.add_argument("--host")
@@ -1075,9 +1137,11 @@ def main():
     ap.add_argument("--reset-password", action="store_true",
                     help="pozabljeno geslo: odstrani geslo skrbnikov (ali uporabnika iz --user) in končaj")
     ap.add_argument("--user", default="", help="z --reset-password: samo temu uporabniku")
+    ap.add_argument("--new-signin-key", action="store_true",
+                    help="nov ključ za prijave (vsi se morajo prijaviti znova) in konec – po izdani stari varnostni kopiji")
     a = ap.parse_args()
     cfg = configparser.ConfigParser()
-    cfg.read(a.config, encoding="utf-8")
+    cfg.read(a.config, encoding="utf-8-sig")   # Notepad may save it with a BOM
     for sec in ("server", "db", "dwg"):
         if not cfg.has_section(sec):
             cfg.add_section(sec)
@@ -1090,10 +1154,21 @@ def main():
     except MigrationError as e:
         print("\nKOSOVNICE SE NISO ZAGNALE\n" + str(e) + "\n")
         sys.exit(2)
+    if a.new_signin_key:
+        import secrets
+        from kos.auth import new_stamp
+        with app.db.transaction():
+            app.repo.set_setting("auth_secret", secrets.token_hex(32))
+            for u in app.db.q("SELECT id FROM users"):
+                app.db.exec("UPDATE users SET stamp=? WHERE id=?", (new_stamp(), u["id"]))
+            app.repo.log("uporabnik", 0, "strežnik", "nov ključ za prijave (--new-signin-key)")
+        print("Nov ključ za prijave je nastavljen. Vsi uporabniki se morajo prijaviti znova.")
+        return
     if a.reset_password:  # only someone who can run programs on the server can do this
-        app.db.exec("DELETE FROM settings WHERE k=?", ("admin_hash",))
-        app.repo.log("company", 0, "strežnik", "geslo za skupne nastavitve izbrisano (--reset-password)")
-        app.db.commit()
+        if not a.user.strip():   # the old password for shared settings (sign-in off) – not when one user is named
+            app.db.exec("DELETE FROM settings WHERE k=?", ("admin_hash",))
+            app.repo.log("company", 0, "strežnik", "geslo za skupne nastavitve izbrisano (--reset-password)")
+            app.db.commit()
         names = app.users.reset_passwords(a.user.strip() or None)
         if a.user.strip() and not names:
             print(f"Uporabnika {a.user} ni.")

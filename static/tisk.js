@@ -346,7 +346,7 @@ App.route(/^\/tisk\/risbe$/, async () => {
     const P = S.plan;
     const multi = S.rows.filter((r) => r.files.length > 1).length;
     $("#rs_body").innerHTML = `
-      <div class="small muted" style="margin-bottom:8px">Mapa: <span class="mono">${esc(P.risbe)}</span> · ${P.n_files} datotek${multi ? ` · <b>${multi}</b> risb ima več datotek – preveri izbiro` : ""}</div>
+      <div class="small muted" style="margin-bottom:8px">Mapa: <span class="mono">${esc(P.risbe)}</span> · ${nn(P.n_files, "datotek")}${multi ? ` · <b>${multi}</b> risb ima več datotek – preveri izbiro` : ""}</div>
       <table class="t" style="font-size:12px;background:var(--card)">
         <tr><th>Risba</th><th>Naziv</th><th>Sklop</th><th>Datoteka</th><th>Stanje</th><th></th></tr>
         ${S.rows.map((r, i) => { const st = status(r); return `<tr>

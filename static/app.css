@@ -130,7 +130,7 @@ button.badge { border: 0; cursor: pointer; }
 .homecol .startcard.newcard { padding: 14px 16px 12px; gap: 8px; }
 .newtile { display: flex; align-items: center; gap: 14px; padding: 8px 14px; border: 2.5px solid var(--navy); border-radius: 8px; background: var(--navy-bg);
   color: var(--navy); text-decoration: none; transition: background .12s; }
-.newtile:hover, .newtile:focus-visible { background: var(--navy); color: #fff; outline: none; }
+.newtile:hover, .newtile:focus-visible { background: var(--navy-fill); color: #fff; outline: none; }
 .newtile .nticon { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 2px solid currentColor; border-radius: 7px; flex: 0 0 auto; }
 .newtile .nttitle { font-size: 24px; font-weight: 500; letter-spacing: .02em; }
 .newcard p { font-size: 12.5px; color: var(--ink-3); margin: 0 2px; }
@@ -142,7 +142,7 @@ button.badge { border: 0; cursor: pointer; }
 .sortseg { display: inline-flex; border: 1px solid var(--bd); border-radius: 6px; overflow: hidden; text-transform: none; letter-spacing: 0; }
 .sortseg button { border: 0; background: var(--card); color: var(--ink-2); font: inherit; font-size: 12px; padding: 3px 9px; cursor: pointer; }
 .sortseg button + button { border-left: 1px solid var(--bd); }
-.sortseg button.on { background: var(--navy); color: #fff; }
+.sortseg button.on { background: var(--navy-fill); color: #fff; }
 .results a.r .pin { margin-left: 4px; border: 0; background: none; color: var(--ink-4); cursor: pointer; padding: 2px 4px; border-radius: 4px; display: flex; align-self: center; }
 .results a.r .pin:hover { color: var(--navy); background: var(--navy-bg); }
 .results a.r .pin.on { color: var(--navy); }
@@ -362,6 +362,10 @@ body.printmode { background: #e8eaec; }
 .pt .nw { white-space: nowrap; }
 .pt td { overflow-wrap: anywhere; }
 .pt .nw, .pt .r { overflow-wrap: normal; }
+/* very long names (pasted text) wrap instead of making the page or the A4 sheet wider */
+.sheet { overflow-wrap: anywhere; } .sheet .ph-doc, .sheet .ph-co { min-width: 0; }
+table.stab td:not(.who-c):not(.d-c):not(.num):not(.pin-c) { overflow-wrap: anywhere; }
+.ehead input, .homecol .r, .stwrap { min-width: 0; }
 .f:disabled, select.f:disabled { background: var(--head); color: var(--ink-3); cursor: not-allowed; }
 .seg button:disabled { cursor: not-allowed; opacity: .65; }
 .lockrow { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 6px; background: var(--head); border: 1px solid var(--line-2); }

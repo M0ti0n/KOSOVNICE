@@ -234,6 +234,8 @@ def run(base, signin, samples):
     else:
         print("SKIP  xls/ods export – LibreOffice not installed on this machine")
 
+    report_28_cases(a, base, signin, mat, L, meta)
+
     # ---------- robustness
     check("invalid JSON -> 400", a.call("POST", "/api/artikli", raw=b"{bad")[0] == 400)
     check("unknown artikel -> 404", a.get("/api/artikli/99999999")[0] == 404)
@@ -255,6 +257,167 @@ def run(base, signin, samples):
                 continue
             rows = len(r.get("lines", [])) if isinstance(r, dict) else 0
             check(f"import preview {f.name}: {rows} rows recognised", c == 200 and rows > 0, r if c != 200 else "")
+
+
+def _upload(a, name, data, purpose="artikel"):
+    return a.call("POST", f"/api/import/preview?filename={urllib.parse.quote(name)}&purpose={purpose}", raw=data,
+                  ctype="application/octet-stream")
+
+
+def _xlsx(a, path):
+    from openpyxl import load_workbook
+    c, data = a.get(path)
+    return (load_workbook(io.BytesIO(data)) if c == 200 and isinstance(data, bytes) else None), c, data
+
+
+def _recalc(data):
+    """Values of an exported .xlsx as Excel would show them – LibreOffice recalculates; None without it."""
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if not soffice:
+        return None
+    from openpyxl import load_workbook
+    with tempfile.TemporaryDirectory() as t:
+        Path(t, "in.xlsx").write_bytes(data)
+        subprocess.run([soffice, "--headless", "--calc", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir",
+                        str(Path(t, "out")), str(Path(t, "in.xlsx"))], capture_output=True, timeout=120)
+        f = Path(t, "out", "in.xlsx")
+        return load_workbook(f, data_only=True) if f.is_file() else None
+
+
+def report_28_cases(a, base, signin, mat, L, meta):
+    """The findings of the 2.8 test report (TEST_REPORT_2.8.md), so they stay fixed."""
+    ipe = mat("ipe 180")
+    # 1 – backup only for admins, and without the key that signs sign-ins
+    if signin:
+        u = Client(base)
+        a.post("/api/users", {"name": "Backup Test", "password": "bt"})
+        u.post("/api/auth/signin", {"name": "Backup Test", "password": "bt"})
+        check("#1 backup refused for a normal user", u.get("/api/backup")[0] == 403)
+        c, data = a.get("/api/backup")
+        ok = False
+        if c == 200 and isinstance(data, bytes):
+            with tempfile.TemporaryDirectory() as t:
+                Path(t, "b.sqlite").write_bytes(data)
+                import sqlite3
+                con = sqlite3.connect(str(Path(t, "b.sqlite")))
+                ok = not con.execute("SELECT v FROM settings WHERE k='auth_secret'").fetchall()
+                con.close()
+        check("#1 admin backup holds no sign-in key", ok, c)
+    # 2 – quantities with units, sizes with thousands separators
+    csv_ = ("Poz.;Naziv;Kos;Dolžina\n1;IPE 180;2 kos;1.250,5\n2;IPE 180;4x;1.100\n3;IPE 180;3 pcs;1250 mm\n"
+            "4;IPE 180;nekaj;500\n").encode("utf-8")
+    c, r = _upload(a, "kol.csv", csv_)
+    ls = r.get("lines", []) if isinstance(r, dict) else []
+    got = [(l.get("qty"), l.get("length")) for l in ls]
+    check("#2 import: '2 kos' / '4x' / '3 pcs' and 1.250,5 / 1.100 / 1250 mm read",
+          got[:3] == [(2, 1250.5), (4, 1100), (3, 1250)], got)
+    check("#2 import: unreadable quantity is marked to check", len(ls) == 4 and ls[3].get("status") != "ok"
+          and "količina" in (ls[3].get("notice") or ""), ls[3:] and ls[3].get("notice"))
+    # 3 – a PDF table over two pages
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.platypus import SimpleDocTemplate, Table, TableStyle
+        buf = io.BytesIO()
+        rows = [["Poz.", "Št. risbe", "Naziv", "Kos"]] + [[str(i), f"PDF-{i:03d}", f"DEL {i}", f"{i + 1} kos"] for i in range(1, 40)]
+        t = Table(rows, repeatRows=1)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, (0, 0, 0)), ("TOPPADDING", (0, 0), (-1, -1), 6),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        SimpleDocTemplate(buf, pagesize=A4).build([t])
+        c, r = _upload(a, "dve_strani.pdf", buf.getvalue(), "narocilo")
+        ls = r.get("lines", []) if isinstance(r, dict) else []
+        check("#3 PDF table over 2 pages: all 39 lines, quantities read",
+              len(ls) == 39 and ls[-1].get("drawing_no") == "PDF-039" and ls[-1].get("qty") == 40, (len(ls), ls[-1:] and ls[-1].get("qty")))
+    except ImportError:
+        print("SKIP  #3 multi-page PDF – reportlab not installed (pip install reportlab)")
+    # 4, 12, 19, 25 – names Excel would misread
+    c, w = a.post("/api/artikli", {"drawing_no": "=1+1", "drawing_name": "= VRATA (leva \x01", "lines": [
+        {"pos": "1", "naziv": "TESNILO 10*50", "qty": 1, "unit_mass": 1, "calc": "C"},
+        {"pos": "2", "naziv": "TESNILO 10*150", "qty": 1, "unit_mass": 10, "calc": "C"},
+        {"pos": "3", "naziv": ">5 MM GUMA", "qty": 1, "unit_mass": 1, "calc": "C"},
+        {"pos": "4", "naziv": "GUMA", "qty": 1, "unit_mass": 10, "calc": "C"},
+        {"pos": "5", "naziv": "BREZ MASE", "qty": 1, "unit_mass": 0, "calc": "C"}]})
+    check("#4 artikel with * and > in names saved", c == 200, w)
+    if c == 200:
+        wb, c, data = _xlsx(a, f"/api/artikli/{w['id']}/export.xlsx?n=1")
+        check("#19 export with a control character in the name: 200", c == 200, data if c != 200 else "")
+        if wb:
+            ks = wb["KOSOVNICA"]
+            check("#12 text starting with '=' stays text (no formula)", ks["B1"].data_type == "s" and ks["B1"].value == "=1+1",
+                  (ks["B1"].data_type, ks["B1"].value))
+            names = [wb["ZA ODPIS MATERIALA"][f"A{i}"].value or "" for i in range(3, 8)]
+            check("#4 lookup keys hold no wildcards", not any(ch in n for n in names for ch in "*?~"), names)
+            calc_wb = _recalc(data)
+            if calc_wb:
+                zo = calc_wb["ZA ODPIS MATERIALA"]
+                vals = {zo[f"A{i}"].value: (zo[f"D{i}"].value, zo[f"F{i}"].value, zo[f"E{i}"].value) for i in range(3, 8)}
+                want = {"TESNILO 10×50": 1, "TESNILO 10×150": 10, ">5 MM GUMA": 1, "GUMA": 10}
+                check("#4 Excel totals per material equal the app (wildcards, '>' names)",
+                      all(abs((vals.get(k) or (0,))[0] - v) < 1e-9 for k, v in want.items()) and abs(calc_wb["KOSOVNICA"]["K2"].value - 22) < 1e-9, vals)
+                check("#25 no #DIV/0! for a material without mass", all(not isinstance(v[2], str) for v in vals.values()), vals)
+            else:
+                print("SKIP  #4 recalculated totals – LibreOffice not installed")
+    # 5 – negative pieces in an order; 6 – a confirmed order cannot be deleted
+    check("#5 order with -5 kos refused", a.post("/api/narocila", {"number": "NEG-1", "lines": [{"drawing_no": "T-200", "qty": -5}]})[0] == 400)
+    c, n = a.post("/api/narocila", {"number": "DEL-1", "lines": [{"drawing_no": "T-200", "qty": 1}]})
+    a.post(f"/api/narocila/{n['id']}/confirm", {})
+    check("#6 confirmed order cannot be deleted", a.delete(f"/api/narocila/{n['id']}")[0] == 400 and a.get(f"/api/narocila/{n['id']}")[0] == 200)
+    # 7 – two saves of the same version within one second
+    c, s1 = a.post("/api/artikli", {"drawing_no": "SEC-1", "lines": [L("1", ipe["id"], width=None)]})
+    body = {"drawing_no": "SEC-1", "base_updated": s1["updated"]}
+    c1, _ = a.put(f"/api/artikli/{s1['id']}", dict(body, lines=[L("1", ipe["id"], width=None), L("2", ipe["id"], width=None)]))
+    c2, _ = a.put(f"/api/artikli/{s1['id']}", dict(body, lines=[]))
+    check("#7 second save from the same version (same second) -> 409", (c1, c2) == (200, 409), (c1, c2))
+    # 10 – woven mesh disc: whole sheet in Excel too
+    c, rr = a.get("/api/materials?q=" + urllib.parse.quote("mre 20x20"))
+    mesh = next((m for m in (rr if isinstance(rr, list) else rr.get("items", [])) if (m.get("category") or "").startswith("Vibro")), None)
+    if mesh:
+        c, md = a.post("/api/artikli", {"drawing_no": "MESH-D", "lines": [L("1", mesh["id"], length=None, width=None, d_out=1200)]})
+        c, rep = a.get(f"/api/artikli/{md['id']}/report?n=1")
+        wb, c, data = _xlsx(a, f"/api/artikli/{md['id']}/export.xlsx?n=1")
+        cw = _recalc(data) if wb else None
+        if cw:
+            g = cw["ZA ODPIS MATERIALA"]["F1"].value
+            check("#10 mesh disc: Excel gross = app gross (whole sheet)", abs(g - rep["gross"]) < 0.01, (g, rep["gross"]))
+        elif wb:
+            check("#10 mesh disc: whole-sheet formula used", "MID(" in str(wb["KOSOVNICA"]["U4"].value), wb["KOSOVNICA"]["U4"].value)
+    # 13 – broken files
+    for name, data in (("x.pdf", b"\x00\x01random"), ("x.pdf", b""), ("x.csv", b"PK\x03\x04" + bytes(range(256)) * 4),
+                       ("x.txt", bytes(range(256)) * 8)):
+        c, r = _upload(a, name, data)
+        check(f"#13 broken {name} ({len(data)} B) -> 400 with a message", c == 400 and "error" in r, (c, r))
+    # 16 – the same order number from 8 requests at once
+    import threading
+    codes = []
+    th = [threading.Thread(target=lambda: codes.append(Client(base).call("POST", "/api/narocila", {"number": "RACE-N", "lines": []})[0]
+                                                         if not signin else a.post("/api/narocila", {"number": "RACE-N", "lines": []})[0]))
+          for _ in range(8)]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    check("#16 8 parallel saves of one order number: one created", codes.count(200) == 1, codes)
+    # 18 – a line without pieces
+    c, z = a.post("/api/artikli", {"drawing_no": "ZERO-1", "lines": [L("1", ipe["id"], width=None, qty=0)]})
+    c, zf = a.get(f"/api/artikli/{z['id']}")
+    check("#18 0 kos -> state 'preveri'", zf.get("state") == "preveri", zf.get("state_issues"))
+    # 21, 30, 31 – malformed requests
+    check("#21 30-digit id -> 404", a.get("/api/artikli/" + "9" * 30)[0] == 404 and a.get("/api/narocila/" + "9" * 30)[0] == 404)
+    c, r = a.call("POST", "/api/artikli", raw=b"[1,2]")
+    check("#21 list as body -> 400", c == 400, r)
+    c, r = a.post("/api/artikli", {"drawing_no": "BAD-L", "lines": ["x"]})
+    check("#21 lines ['x'] -> 400", c == 400, r)
+    c, r = a.post("/api/artikli", {"drawing_no": "BAD-C", "lines": [{"pos": "1", "kind": "sub", "child_id": "9" * 30}]})
+    check("#21 30-digit child_id -> 400", c == 400, r)
+    check("#31 delete of a missing artikel -> 404", a.delete("/api/artikli/99999998")[0] == 404)
+    # 22 – a refused order leaves no new artikli behind
+    a.post("/api/narocila", {"number": "LEFT-1", "lines": [{"drawing_no": "LEFT-A", "qty": 1}, {"drawing_no": "LEFT-B", "qty": -1}]})
+    check("#22 refused order creates no artikel", a.get("/api/search/all?drawing=LEFT-A")[1].get("n_artikli") == 0)
+    # 23 – a wrong-typed settings section is ignored
+    a.put("/api/company", {"files": None, "print": "x"})
+    check("#23 files:null does not break exports", a.get(f"/api/artikli/{z['id']}/export.xlsx?n=1")[0] == 200)
+    # 24 – a length material with a diameter (API only)
+    c, dd = a.post("/api/artikli", {"drawing_no": "DIA-A", "lines": [L("1", ipe["id"], width=None, length=1000, d_out=50)]})
+    wb, c, _ = _xlsx(a, f"/api/artikli/{dd['id']}/export.xlsx?n=1")
+    check("#24 length material with a diameter: no 'D…/D…' text in DOLŽINA", wb and not str(wb["KOSOVNICA"]["H4"].value).startswith("D"),
+          wb and wb["KOSOVNICA"]["H4"].value)
 
 
 def main():
