@@ -995,6 +995,9 @@ class Repo:
                          ("d_in", "notranji premer"), ("unit_mass", "masa na enoto")):
             if out[k] is not None and out[k] < 0:
                 raise AppError(f"Poz. {p}: {label} ne more biti negativna ({out[k]:g}).")
+        if out["corr"] is not None and out["corr"] < 0:
+            raise AppError(f"Poz. {p}: korekcija je material, ki se odvzame – ne more biti negativna ({out['corr']:g}). "
+                           "Vpiši jo brez minusa.")
         if out["d_out"] and out["d_in"] and out["d_in"] >= out["d_out"]:
             raise AppError(f"Poz. {p}: notranji premer ({out['d_in']:g}) mora biti manjši od zunanjega ({out['d_out']:g}).")
         if kind == "sub" and out["child_id"] and not self.artikel(out["child_id"], with_lines=False):

@@ -487,6 +487,7 @@ function bindCell(inp) {
     else if (f === "corr") {
       try {
         const val = evalFormula(v);
+        if (val != null && val < 0) throw new Error("korekcija ne more biti negativna – vpiši jo brez minusa");
         ln.corr = val;
         ln.corr_expr = v.trim().startsWith("=") ? v.trim() : "";
         inp.classList.remove("err"); inp.title = ln.corr_expr; delete ln.corr_bad; if (ln.raw) delete ln.raw.corr;

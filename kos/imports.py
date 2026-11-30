@@ -671,7 +671,9 @@ def parse_legacy(rows, divide=True):
                            "qty": qty or 1.0, "lines": [], "generated": not number}
                 drawings.append(current)
             continue
-        line = {"pos": pos, "naziv_raw": mat, "mat_raw": r[9], "qty": qty or 0.0, "corr": fnum(r[17]),
+        corr = fnum(r[17])
+        line = {"pos": pos, "naziv_raw": mat, "mat_raw": r[9], "qty": qty or 0.0, "corr": abs(corr) if corr else corr,
+                "qwarn": [f"korekcija {corr:g} je bila negativna – vpisano {abs(corr):g}, preveri"] if corr and corr < 0 else [],
                 "length": None, "width": None, "d_out": None, "d_in": None, "old_net": fnum(r[10]),
                 "unit_mass": fnum(r[6]), "calc": (r[19] or "").upper() or None}
         m = RING.match(h_text or "")
@@ -722,6 +724,8 @@ def table_to_lines(rows, header_i, mapping):
         qraw = str(d.get("qty") if d.get("qty") is not None else "").strip()
         qty = snum(qraw)
         warn = []
+        if (fnum(d.get("corr")) or 0) < 0:
+            warn.append(f"korekcija {fnum(d.get('corr')):g} je bila negativna – vpisano {abs(fnum(d.get('corr'))):g}, preveri")
         if qraw and (qty is None or qty <= 0):
             warn.append(f"količina »{qraw[:20]}« ni prebrana – vpisano 1, preveri")
         for f, lab in (("length", "dolžina"), ("width", "širina")):
@@ -730,7 +734,7 @@ def table_to_lines(rows, header_i, mapping):
                 warn.append(f"{lab} »{v[:20]}« ni prebrana – preveri")
         line = {"pos": d.get("pos", ""), "naziv_raw": d.get("naziv", ""), "mat_raw": d.get("mat", ""),
                 "qty": qty if qty and qty > 0 else 1.0, "length": snum(d.get("length")), "width": snum(d.get("width")),
-                "d_out": None, "d_in": None, "corr": fnum(d.get("corr")), "note": d.get("note", ""),
+                "d_out": None, "d_in": None, "corr": abs(fnum(d.get("corr")) or 0) or fnum(d.get("corr")), "note": d.get("note", ""),
                 "drawing_no": d.get("drawing_no", ""), "artikel_no": d.get("artikel_no", ""),
                 "cells": r, "qwarn": warn}
         dims = parse_dims(d.get("dims", ""))

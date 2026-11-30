@@ -46,9 +46,16 @@ def _v2_created_by(db):
                 db.exec(f"UPDATE {table} SET created_by=? WHERE id=?", (who, r["id"]))
 
 
+def _v3_corr_positive(db):
+    """A correction is material taken away; from 2.8.1 it can't be negative. Typed numbers become positive
+    (the minus was a typo – it made the piece heavier); a formula that comes out negative is left for the user."""
+    db.exec("UPDATE art_lines SET corr=-corr WHERE corr<0 AND (corr_expr IS NULL OR corr_expr='')")
+
+
 STEPS = [
     (1, "začetek številčenja različic baze", _v1_baseline),
     (2, "kdo je ustvaril artikel / naročilo", _v2_created_by),
+    (3, "korekcija brez minusa", _v3_corr_positive),
 ]
 SCHEMA_VERSION = STEPS[-1][0]
 KEEP_BACKUPS = 10

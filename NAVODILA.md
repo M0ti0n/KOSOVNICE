@@ -25,7 +25,8 @@ odprejo v brskalniku, brez nameščanja.
   materialov), Nastavitve, Tiskanje (natisne artikel ali naročilo v odprtem zavihku), Administracija (uporabniki;
   samo skrbniki), O programu.
 * **ARTIKEL**: kosovnica ene risbe. Vpis ročno ali uvoz iz DWG/DXF/PDF/XLSX/CSV. Korekcija sprejme formulo
-  (`=(600x25)+(600*850)`). Iz izbranih pozicij naredi nov artikel `RISBA-POZ-1-2-3`.
+  (`=(600x25)+(600*850)`); je material, ki se odvzame, zato ne more biti negativna (pri uvozu se minus odstrani in
+  vrstica označi »preveri«). Iz izbranih pozicij naredi nov artikel `RISBA-POZ-1-2-3`.
 * **SKLOPI** (v naročilu): naročilo razdeliš na sklope za proizvodnjo (transporterji, pogon, nakladalnik …). Zavihek **Sklopi**
   na desni: dodaj sklop, dodeli risbe po vzorcu številke (npr. `1561-03-*`) ali v stolpcu Sklop. Seznam lahko filtriraš
   in razvrstiš po sklopih. V **Poraba materiala** izbereš sklope (nič izbrano = celo naročilo) in natisneš ali izvoziš samo njihovo porabo.

@@ -163,7 +163,8 @@ def run(base, signin, samples):
     # validation
     bad = [({"material_id": pl5["id"], "qty": -1}, "negative qty"), ({"material_id": pl5["id"], "d_out": 10, "d_in": 20}, "d_in >= d_out"),
            ({"material_id": 99999999}, "missing material"), ({"kind": "sub", "child_id": 99999999}, "missing sub-assembly"),
-           ({"material_id": "abc"}, "non-numeric material id")]
+           ({"material_id": "abc"}, "non-numeric material id"), ({"material_id": pl5["id"], "corr": -200}, "#34 negative correction"),
+           ({"material_id": pl5["id"], "corr_expr": "=10-500"}, "#34 correction formula below 0")]
     for line, what in bad:
         c, r = a.put(f"/api/artikli/{top['id']}", {"drawing_no": "T-200", "drawing_name": "GLAVNI", "lines": [dict(line, pos="9")], "base_updated": full["updated"]})
         check(f"refused: {what}", c == 400, r)
@@ -313,6 +314,10 @@ def report_28_cases(a, base, signin, mat, L, meta):
           got[:3] == [(2, 1250.5), (4, 1100), (3, 1250)], got)
     check("#2 import: unreadable quantity is marked to check", len(ls) == 4 and ls[3].get("status") != "ok"
           and "količina" in (ls[3].get("notice") or ""), ls[3:] and ls[3].get("notice"))
+    c, r = _upload(a, "kor.csv", "Poz.;Naziv;Kos;Dolžina;Korekcija\n1;IPE 180;1;1000;-200\n".encode("utf-8"))
+    l0 = (r.get("lines") or [{}])[0] if isinstance(r, dict) else {}
+    check("#34 import: negative correction taken without the minus, marked to check",
+          l0.get("corr") == 200 and l0.get("status") != "ok" and "korekcija" in (l0.get("notice") or ""), (l0.get("corr"), l0.get("notice")))
     # 3 – a PDF table over two pages
     try:
         from reportlab.lib.pagesizes import A4
