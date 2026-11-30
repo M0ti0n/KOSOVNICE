@@ -36,13 +36,15 @@ def order_folder(root, number):
     base = Path(root)
     if not base.is_dir():
         return None
-    k = nkey(number)
+    # N26-834 finds the folder "N26-0834 ..." too: numbers compared without leading zeros
+    okey = lambda t: "".join(str(int(p)) if p.isdigit() else p.upper() for p in re.findall(r"[^\W\d_]+|\d+", str(t)))
+    k = okey(number)
     best = None
     for d in base.iterdir():
         if not d.is_dir():
             continue
         m = re.match(r"^\s*([^\s]+)", d.name)
-        if m and nkey(m.group(1)) == k:
+        if m and okey(m.group(1)) == k:
             best = d if best is None or d.stat().st_mtime > best.stat().st_mtime else best
     return best
 

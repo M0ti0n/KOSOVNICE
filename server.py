@@ -11,6 +11,7 @@ import configparser
 import csv
 import io
 import json
+from http.cookies import SimpleCookie
 import mimetypes
 import re
 import sqlite3
@@ -26,21 +27,29 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from kos import dxfgeom, imports, mapa, risbe, xlsx
 from kos.db import Database
+from kos.migrate import MigrationError
 from kos.match import Matcher
 from kos.repo import AppError, Conflict, Forbidden, Locked, Repo, file_name, fnum, nkey
+from kos.auth import Users
 
 ROOT = Path(__file__).resolve().parent
 mimetypes.add_type("application/manifest+json", ".webmanifest")
 mimetypes.add_type("image/x-icon", ".ico")
+class AdminOnly(AppError):
+    """Only an admin may (sign-in on)."""
+
+
 STATIC = ROOT / "static"
+mimetypes.add_type("font/woff", ".woff")   # Windows does not always know these
+mimetypes.add_type("font/woff2", ".woff2")
 MAX_UPLOAD = 60 * 1024 * 1024
 
 
 class App:
-    def __init__(self, cfg):
+    def __init__(self, cfg, migrate=False):
         mssql = cfg.get("db", "mssql", fallback="").strip()
         if mssql:
-            self.db = Database(mssql_conn=mssql)
+            self.db = Database(mssql_conn=mssql, allow_migrate=migrate)
         else:
             data_dir = Path(cfg.get("db", "data_dir", fallback="") or (ROOT / "data"))
             if not data_dir.is_absolute():
@@ -48,6 +57,11 @@ class App:
             data_dir.mkdir(parents=True, exist_ok=True)
             self.db = Database(sqlite_path=data_dir / "kosovnice.sqlite")
         self.repo = Repo(self.db, ROOT / "data" / "materials_seed.csv")
+        # sign-in (KOSOVNICE → Administracija): on unless config.ini says [server] prijava = ne
+        self.signin = cfg.get("server", "prijava", fallback="da").strip().lower() not in ("ne", "no", "0", "false", "off")
+        self.users = Users(self.db, self.repo)
+        if self.signin:
+            self.users.ensure_admin()
         conv = cfg.get("dwg", "converter", fallback="").strip()
         if conv:
             imports.DWG_CONVERTER = conv
@@ -92,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         for k, v in (headers or {}).items():
             self.send_header(k, v)
+        if getattr(self, "_cookie", None):    # a renewed or new sign-in
+            self.send_header("Set-Cookie", self._cookie)
+            self._cookie = None
         self.end_headers()
         self.wfile.write(body)
 
@@ -114,8 +131,35 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(b.decode("utf-8")) if b else {}
 
     @property
+    def me(self):
+        """The signed-in user (a dict), or None. Cached for the request; renews the cookie when it is getting old."""
+        if not hasattr(self, "_me"):
+            self._me = None
+            ck = SimpleCookie()
+            try:
+                ck.load(self.headers.get("Cookie") or "")
+            except Exception:  # noqa – a broken cookie header: not signed in
+                pass
+            if "kos_auth" in ck:
+                u, renew = self.app.users.from_token(ck["kos_auth"].value)
+                self._me = u
+                if u and renew:
+                    self._cookie = Users.cookie(self.app.users.token(u))
+        return self._me
+
+    @property
     def user(self):
+        if self.app.signin:
+            return (self.me or {}).get("name", "")
         return unquote(self.headers.get("X-User") or "")[:60]
+
+    def require_admin(self, strict=False):
+        """Shared settings: with sign-in only an admin; without it the old password for shared settings."""
+        if self.app.signin:
+            if not (self.me and self.me["is_admin"]):
+                raise AdminOnly("To lahko spremeni samo skrbnik (KOSOVNICE → Administracija).")
+            return True
+        return self.repo.check_admin(self.admin_pw, strict)
 
     @property
     def repo(self):
@@ -126,12 +170,16 @@ class Handler(BaseHTTPRequestHandler):
                                      "X-Content-Type-Options": "nosniff"})
 
     def route(self, method):
+        self.__dict__.pop("_me", None)      # the handler can serve more requests on one connection
+        self._cookie = None
         url = urlparse(self.path)
         path = url.path.rstrip("/") or "/"
         qs = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
             if method == "GET" and not path.startswith("/api/"):
                 return self.static(path)
+            if self.app.signin and not path.startswith("/api/auth/") and not self.me:
+                return self.send(401, {"error": "Prijava je potrebna.", "need_signin": True})
             for pattern, meth, fn in ROUTES:
                 if meth == method:
                     m = re.fullmatch(pattern, path)
@@ -140,12 +188,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "Ni najdeno."})
         except Conflict as e:
             self.send(409, {"error": str(e)})
+        except AdminOnly as e:
+            self.send(403, {"error": str(e), "admin_only": True})
         except Forbidden as e:
             self.send(403, {"error": str(e), "need_password": True})
         except Locked as e:
             self.send(423, {"error": str(e), "locked": True})
         except (AppError, ValueError, KeyError) as e:
             self.send(400, {"error": str(e)})
+        except (AttributeError, TypeError) as e:   # nearly always data of the wrong shape sent to the API
+            traceback.print_exc()
+            try:
+                self.app.db.rollback()
+            except Exception:  # noqa
+                pass
+            self.send(400, {"error": f"Neveljavni podatki ({e})."})
         except Exception as e:  # noqa
             traceback.print_exc()
             try:
@@ -201,7 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                  "problems": len(probs), "cat_stats": cat_stats,
                  "materials": len(self.repo.materials()), "dialect": self.app.db.dialect,
                  "ident_floor": self.repo.setting("ident_floor", ""), "ods": bool(soffice_path()),
-                 "version": kos.VERSION, "version_date": kos.VERSION_DATE, "python": sys.version.split()[0],
+                 "version": kos.VERSION, "version_date": kos.VERSION_DATE,
+                 "schema": self.app.db.schema_version, "schema_note": self.app.db.schema_note, "python": sys.version.split()[0],
                  "artikli": self.app.db.one("SELECT COUNT(*) AS n FROM artikli")["n"],
                  "narocila": self.app.db.one("SELECT COUNT(*) AS n FROM narocila")["n"],
                  "dwg": bool(imports.find_converter())})
@@ -210,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(self.repo.groups_public())
 
     def groups_put(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         self.repo.save_groups(self.js(), self.user)
         self.ok(self.repo.groups_public())
 
@@ -228,11 +286,11 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(self.repo.shapes())
 
     def shapes_put(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         self.ok(self.repo.save_shapes(self.js(), self.user))
 
     def shapes_reset(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         self.repo.reset_shapes(self.user)
         self.ok(self.repo.shapes())
 
@@ -248,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(self.repo.company())
 
     def company_put(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         self.ok(self.repo.save_company(self.js(), self.user, self.admin_pw, self.unlocked))
 
     # ---------------------------------------------------------------- printing an order's drawings
@@ -338,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(t)
 
     def mapa_put(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         fname = qs.get("filename", "mapa.dxf")
         data = self.body()
         if fname.lower().endswith(".dwg"):
@@ -354,19 +412,19 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(t)
 
     def mapa_delete(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         with self.app.db.transaction():
             self.app.db.exec("DELETE FROM settings WHERE k=?", ("mapa_template",))
             self.repo.log("company", 0, self.user, "predloga mape: privzeta")
         self.mapa_get(qs)
 
     def admin_check(self, qs):
-        self.repo.check_admin(self.admin_pw, strict=qs.get("strict") == "1")
+        self.require_admin(strict=qs.get("strict") == "1")
         self.ok({"ok": True})
 
     def materials_apply_scrap(self, qs):
         from kos.repo import require_unlock
-        self.repo.check_admin(self.admin_pw)  # a settings action: also needs the password when one is set
+        self.require_admin()  # a settings action: also needs the password when one is set
         require_unlock(self.unlocked)
         d = self.js()
         sc = fnum(d.get("scrap"))
@@ -380,17 +438,17 @@ class Handler(BaseHTTPRequestHandler):
                  for r in sorted(rows, key=lambda r: r["updated"] or "", reverse=True)])
 
     def profile_delete(self, qs):
-        self.app.db.exec("DELETE FROM import_profiles WHERE signature=?", (self.js().get("signature", ""),))
-        self.app.db.commit()
+        with self.app.db.transaction():
+            self.app.db.exec("DELETE FROM import_profiles WHERE signature=?", (self.js().get("signature", ""),))
         self.ok({"ok": True})
 
     def settings_put(self, qs):
-        self.repo.check_admin(self.admin_pw)
+        self.require_admin()
         d = self.js()
         if "ident_floor" in d:
             v = re.sub(r"\D", "", str(d["ident_floor"]))
-            self.repo.set_setting("ident_floor", v or "0")
-            self.app.db.commit()
+            with self.app.db.transaction():
+                self.repo.set_setting("ident_floor", v or "0")
         self.ok({"ok": True})
 
     # ------------------------------------------------------------ materials
@@ -544,6 +602,68 @@ class Handler(BaseHTTPRequestHandler):
     def artikli_attention(self, qs):
         self.ok(self.repo.artikli_attention())
 
+    # ------------------------------------------------------------ sign-in and users (Administracija)
+    def auth_state(self, qs):
+        if not self.app.signin:
+            return self.ok({"required": False, "user": None, "default_admin": False})
+        self.ok({"required": True, "user": Users.view(self.me) if self.me else None,
+                 "default_admin": self.app.users.default_admin_open()})
+
+    def auth_signin(self, qs):
+        if not self.app.signin:
+            return self.send(404, {"error": "Prijava ni vklopljena."})
+        d = self.js()
+        u = self.app.users.sign_in(d.get("name"), d.get("password"))
+        if not u:
+            return self.send(401, {"error": "Ime ali geslo ni pravo."})
+        self._cookie = Users.cookie(self.app.users.token(u))
+        self.ok(Users.view(u))
+
+    def auth_signout(self, qs):
+        self._cookie = Users.cookie("", clear=True)
+        self.ok({"ok": True})
+
+    def auth_password(self, qs):
+        if not (self.app.signin and self.me):
+            return self.send(401, {"error": "Prijava je potrebna.", "need_signin": True})
+        d = self.js()
+        u = self.app.users.set_own_password(self.me, d.get("current"), d.get("password") or "")
+        self._cookie = Users.cookie(self.app.users.token(u))   # this browser stays signed in, the others are signed out
+        self.ok(Users.view(u))
+
+    def _admin_users(self):
+        if not self.app.signin:
+            raise AppError("Prijava ni vklopljena (config.ini: [server] prijava = ne).")
+        self.require_admin()
+
+    def users_list(self, qs):
+        self._admin_users()
+        self.ok([Users.view(u) for u in self.app.users.all()])
+
+    def users_add(self, qs):
+        self._admin_users()
+        self.ok(Users.view(self.app.users.add(self.js(), self.user)))
+
+    def users_put(self, qs, uid):
+        self._admin_users()
+        u = self.app.users.update(uid, self.js(), self.user)
+        if uid == self.me["id"]:
+            self._cookie = Users.cookie(self.app.users.token(u))   # changing yourself keeps you signed in here
+        self.ok(Users.view(u))
+
+    def users_delete(self, qs, uid):
+        self._admin_users()
+        if uid == self.me["id"]:
+            raise AppError("Sebe ne moreš odstraniti.")
+        self.app.users.remove(uid, self.user)
+        self.ok({"ok": True})
+
+    def advanced_search(self, qs):
+        self.ok(self.repo.advanced_search(qs))
+
+    def material_search(self, qs):
+        self.ok(self.repo.material_search(qs.get("q", ""), qs.get("key") or None))
+
     def artikli_list(self, qs):
         self.ok(self.repo.search_artikli(qs.get("q", ""), int(qs.get("limit", 60))))
 
@@ -551,13 +671,20 @@ class Handler(BaseHTTPRequestHandler):
         a = self.repo.artikel_full(aid)
         if not a:
             return self.send(404, {"error": "Artikel ne obstaja."})
+        self._with_state(a)
         self.ok(a)
+
+    def _with_state(self, a):
+        """The state the order screen shows for this artikel (also looks into its sub-assemblies)."""
+        st, rep = self.repo._art_state(a["id"])
+        a["state"], a["state_issues"] = st, rep["issues"][:15]
 
     def artikel_save(self, qs, aid=None):
         d = self.js()
         adopted = None if aid else self.repo.empty_artikel_for(d.get("drawing_no"))
         aid = self.repo.save_artikel(d, aid, self.user, d.get("base_updated"))
         a = self.repo.artikel_full(aid)
+        self._with_state(a)
         if adopted:
             # tells the screen the kosovnica went into the artikel the order had already created
             a["adopted"] = {"orders": [n["number"] for n in a.get("used_in_nar", [])]}
@@ -584,11 +711,15 @@ class Handler(BaseHTTPRequestHandler):
             fname += f" {datetime.now():%Y-%m-%d}"
         if fmt == "csv":
             return self.download(xlsx.export_csv(rep, n), fname + ".csv", "text/csv; charset=utf-8")
-        opts = {"sheets": [x for x in qs.get("sheets", "kos,odpis,opozorila").split(",") if x],
-                "values": qs.get("vals") == "1", "colors": qs.get("col", "1") == "1"}
-        data = xlsx.export(rep, title, subtitle, n, kind, opts)
+        opts = {"sheets": [x for x in qs.get("sheets", "kos,odpis").split(",") if x],
+                "values": qs.get("vals") == "1", "colors": qs.get("col", "1") == "1",
+                "company": self.repo.company()["print"].get("company") or "",
+                "bruto": "odpis" if qs.get("bruto") == "odpis" else "kos"}
+        data = xlsx.export(rep, title, subtitle, n, kind, opts, self.repo.materials(include_inactive=True))
         if fmt == "ods":
-            return self.download(_to_ods(data), fname + ".ods", "application/vnd.oasis.opendocument.spreadsheet")
+            return self.download(_convert(data, "ods"), fname + ".ods", "application/vnd.oasis.opendocument.spreadsheet")
+        if fmt == "xls":
+            return self.download(_convert(data, "xls"), fname + ".xls", "application/vnd.ms-excel")
         self.download(data, fname + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     def artikel_xlsx(self, qs, aid):
@@ -739,6 +870,9 @@ class Handler(BaseHTTPRequestHandler):
     def narocila_list(self, qs):
         self.ok(self.repo.search_narocila(qs.get("q", ""), qs.get("status", "")))
 
+    def artikel_states(self, qs):
+        self.ok(self.repo.artikel_states(self.js().get("ids", [])[:500]))
+
     def narocilo_get(self, qs, nid):
         n = self.repo.narocilo_full(nid)
         if not n:
@@ -809,7 +943,7 @@ SOFFICE = None
 
 
 def soffice_path():
-    """LibreOffice on the server (only needed for .ods export)."""
+    """LibreOffice on the server (only needed for .ods and .xls export)."""
     import shutil
     if SOFFICE:
         return SOFFICE
@@ -823,19 +957,31 @@ def soffice_path():
     return None
 
 
-def _to_ods(data):
+CONVERT = {"ods": ("ods", ".ods"), "xls": ("xls:MS Excel 97", ".xls")}
+
+
+def _convert(data, fmt="ods"):
+    """.xlsx → .ods or old Excel .xls (97–2003) through LibreOffice on the server."""
     import subprocess
     exe = soffice_path()
     if not exe:
-        raise AppError("Za izvoz .ods mora biti na strežniku nameščen LibreOffice. Izberi .xlsx (odpre se tudi v LibreOfficu).")
+        raise AppError(f"Za izvoz .{fmt} mora biti na strežniku nameščen LibreOffice. Izberi .xlsx (odpre se tudi v LibreOfficu).")
+    target, ext = CONVERT[fmt]
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "izvoz.xlsx"
         src.write_bytes(data)
-        subprocess.run([exe, "--headless", "--convert-to", "ods", "--outdir", tmp, str(src)], check=True, timeout=120,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        out = Path(tmp) / "izvoz.ods"
+        # own profile per conversion: two exports at the same time (or an open LibreOffice) don't block each other
+        prof = "-env:UserInstallation=" + (Path(tmp) / "lo").as_uri()
+        try:
+            subprocess.run([exe, prof, "--headless", "--calc", "--convert-to", target, "--outdir", tmp, str(src)],
+                           check=True, timeout=180, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise AppError(f"Pretvorba v {ext} je trajala predolgo (LibreOffice se ni odzval). Izberi .xlsx.")
+        except (subprocess.CalledProcessError, OSError) as e:
+            raise AppError(f"Pretvorba v {ext} ni uspela ({e}). Izberi .xlsx.")
+        out = Path(tmp) / ("izvoz" + ext)
         if not out.exists():
-            raise AppError("Pretvorba v .ods ni uspela.")
+            raise AppError(f"Pretvorba v {ext} ni uspela.")
         return out.read_bytes()
 
 
@@ -874,6 +1020,16 @@ ROUTES = [
     (r"/api/materials/(\d+)", "PUT", H.material_save),
     (r"/api/problems", "GET", H.problems),
     (r"/api/search", "GET", H.search),
+    (r"/api/search/material", "GET", H.material_search),
+    (r"/api/search/all", "GET", H.advanced_search),
+    (r"/api/auth/state", "GET", H.auth_state),
+    (r"/api/auth/signin", "POST", H.auth_signin),
+    (r"/api/auth/signout", "POST", H.auth_signout),
+    (r"/api/auth/password", "POST", H.auth_password),
+    (r"/api/users", "GET", H.users_list),
+    (r"/api/users", "POST", H.users_add),
+    (r"/api/users/(\d+)", "PUT", H.users_put),
+    (r"/api/users/(\d+)", "DELETE", H.users_delete),
     (r"/api/artikli", "GET", H.artikli_list),
     (r"/api/artikli/attention", "GET", H.artikli_attention),
     (r"/api/artikli", "POST", H.artikel_save),
@@ -882,6 +1038,7 @@ ROUTES = [
     (r"/api/artikli/(\d+)", "DELETE", H.artikel_delete),
     (r"/api/artikli/(\d+)/copy", "POST", H.artikel_copy),
     (r"/api/artikli/(\d+)/from-positions", "POST", H.artikel_from_positions),
+    (r"/api/artikli/states", "POST", H.artikel_states),
     (r"/api/artikli/(\d+)/report", "GET", H.artikel_report),
     (r"/api/artikli/(\d+)/export\.xlsx", "GET", H.artikel_xlsx),
     (r"/api/artikli/(\d+)/attachments", "POST", H.attachment_add),
@@ -913,8 +1070,11 @@ def main():
     ap.add_argument("--host")
     ap.add_argument("--port", type=int)
     ap.add_argument("--data", help="folder za SQLite bazo (če ni SQL Serverja)")
+    ap.add_argument("--migrate", action="store_true",
+                    help="nadgradi starejšo bazo na SQL Serverju (najprej naredi njeno varnostno kopijo)")
     ap.add_argument("--reset-password", action="store_true",
-                    help="izbriši geslo za skupne nastavitve (če je pozabljeno) in končaj")
+                    help="pozabljeno geslo: odstrani geslo skrbnikov (ali uporabnika iz --user) in končaj")
+    ap.add_argument("--user", default="", help="z --reset-password: samo temu uporabniku")
     a = ap.parse_args()
     cfg = configparser.ConfigParser()
     cfg.read(a.config, encoding="utf-8")
@@ -925,14 +1085,25 @@ def main():
         cfg.set("db", "data_dir", a.data)
     host = a.host or cfg.get("server", "host", fallback="0.0.0.0")
     port = a.port or cfg.getint("server", "port", fallback=8080)
+    try:
+        app = App(cfg, a.migrate)
+    except MigrationError as e:
+        print("\nKOSOVNICE SE NISO ZAGNALE\n" + str(e) + "\n")
+        sys.exit(2)
     if a.reset_password:  # only someone who can run programs on the server can do this
-        app = App(cfg)
         app.db.exec("DELETE FROM settings WHERE k=?", ("admin_hash",))
         app.repo.log("company", 0, "strežnik", "geslo za skupne nastavitve izbrisano (--reset-password)")
         app.db.commit()
-        print("Geslo je izbrisano. Novo nastaviš v aplikaciji: Nastavitve → Sistem.")
+        names = app.users.reset_passwords(a.user.strip() or None)
+        if a.user.strip() and not names:
+            print(f"Uporabnika {a.user} ni.")
+        elif names:
+            print("Geslo odstranjeno: " + ", ".join(names) + ". Prijavi se brez gesla in ga v KOSOVNICE → Administracija "
+                  "nastavi znova.")
+        else:
+            print("Geslo za skupne nastavitve je izbrisano.")
         return
-    Handler.app = App(cfg)
+    Handler.app = app
     srv = ThreadingHTTPServer((host, port), Handler)
     print(f"Kosovnice teče: http://{'localhost' if host == '0.0.0.0' else host}:{port}  (baza: {Handler.app.db.dialect})")
     try:

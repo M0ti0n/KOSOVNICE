@@ -28,7 +28,7 @@ function nsRender() {
       ${NS_SECTIONS.map(([k, l, h]) => `<a href="#" data-sec="${k}" class="${sec === k ? "on" : ""}">${l}<span>${h}</span></a>`).join("")}
     </nav>
     <section class="ns-body">
-      ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
+      ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${Auth.required ? (Auth.isAdmin() ? "" : " Spremeni jih lahko samo skrbnik.") : App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
       <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, sistem: nsSistem })[sec]()}</div>
       ${shared && sec !== "sistem" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
     </section>
@@ -57,28 +57,32 @@ const row = (label, ctrl, help = "") => `<div class="ns-row"><div class="ns-l">$
 function nsOsebno() {
   const p = PREFS.get(), e = exportPrefs(), sheets = e.sheets.split(",");
   return `<h2>Osebno</h2>
-    ${row("Ime", `<input class="f" id="o_name" value="${esc(App.user())}" style="width:240px">`, "zapiše se v zgodovino sprememb")}
+    ${Auth.required ? row("Prijavljen", `<b>${esc(App.user())}</b>${Auth.user && Auth.user.is_admin ? ' <span class="badge navy">skrbnik</span>' : ""} <button class="btn sm" id="o_acc">Geslo / odjava</button>`, "ime se zapiše v zgodovino sprememb; uporabnike ureja skrbnik v KOSOVNICE → Administracija")
+      : row("Ime", `<input class="f" id="o_name" value="${esc(App.user())}" style="width:240px">`, "zapiše se v zgodovino sprememb")}
     ${row("Videz", seg("theme", p.theme, [["light", "Svetla"], ["dark", "Temna"], ["auto", "Po sistemu"]]), "»po sistemu« sledi nastavitvi Windows")}
     ${row("Gostota vrstic", seg("density", p.density, [["normal", "Običajna"], ["compact", "Kompaktna"]]), "kompaktna pokaže več pozicij na zaslonu")}
     ${row("Velikost pisave", seg("fs", p.fs, [["normal", "Običajna"], ["large", "Večja"]]))}
     ${row("Stolpec IDENT v kosovnici", seg("ident", p.ident, [["1", "Prikazan"], ["0", "Skrit"]]))}
-    ${row("Ob zagonu odpri", seg("start", p.start, [["artikel", "ARTIKEL"], ["narocilo", "NAROČILO"], ["materiali", "MATERIALI"]]))}
+    ${row("Ob zagonu odpri", seg("start", p.start, [["domov", "Domov (artikli in naročila)"], ["materiali", "Materiali"]]))}
     <h3>Poraba materiala</h3>
     ${row("Stolpci", `<div class="ns-cks">${PCOLS.map(([k, l]) => `<label class="ns-ck"><input type="checkbox" data-pcol="${k}" ${pcols().has(k) ? "checked" : ""}> ${l}</label>`).join("")}</div>`,
       "v zavihku »Poraba materiala« (artikel in naročilo) in na izpisu porabe · Naziv je vedno prikazan")}
     <h3>Izvoz</h3>
-    ${row("Oblika datoteke", seg("exp_fmt", e.fmt, [["xlsx", ".xlsx"], ...(App.meta.ods ? [["ods", ".ods (LibreOffice)"]] : []), ["csv", ".csv"]]),
-      `.xlsx odpre Excel in LibreOffice${App.meta.ods ? "" : " · .ods ni na voljo (na strežniku ni LibreOffica)"} · .csv: samo kosovnica, brez formul`)}
-    ${row("Listi", `<div class="ns-cks">${["kos:KOSOVNICA", "odpis:ZA ODPIS MATERIALA", "opozorila:OPOZORILA"].map((x) => { const [k, l] = x.split(":"); return `<label class="ns-ck"><input type="checkbox" data-sheet="${k}" ${sheets.includes(k) ? "checked" : ""}> ${l}</label>`; }).join("")}</div>`, "velja za .xlsx / .ods")}
+    ${row("Oblika datoteke", seg("exp_fmt", e.fmt, [["xlsx", ".xlsx"], ...(App.meta.ods ? [["xls", ".xls (stari Excel)"], ["ods", ".ods (LibreOffice)"]] : []), ["csv", ".csv"]]),
+      `.xlsx odpre Excel in LibreOffice · .xls: stara oblika Excel 97–2003, enaki listi in formule${App.meta.ods ? "" : " · .xls in .ods nista na voljo (na strežniku ni LibreOffica)"} · .csv: samo kosovnica, brez formul`)}
+    ${row("Listi", `<div class="ns-cks">${["kos:KOSOVNICA", "odpis:ZA ODPIS MATERIALA"].map((x) => { const [k, l] = x.split(":"); return `<label class="ns-ck"><input type="checkbox" data-sheet="${k}" ${sheets.includes(k) ? "checked" : ""}> ${l}</label>`; }).join("")}</div>`, "velja za .xlsx / .xls / .ods")}
     ${row("Vsebina", seg("exp_vals", e.vals, [["0", "Žive formule"], ["1", "Samo vrednosti"]]), "formule se preračunajo, če v Excelu spremeniš kos ali mero; vrednosti so primerne za pošiljanje dobavitelju")}
+    ${row("Bruto na listu ZA ODPIS", seg("exp_bruto", e.bruto, [["kos", "Iz KOSOVNICE (kot stara datoteka)"], ["odpis", "Iz neto na istem listu"]]),
+      "iz KOSOVNICE: bruto sešteje vrstice kosovnice, ročni popravek neto na listu ZA ODPIS ga ne spremeni · iz neto: bruto = neto količina × masa/enoto × (1 + škart), zato sledi ročnemu popravku neto mase, neto količine ali škarta (stolpec H); pri palicah s korekcijo in pri vibro mrežah se lahko malo razlikuje od KOSOVNICE · velja za žive formule")}
     ${row("Barve materialov", seg("exp_col", e.col, [["1", "Da"], ["0", "Ne"]]))}
     ${row("Datum v imenu datoteke", seg("exp_date", e.date, [["0", "Ne"], ["1", "Da"]]), "npr. BOBEN POGONSKI 1567-52-12, 522674 2026-10-09.xlsx")}
     <p class="small muted">Osebne nastavitve se shranijo takoj in veljajo samo v tem brskalniku na tem računalniku.</p>`;
 }
 function bindOsebno() {
-  $("#o_name").oninput = (e) => { lsSet("kos_user", e.target.value.trim()); renderUser(); };
+  if ($("#o_name")) $("#o_name").oninput = (e) => { lsSet("kos_user", e.target.value.trim()); renderUser(); };
+  if ($("#o_acc")) $("#o_acc").onclick = () => Auth.menu();
   ["theme", "density", "fs", "ident", "start"].forEach((k) => bindSeg(k, (v) => PREFS.set(k, v)));
-  ["fmt", "vals", "col", "date"].forEach((k) => bindSeg("exp_" + k, (v) => lsSet("kos_exp_" + k, v)));
+  ["fmt", "vals", "bruto", "col", "date"].forEach((k) => bindSeg("exp_" + k, (v) => lsSet("kos_exp_" + k, v)));
   $$("[data-pcol]").forEach((c) => (c.onchange = () => lsSet("kos_pcols", $$("[data-pcol]").filter((x) => x.checked).map((x) => x.dataset.pcol).join(",") || "none")));
   $$("[data-sheet]").forEach((c) => (c.onchange = () => {
     const on = $$("[data-sheet]").filter((x) => x.checked).map((x) => x.dataset.sheet);
@@ -129,7 +133,7 @@ function nsTisk() {
           <button class="btn sm" id="t_mapa_def" hidden>Privzeta predloga</button>
           <button class="btn sm" id="t_mapa_try">Poskusni izpis…</button></div>`, "velja takoj, za vse")}
     <h3>Imena datotek</h3>
-    <p class="small muted">Za izvoz (.xlsx, .ods, .csv) in za PDF pri tiskanju. Prazni deli izpadejo skupaj z vejico pred njimi.</p>
+    <p class="small muted">Za izvoz (.xlsx, .xls, .ods, .csv) in za PDF pri tiskanju. Prazni deli izpadejo skupaj z vejico pred njimi.</p>
     ${row("Artikel", `<input class="f mono" data-fn="artikel" value="${esc(NS.c.files.artikel)}" style="width:100%">
         <div class="small muted" style="margin-top:4px">primer: <b id="fn_a1"></b> · brez številke artikla: <b id="fn_a2"></b></div>`,
       "{naziv} {risba} {artikel}")}
@@ -346,7 +350,8 @@ function bindZaloga() { bindSeg("subtract", (v) => { NS.c.stock.subtract_other =
 function nsSistem() {
   return `<h2>Sistem</h2>
     ${row("Najvišji IDENT v SAOP", `<input class="f mono" id="s_floor" value="${esc(App.meta.ident_floor || "")}" style="width:120px"> <button class="btn sm" id="s_floor_ok">Shrani</button>`, "gumb »Predlagaj« pri novem materialu predlaga naslednjo številko")}
-    ${row("Geslo za skupne nastavitve", `<input class="f" type="password" id="s_pw" placeholder="${App.company.has_password ? "novo geslo" : "geslo"}" style="width:200px" autocomplete="new-password">
+    ${Auth.required ? row("Uporabniki in gesla", Auth.isAdmin() ? '<a class="btn sm" href="#/administracija">Odpri Administracijo</a>' : "ureja jih skrbnik",
+        "skupne nastavitve in Prepoznavanje lahko spreminjajo samo skrbniki") : row("Geslo za skupne nastavitve", `<input class="f" type="password" id="s_pw" placeholder="${App.company.has_password ? "novo geslo" : "geslo"}" style="width:200px" autocomplete="new-password">
         <button class="btn sm" id="s_pw_ok">${App.company.has_password ? "Zamenjaj" : "Nastavi"}</button>
         ${App.company.has_password ? '<button class="btn sm" id="s_pw_rm">Odstrani geslo</button>' : ""}`,
       "neobvezno – ščiti skupne nastavitve in Prepoznavanje (oblike, pripone). Pozabljeno geslo: na strežniku v mapi aplikacije zaženi ponastavi_geslo.bat (podatki ostanejo)")}
@@ -358,7 +363,7 @@ function nsSistem() {
 }
 async function bindSistem() {
   $("#s_floor_ok").onclick = async () => { await App.api("PUT", "/api/settings", { ident_floor: $("#s_floor").value }); await App.refreshMeta(); toast("Shranjeno."); };
-  $("#s_pw_ok").onclick = async () => {
+  if ($("#s_pw_ok")) $("#s_pw_ok").onclick = async () => {
     const pw = $("#s_pw").value;
     if (pw.length < 4) { toast("Geslo naj ima vsaj 4 znake.", true); return; }
     App.company = await App.api("PUT", "/api/company", { new_password: pw });

@@ -1,0 +1,292 @@
+# Kosovnice – test plan for a testing agent
+
+This file is written for an AI agent (or a person) who tests Kosovnice. Follow it top to bottom. It has three
+parts: **setup**, **automated tests** (two scripts that must pass), and an **exploratory test plan** by area,
+with the expected result for every step. At the end is the **report format**.
+
+Kosovnice is a self-hosted web app (Python standard-library server + plain JavaScript) for writing bills of
+materials from technical drawings, managing production orders and keeping a material base. The UI is in
+**Slovenian** – see the glossary at the end.
+
+---
+
+## 0. Rules for the tester
+
+1. **Never test on real data.** Always run your own instance with a temporary data folder (the scripts do this
+   by themselves; for manual testing see 1.3). Never point the app at a real `kosovnice.sqlite` or a production
+   SQL Server, and never at the SAOP database.
+2. **Do not change program files** while testing. If you find a bug, report it – don't fix it, unless you were
+   asked to fix things too.
+3. Every finding needs **steps to reproduce, expected vs. actual result, and evidence** (screenshot, server log
+   lines, API response). See section 5.
+4. A **server traceback** in the log (`Traceback (most recent call last)`) or an HTTP **5xx** is always a bug,
+   even if the screen looks fine.
+5. A **JavaScript error** in the browser console is always a bug.
+6. Test at **1920×1080** (the target screen) and in both **light and dark theme**; check narrow windows
+   (≈ 900 px) only for "nothing overlaps or becomes unusable".
+7. Time-box: the automated tests take ~2 minutes; the exploratory plan takes a few hours. Do the areas in the
+   order given – the first ones matter most.
+
+---
+
+## 1. Setup
+
+### 1.1 Requirements
+
+| Needed | Why |
+|---|---|
+| Python 3.10+ | the server |
+| `pip install -r requirements.txt` | openpyxl, pdfplumber, xlrd, ezdxf |
+| `pip install playwright` + `playwright install chromium` | the browser test (`ui_test.py`) and manual browser driving |
+| LibreOffice (optional) | `.xls` / `.ods` export, and to recalculate exported Excel files when checking formulas |
+| ODA File Converter (optional, Windows) | DWG import and drawing printing; without it those tests are skipped |
+
+### 1.2 Sample files
+
+Ask the person who gave you this task for the sample files, or use your own. Useful ones:
+
+| File | Use |
+|---|---|
+| `1651-11-02.dxf` / `.dwg` (Inventor drawing) | ARTIKEL → Uvoz: should recognise positions P1–P6 from the parts list |
+| `NA1-26_1352.pdf` (customer order, text PDF) | NAROČILO → Uvoz: about 173 lines with drawing numbers |
+| `N26-658_ELEVATOR_ET3.xls` (old KOSOVNICA of a machine) | NAROČILO → Uvoz (stara KOSOVNICA) and bulk import |
+| `KOSOVNICA_Z_IZRACUNOM_KOLOBARJA.xls` (old Excel template) | reference for the Excel export layout and formulas |
+| `MAPA_TEMPLATE.dxf` | folder-cover template (Nastavitve → Tiskanje → Mapa za risbe) |
+| A folder `LASER/<SKLOP>/PL 5/<drawing>_P1_3KOS.dxf` | laser-folder import into an order |
+
+### 1.3 Your own instance (for manual / exploratory testing)
+
+```
+mkdir C:\kos-test            (or any empty folder; on Linux e.g. /tmp/kos-test)
+```
+Create `C:\kos-test\test.ini`:
+```
+[server]
+host = 127.0.0.1
+port = 8099
+prijava = da
+[db]
+data_dir = C:\kos-test\data
+```
+Start it from the app folder: `py server.py --config C:\kos-test\test.ini` and open **http://127.0.0.1:8099**.
+The first sign-in is **Admin** with no password. Keep the console window visible – it is the server log.
+To start over, stop the server and delete `C:\kos-test\data`.
+
+---
+
+## 2. Automated tests (must pass first)
+
+Both scripts start their **own** server on a free port with a **temporary, empty** database, so they are safe.
+Run them from the app folder:
+
+```
+py tools/test/api_test.py --samples <folder with sample files>
+py tools/test/api_test.py --no-signin
+py tools/test/ui_test.py --shots test_screens
+```
+
+* `api_test.py` – ~70 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
+  correction formula, sub-assemblies, validation, cycles, edit conflicts), orders (states, confirm/freeze,
+  unlock), combined search, Excel export (old KOSOVNICA layout), robustness (bad JSON, broken upload, path
+  traversal), imports of the sample files, and "no traceback in the server log".
+* `ui_test.py` – drives Chromium through every screen at 1920×1080: sign-in, home, menu, search (material,
+  sorting, column chooser), artikel grid keyboard, order tabs, materials, settings, printouts, Administracija,
+  a non-admin user, sign-out, dark theme. Fails on any JS error or 5xx. Saves 17 screenshots – **look at them**.
+
+Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
+detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed
+--slow 300` shows the browser.
+
+---
+
+## 3. Exploratory test plan
+
+For every step: do it, compare with **Expected**, note any difference. Watch the server log and the browser
+console the whole time.
+
+### A. Sign-in and Administracija (KOSOVNICE → Administracija)
+1. Open the app in a fresh browser. **Expected:** only the sign-in card; the hint says first sign-in is Admin
+   without a password. Calling any `/api/...` URL directly (except `/api/auth/state`) gives 401.
+2. Sign in as `admin` (lower case). **Expected:** works; name bubble top right shows "Admin · skrbnik".
+3. Administracija: yellow warning "Admin … skrbnik brez gesla". Set Admin's password. **Expected:** warning
+   disappears; you stay signed in.
+4. Add users: one normal user with a password, one admin without a password, one user without a password.
+   Try a duplicate name in other letter case. **Expected:** duplicate refused with a message; warning lists the
+   admin without a password.
+5. Untick "Skrbnik" on the last remaining admin, remove yourself. **Expected:** both refused with a message.
+6. In a second browser (or private window) sign in as the normal user. **Expected:** no Administracija in the
+   menu; opening `#/administracija` says only admins see it; Nastavitve → Tiskanje says only an admin can change
+   shared settings, and saving them is refused.
+7. As admin, rename that user / change their password / make them admin. **Expected:** the second browser is
+   signed out at its next action and gets the sign-in card; unsaved work in its tabs is still there after
+   signing in again.
+8. Wrong password 5× quickly. **Expected:** each attempt takes ~0.5 s, clear message, no lock-up.
+9. Name bubble → change own password (wrong current password, mismatched repeat, then correctly), remove own
+   password, sign out. **Expected:** clear messages; sign-out returns to the sign-in card.
+10. Create an artikel as the normal user, then send a request with a fake `X-User` header.
+    **Expected:** "ustvaril" is always the signed-in user.
+11. Stop the server, run `ponastavi_geslo.bat` (or `py server.py --config … --reset-password`), start again.
+    **Expected:** admins can sign in without a password; data unchanged. `--user Name` affects only that user.
+12. With `prijava = ne` in the config: **Expected:** no sign-in; name entered by hand; Administracija explains that
+    sign-in is off.
+
+### B. Home screen (house icon)
+1. **Expected:** NOV ARTIKEL / NOVO NAROČILO tiles on top, artikli list left, orders right, equal 24 px margins
+   at 1920×1080, lists scroll inside their cards.
+2. Order list sorting: Nazadnje spremenjena / Številka ↓ / Številka ↑ with numbers like N25-0869, N26-0012,
+   N26-834, N24-1200 and an odd one (NA1-26_1352). **Expected:** ↓ = newest year first, then number
+   (N26-834 above N26-0012); odd formats last; choice remembered after reload.
+3. Pin an order (pin icon), reload. **Expected:** stays in "Pripeta" at the top whatever the sorting.
+4. Each row shows "ustvaril X · datum" and, if someone else saved later, "uredil Y · datum".
+5. Search box + ↑/↓ + Enter opens the selected artikel; Enter in the order search opens the first order.
+
+### C. Artikli in naročila – Iskanje (KOSOVNICE → Artikli in naročila)
+1. Each filter alone: Artikel (SAOP no.), Številka risbe, Naziv risbe, Naročilo ali kupec, Material.
+2. Material filter (e.g. `PL 5`, an IDENT, `INOX`): **Expected:** artikli using it directly show "poz. …";
+   artikli that contain such an artikel as a sub-assembly show "prek <drawing>"; orders holding them appear with
+   the matching artikli in the "Artikli" column.
+3. Combine an artikel filter and an order filter. **Expected:** only artikli in those orders that also match;
+   only orders that hold a matching artikel.
+4. Dates: Ustvarjeno / Spremenjeno with before / on / after; typing a date ticks its box; untick → filter off.
+   Users: Ustvaril / Spremenil with suggestions.
+5. Every column header sorts (second click reverses), empty values always last, order numbers by year then
+   number, pinned orders always on top. Sorting is remembered per table.
+6. Stolpci ▾: hide / show columns, "Pokaži vse"; drawing / order number cannot be hidden; remembered after reload.
+7. Click a row → opens it; Back → the filters are still there. "Počisti iskanje" clears everything.
+8. Scroll bars visible on the right of both tables; headers stay while scrolling.
+
+### D. ARTIKEL editor (the most important screen)
+1. New artikel: drawing number, name, rows typed by hand. NAZIV autocomplete from the material base
+   (`pl 5`, `ipe 180`, `cev p 80x40`, `Angle L50x50x6`, `Flachstahl 50x8`).
+2. Keyboard like Excel: ↑↓←→ between cells, value kept when leaving; F2 / click = edit the text (←→ move the
+   caret, leave the cell at the start/end); Esc restores the cell; ↓ on the last row adds a row; greyed cells
+   are skipped; Enter/Tab next cell; Ctrl+S saves.
+3. Mass: bar (A: length), sheet (B: length × width), ring (`D320/D100` in DOLŽ.), piece (C). Correction as number
+   and as formula `=(600x25)+(600*850)`. **Expected:** NETO KG plausible (PL 5 300×200 ≈ 2.36 kg); totals at
+   the bottom.
+4. Rows without the sizes their material needs → "N za preveriti" in the header; the same artikel in an order
+   shows "preveri"; fixing and saving clears both (also in an order tab with unsaved changes when you return).
+5. Positions with gaps (P1, P5) after an import → empty rows P2–P4 created, flagged.
+6. Delete rows: tick boxes → "Izbriši vrstice" (inactive with nothing ticked).
+7. Sub-assembly row (other artikel); an artikel containing itself → refused. Delete an artikel used elsewhere →
+   refused with the list of users.
+8. Validation: negative quantity, inner diameter ≥ outer → clear message naming the position.
+9. Two browsers edit the same artikel; save in both. **Expected:** the second save is refused (conflict), no data
+   lost silently.
+10. "Kopiraj kot nov", "nov artikel iz izbranih pozicij", attachments.
+
+### E. Imports
+1. ARTIKEL → Uvoz: DXF/DWG (Inventor sheet 1651-11-02: P1–P6 recognised), PDF, XLSX/XLS/CSV parts lists.
+   Pregled uvoza: column mapping, material proposals, ZR (mirrored) parts, "merge / place" choices.
+2. NAROČILO → Uvoz: customer PDF order (~173 lines), old KOSOVNICA .xls of a machine, Excel list.
+3. Laser folder import (`LASER/SKLOP/PL 5/*.dxf`): exact cut areas, thickness from folder, P1A/P1B, ZR handling.
+4. Broken / wrong files (renamed .xls ↔ .xlsx, random bytes, empty file, 50 MB file). **Expected:** clear
+   message, never a 5xx.
+5. Bulk import tool: `py tools/bulk_import.py <folder>` (dry run CSV), then `--write` into a test database only.
+
+### F. NAROČILO (order)
+1. Lines by drawing number / SAOP number: existing artikel linked, missing one created on save.
+2. Stanje column (nov / preveri / ✓), "Kosovnice x/y".
+3. Sklopi tab: add sklopi, assign by pattern (`1561-03-*`) and per line, filter, material use per sklop.
+4. Potrdi naročilo (freeze) → editing blocked; change an artikel afterwards → line shows "spremenjeno", "Prevzemi
+   novo" takes the new version; Odkleni.
+5. Print: kosovnica, poraba, delavnica; folder covers (Tiskaj mape) with warnings for missing fields; drawing
+   printing (Tiskaj risbe) – needs an order folder with RISBE and ODA (skip otherwise).
+
+### G. Excel export (Izvoz)
+Settings → Osebno → Izvoz: format (.xlsx / .xls / .ods / .csv), sheets, live formulas vs. values, "Bruto na
+listu ZA ODPIS" (from KOSOVNICA / from net), colours, date in file name.
+1. Export an artikel with a sheet, a bar with correction, a ring, a piece item, a sub-assembly and an unknown
+   material. Open in LibreOffice (or recalculate headless: `soffice --headless --convert-to xlsx --outdir out file.xlsx`
+   and read values with openpyxl `data_only=True`).
+   **Expected:** sheets ZA ODPIS MATERIALA and KOSOVNICA (+ hidden List1); columns as in the old template
+   (POZ., ST.RISBE, IDENT, KOS/IZD., KOSOV ZA IZDELAVO, NAZIV, MASA/m…, DOLZINA, SIRINA, MATERIAL, MASA, …,
+   KOREKCIJA); K2 total ≈ app's net mass (rings differ by ~0.0005 % because the old formula uses 3.1415).
+2. Change KOS/IZD. or DOLZINA on KOSOVNICA → masses and ZA ODPIS follow.
+3. Mode "Iz neto": typing a net mass / net quantity on ZA ODPIS updates the gross columns.
+4. Values mode: numbers only, same layout. `.xls`: opens in Excel 97-2003 format.
+
+### H. MATERIALI and Nastavitve
+1. Material base: search, edit (locked fields need 🔒 unlock), new material with proposal from a name, IDENT
+   suggestion, import/export xlsx, Opozorila (missing IDENT etc.), Prepoznavanje (shape words, grades).
+2. Nastavitve: Osebno (theme, density, font size, start screen, export), Tiskanje, Izračun, Pravila, Zaloga,
+   Sistem. As admin changes save; as normal user they are refused.
+
+### I. Database, upgrades, backups
+1. Start a newer version on a database made by an older version (ask for one, or make one with an older
+   release zip from the repo's history). **Expected:** console says "Baza se nadgrajuje …", a copy appears in
+   `data/backup/`, data intact, "ustvaril" filled from history, O programu shows the database version.
+2. Start an older program on a newer database. **Expected:** refuses to start with "KOSOVNICE SE NISO ZAGNALE"
+   and an explanation.
+3. Nastavitve → Sistem → "prenesi varnostno kopijo" downloads a working SQLite file.
+
+### J. Look and feel
+1. 1920×1080: nothing cut off, no horizontal page scroll, Barlow font everywhere (screens and printouts), white
+   text in the top-bar tabs, scroll bars visible in long tables.
+2. Dark theme: everything readable, no white boxes with white text.
+3. ~900 px wide window: home and search stack vertically and stay usable.
+4. Printouts (`#/tisk/...`): A4, fits the page, monochrome-friendly.
+
+### K. Robustness and security
+1. Path traversal: `/api/risbe/sheet?number=…&file=../../windows/win.ini` → refused.
+2. Very long names, emoji, `<script>` in names and notes → shown as text, never executed.
+3. Two people working at the same time (two browsers): no lost saves, conflicts reported.
+4. Server restart while browsers are open → they carry on after the next action (sign-in kept, 30 days).
+
+---
+
+## 4. Glossary (UI words)
+
+| Slovenian | Meaning |
+|---|---|
+| Artikel / artikli | an item = one drawing with its BOM |
+| Kosovnica | bill of materials (BOM) |
+| Naročilo / naročila | production order(s) |
+| Sklop | group / assembly inside an order |
+| Postavka | order line |
+| Poz. (pozicija) | position number on the drawing |
+| Neto / bruto | net / gross (with scrap) mass |
+| Izmet / škart | scrap allowance |
+| Korekcija | correction subtracted from the length or area |
+| Kolobar | ring (D outer / D inner) |
+| Uvoz / Izvoz | import / export |
+| Tiskanje / Natisni | printing / print |
+| Shrani / Izbriši / Prekliči | save / delete / cancel |
+| Potrdi naročilo / Odkleni | confirm (freeze) order / unlock |
+| Preveri | needs checking |
+| Skrbnik | admin |
+| Prijava / Odjava / Geslo | sign in / sign out / password |
+| Ustvaril / Spremenil (uredil) | created by / changed by |
+| Iskanje | search |
+| Nastavitve | settings |
+| Opozorila | warnings |
+
+---
+
+## 5. Report format
+
+Write one report (Markdown). Start with a summary line: version tested (KOSOVNICE menu → O programu), date,
+browser, OS, whether LibreOffice / ODA were available, and the results of the two scripts (`passed / failed`).
+
+Then one entry per finding, most severe first:
+
+```
+### [S1|S2|S3|S4] Short title
+Area: (A–K above)            Version: 2.8            Reproducible: always / sometimes (n of m)
+Steps:
+1. …
+2. …
+Expected: …
+Actual: …
+Evidence: screenshot file, server log lines, API request/response, console error
+Notes: (workaround, suspected cause – optional)
+```
+
+Severity:
+* **S1** – data loss or wrong numbers (masses, quantities, exports), security (access without sign-in, a normal
+  user doing admin things), server crash / traceback.
+* **S2** – a feature does not work or blocks work; JS error on a main screen.
+* **S3** – works but confusing, wrong message, layout broken at 1920×1080.
+* **S4** – cosmetic, wording, minor layout.
+
+End with a list of what you **did not** test and why (missing files, no ODA, no SQL Server, …).

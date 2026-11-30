@@ -222,7 +222,11 @@ def explode(load_artikel, mats, roots, groups=None, rules=None):
         for ln in a["lines"]:
             if ln["kind"] == "sub":
                 ch = art(ln["child_id"])
-                if ch is None or ln["child_id"] in path:
+                if ch is None:
+                    issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: podsestav ne obstaja več – masa ni šteta")
+                    continue
+                if ln["child_id"] in path:
+                    issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {ch['drawing_no']} vsebuje samega sebe – izpuščeno")
                     continue
                 total = (ln["qty"] or 0) * mult
                 row = {"type": "sub", "level": level, "pos": ln["pos"], "artikel_id": ch["id"],
@@ -253,6 +257,13 @@ def explode(load_artikel, mats, roots, groups=None, rules=None):
             if ln["flag"]:
                 issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – "
                               + ("ni v bazi" if ln["flag"] == "unknown" else "preveri izbiro materiala"))
+            mc = m.get("calc") or "C"
+            if mc == "A" and not ln.get("length"):
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – manjka dolžina")
+            elif mc == "B" and not ln.get("d_out") and not (ln.get("length") and ln.get("width")):
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – manjka mera (dolžina × širina ali premer)")
+            if n < 0:
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: korekcija je večja od mere – negativna masa")
             if m["id"] and not m.get("ident"):
                 issues.append(f"{m['name']} nima IDENT ({a['drawing_no']} poz. {ln['pos'] or '?'})")
             t = totals.setdefault(key, {"key": key, "material_id": m["id"], "name": m["name"],

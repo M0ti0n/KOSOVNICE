@@ -47,7 +47,9 @@ KOSOVNICE - INSTALLING ON A NEW TEST PC
        py server.py
 2. Leave the window open; closing it stops Kosovnice.
 3. Open a browser at:  http://localhost:8080   (no full stop at the end)
-4. Enter your name when asked.
+4. Sign in as  Admin  (no password). Then open the KOSOVNICE menu (top left) ->
+   Administracija: give Admin a password and add the other users.
+   (To test without sign-in on one PC: in config.ini under [server] put  prijava = ne)
 
 Next time: open the "kosovnice" folder -> address bar -> cmd -> py server.py
 

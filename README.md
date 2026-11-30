@@ -7,7 +7,7 @@ is used from any browser.
 
 The user interface is in **Slovenian**. The full user manual (Slovenian) is in [NAVODILA.md](NAVODILA.md).
 
-**Version 2.2** · 2026-10-24
+**Version 2.8** · 2026-11-29
 
 ## Download
 
@@ -17,6 +17,22 @@ The user interface is in **Slovenian**. The full user manual (Slovenian) is in [
 Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quick start](#quick-start).
 
 ## What it does
+
+**Home screen and search**
+- **Home** (house icon): new artikel / new order tiles, and lists of existing artikli and orders. Orders sort by
+  last change or by number (N25-0869 = year 25, order 869), and can be pinned to the top.
+- **Artikli in naročila – Iskanje** (KOSOVNICE menu): filters on the left – artikel, drawing number, name, order
+  or customer, **material used**, created / changed before / on / after a date, created / changed by – and two
+  sortable tables on the right with selectable columns. Artikel filters also narrow the orders (orders holding
+  those artikli, also inside larger assemblies) and the order filter narrows the artikli.
+- Every artikel and order shows who created it and who last changed it, and when.
+
+**Users and sign-in (KOSOVNICE → Administracija)**
+- Only signed-in users can use the app. An admin adds users (name, optional password, admin right); a new
+  database starts with **Admin**, an admin without a password. Passwords are stored as salted PBKDF2 hashes;
+  a sign-in lasts 30 days per browser and ends when the user's name, password or rights change.
+- Only admins change shared settings and material recognition. Forgotten admin password: run
+  `ponastavi_geslo.bat` on the server. Sign-in can be turned off for a single test PC (`[server] prijava = ne`).
 
 **ARTIKEL – the BOM of one drawing**
 - Type rows by hand with search-as-you-type over the material base, or import them from
@@ -29,6 +45,8 @@ Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quic
   mirrored parts (…ZR) whose files are shared with the base drawing.
 - Formulas in the correction column (`=(600x25)+(600*850)`), rings (`D320/D100`), empty rows for missing
   positions, a new artikel from selected positions.
+- Spreadsheet-like keyboard: arrow keys move between cells, F2 edits the text, Esc undoes the cell.
+- Rows without the sizes their material needs are flagged, the same way in the artikel and in its orders.
 
 **NAROČILO – orders**
 - Order lines link to existing artikli by drawing number or ERP article number; a missing artikel is created.
@@ -46,12 +64,16 @@ Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quic
 - Warnings: materials without IDENT, rows to check, drawings used in orders without a BOM.
 
 **Output**
-- Material use (net / gross with scrap, rounded to whole bars and sheets), print-ready pages, and `.xlsx`
-  exports with live formulas that work in Excel and LibreOffice.
+- Material use (net / gross with scrap, rounded to whole bars and sheets) and print-ready pages.
+- Excel export (`.xlsx`, or old `.xls` / `.ods` when LibreOffice is on the server) in the layout and with the
+  formulas of the old KOSOVNICA template (sheets ZA ODPIS MATERIALA and KOSOVNICA; the material base the formulas
+  look up travels in the file as a hidden sheet).
 - Settings for rounding, scrap, special rules (e.g. a woven-mesh piece over 60 % of a sheet counts as a whole
   sheet), print layout and file names.
 
 The app keeps its own database (SQLite, or Microsoft SQL Server). It **never writes to the ERP database**.
+The database knows its version and upgrades itself on start; a SQLite database is copied to `data/backup` first.
+The app ships the **Barlow** font (SIL Open Font License), so it looks the same on every PC, also offline.
 
 ## Quick start
 
@@ -67,7 +89,8 @@ The app keeps its own database (SQLite, or Microsoft SQL Server). It **never wri
    ```
    py server.py
    ```
-5. Open **http://localhost:8080** in a browser. Other PCs on the network use `http://<server-name>:8080`.
+5. Open **http://localhost:8080** in a browser and sign in as **Admin** (no password), then set its password and
+   add users in KOSOVNICE → Administracija. Other PCs on the network use `http://<server-name>:8080`.
 
 Settings (port, data folder, SQL Server connection, DWG converter path) go in `config.ini` – copy
 `config.example.ini`. Running it as a Windows service, backups and SQL Server setup are described in
@@ -96,12 +119,25 @@ kos/                 business logic
   recog.py, match.py recognising shapes and materials from drawing text
   dxfgeom.py         exact areas of laser-part contours
   risbe.py           finding and drawing an order's drawing sheets
+  migrate.py         database versions and upgrades
+  auth.py            users, passwords and sign-in
   mapa.py            folder-cover template
   xlsx.py            .xlsx export with formulas
-static/              the web app (plain JavaScript, no build step)
+static/              the web app (plain JavaScript, no build step), fonts in static/fonts
 tools/               bulk import of old Excel BOMs, material-base converter
-data/                material base seed, folder-cover template
+tools/test/          automated API and browser tests (see TESTING.md)
+data/                material base seed, folder-cover template, Excel export template
 download/            the ready-to-run zip
+```
+
+## Testing
+
+[TESTING.md](TESTING.md) is a full test plan (written so another agent can follow it). The two scripts start their
+own server with a temporary database:
+
+```
+py tools/test/api_test.py --samples <folder with sample drawings>
+py tools/test/ui_test.py            (needs: pip install playwright, playwright install chromium)
 ```
 
 ## Bulk import of old Excel BOMs

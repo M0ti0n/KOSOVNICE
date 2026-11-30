@@ -1,0 +1,167 @@
+"""Database versions and upgrades (migrations).
+
+The database remembers its version in settings.schema_version. On every start Database() compares it with
+SCHEMA_VERSION of this program:
+
+* a new, empty database is created with the current structure and marked with the current version;
+* the same version: nothing to do;
+* an older database: a copy is made first (SQLite: data/backup/…; SQL Server: the administrator backs it up
+  and starts the program once with --migrate), then the missing steps below run one by one, each in its own
+  transaction together with the new version number – a failed step is rolled back and the program stops;
+* a newer database (an older program started on it, e.g. after going back a version): the program refuses
+  to start, so it can't damage data it doesn't understand.
+
+Rules for changing the structure:
+* a NEW table or a NEW column only needs to be added to TABLES in db.py – it is created on start and an
+  older program simply ignores it (no step, no new version);
+* anything else (rename, change of type, moving or fixing data, dropping) is a new step at the end of STEPS.
+  Never change or remove a step that has been released: databases out there already ran it.
+"""
+import shutil
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+
+class MigrationError(Exception):
+    """The database can't be used by this program as it is; the message says what to do."""
+
+
+# (version, description, function(db) or None). Each step runs inside a transaction; it must not commit.
+def _v1_baseline(db):
+    """Databases from before versioning: the structure is brought up to date by the additive check in db.py."""
+
+
+def _v2_created_by(db):
+    """Who created each artikel and order (author is the last one who saved it): the first entry in its history,
+    or the last editor where there is no history."""
+    for table, entity in (("artikli", "artikel"), ("narocila", "narocilo")):
+        first = {}
+        for r in db.q("SELECT entity_id, who, at FROM history WHERE entity=? ORDER BY at, id", (entity,)):
+            if r["who"] and r["entity_id"] not in first:
+                first[r["entity_id"]] = r["who"]
+        for r in db.q(f"SELECT id, author FROM {table} WHERE created_by IS NULL OR created_by=''"):
+            who = first.get(r["id"]) or r["author"] or ""
+            if who:
+                db.exec(f"UPDATE {table} SET created_by=? WHERE id=?", (who, r["id"]))
+
+
+STEPS = [
+    (1, "začetek številčenja različic baze", _v1_baseline),
+    (2, "kdo je ustvaril artikel / naročilo", _v2_created_by),
+]
+SCHEMA_VERSION = STEPS[-1][0]
+KEEP_BACKUPS = 10
+
+
+def stored_version(db):
+    """The version written in the database; 0 = from before versioning. None = an empty, new database."""
+    tables = db._existing_tables()
+    if not tables or "settings" not in tables:
+        return None if not tables else 0
+    cur = db.conn.cursor()
+    cur.execute("SELECT v FROM settings WHERE k=?", ("schema_version",))
+    r = cur.fetchone()
+    if r is None:
+        # settings without a version: either a fresh database the old program made, or a used one – both old
+        return 0
+    try:
+        return int(str(r[0]).strip())
+    except ValueError:
+        raise MigrationError(f"V bazi je neveljavna različica »{r[0]}«.")
+
+
+def _write_version(db, v):
+    cur = db.conn.cursor()
+    cur.execute("SELECT k FROM settings WHERE k=?", ("schema_version",))
+    if cur.fetchone():
+        cur.execute("UPDATE settings SET v=? WHERE k=?", (str(v), "schema_version"))
+    else:
+        cur.execute("INSERT INTO settings (k, v) VALUES (?, ?)", ("schema_version", str(v)))
+
+
+def backup_sqlite(db, src_path, old, new):
+    """A full copy of the SQLite file before an upgrade (the backup API also takes what is still in the WAL)."""
+    folder = Path(src_path).parent / "backup"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"kosovnice_v{old}_pred_v{new}_{datetime.now():%Y%m%d_%H%M%S}"
+    dst, n = folder / f"{stem}.sqlite", 2
+    while dst.exists():                      # never overwrite an earlier copy
+        dst, n = folder / f"{stem}_{n}.sqlite", n + 1
+    tmp = dst.with_suffix(".part")
+    bk = sqlite3.connect(str(tmp))
+    try:
+        db.conn.backup(bk)
+    finally:
+        bk.close()
+    # the copy must open and be complete before anything is changed
+    chk = sqlite3.connect(str(tmp))
+    try:
+        if chk.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise MigrationError(f"Varnostna kopija {tmp} ni celovita – nadgradnja baze je ustavljena.")
+    finally:
+        chk.close()
+    shutil.move(str(tmp), str(dst))
+    olds = sorted(folder.glob("kosovnice_v*_pred_v*.sqlite"), key=lambda p: p.stat().st_mtime)
+    for p in olds[:-KEEP_BACKUPS]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return dst
+
+
+def upgrade(db, sqlite_path=None, allow_mssql=False, log=print):
+    """Called by Database() before it is used. Returns a short note about what happened (for /api/meta)."""
+    v = stored_version(db)
+    if v is not None and v > SCHEMA_VERSION:
+        raise MigrationError(
+            f"Baza je različice {v}, ta program pa pozna samo do različice {SCHEMA_VERSION}. "
+            f"Nameščen je starejši program kot zadnjič – namesti novejšo različico Kosovnic "
+            f"(ali obnovi bazo iz mape backup, če si se namerno vrnil na staro različico).")
+    if v is None:                                   # empty database: create and mark as current
+        db._ensure_schema()
+        _write_version(db, SCHEMA_VERSION)
+        db.conn.commit()
+        return f"nova baza, različica {SCHEMA_VERSION}"
+    if v == SCHEMA_VERSION:
+        db._ensure_schema()                          # new columns of this version (additive, safe)
+        return f"različica {v}"
+    # ---- older database: back up, then upgrade step by step
+    pending = [s for s in STEPS if s[0] > v]
+    if db.dialect == "sqlite":
+        dst = backup_sqlite(db, sqlite_path, v, SCHEMA_VERSION)
+        log(f"Baza se nadgrajuje z različice {v} na {SCHEMA_VERSION}. Varnostna kopija: {dst}")
+    elif not allow_mssql:
+        raise MigrationError(
+            f"Baza na SQL Serverju je različice {v}, program potrebuje različico {SCHEMA_VERSION} "
+            f"({len(pending)} korakov nadgradnje). Najprej naredi varnostno kopijo baze na SQL Serverju "
+            f"(SSMS → baza → Tasks → Back Up…), nato program enkrat zaženi z: py server.py --migrate")
+    else:
+        log(f"Baza na SQL Serverju se nadgrajuje z različice {v} na {SCHEMA_VERSION} (--migrate).")
+    try:
+        db._ensure_schema()
+    except Exception as e:
+        db.conn.rollback()
+        raise MigrationError(f"Dodajanje novih stolpcev ni uspelo: {e}") from e
+    for ver, text, fn in pending:
+        try:
+            with db.lock:
+                if db.dialect == "sqlite":   # explicit, so a step's ALTER/CREATE is rolled back too
+                    db.conn.commit()
+                    db.conn.execute("BEGIN IMMEDIATE")   # also keeps a second program (bulk import) out
+                    if (stored_version(db) or 0) >= ver:   # that other program already did this step
+                        db.conn.rollback()
+                        continue
+                if fn:
+                    fn(db)
+                _write_version(db, ver)
+                db.conn.commit()
+        except Exception as e:
+            db.conn.rollback()
+            raise MigrationError(
+                f"Korak nadgradnje baze {ver} ({text}) ni uspel: {e}. Baza je ostala na različici {ver - 1}"
+                + (", kopija pred nadgradnjo je v mapi backup." if db.dialect == "sqlite" else
+                   "; po potrebi jo obnovi iz varnostne kopije.")) from e
+        log(f"  korak {ver}: {text} – opravljeno")
+    return f"nadgrajena z različice {v} na {SCHEMA_VERSION}"

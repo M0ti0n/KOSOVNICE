@@ -289,7 +289,10 @@ def main():
             cfg.add_section(sec)
     if a.data:
         cfg.set("db", "data_dir", a.data)
-    app = server.App(cfg)
+    try:
+        app = server.App(cfg)
+    except server.MigrationError as e:
+        sys.exit("Baza ni pripravljena: " + str(e) + "\nNajprej enkrat zaženi Kosovnice (py server.py).")
     imp = Importer(app, a.write, a.keep_first)
 
     files = sorted((p for p in Path(a.folder).rglob("*") if p.suffix.lower() in (".xls", ".xlsx", ".xlsm")

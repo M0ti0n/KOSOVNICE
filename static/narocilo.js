@@ -1,47 +1,78 @@
 /* NAROČILO – an order: list of artikli with quantities. Confirming freezes all kosovnice. */
 "use strict";
 
-// ================================================================ start
-App.route(/^\/narocilo$/, async () => {
-  $("#view").innerHTML = `
-  <div class="start">
-    <section class="startcard">
-      <div class="starticon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></div>
-      <h2>NOVO NAROČILO</h2>
+// ================================================================ home screen: the NAROČILO half
+// order number N25-0869 = year 25, order 869 of that year (numbers compared, so N25-869 = N25-0869)
+function narNumKey(num) {
+  const m = String(num || "").match(/^\s*([A-Za-z]*)\s*(\d{2})\D+(\d+)/);
+  return m ? [0, parseInt(m[2], 10), parseInt(m[3], 10), m[1].toUpperCase()] : [1, 0, 0, String(num || "").toUpperCase()];
+}
+const NarPins = {   // orders pinned to the top of the list (this computer)
+  get() { try { return new Set(JSON.parse(lsGet("kos_pins", "[]")).map(Number)); } catch { return new Set(); } },
+  toggle(id) { const s = NarPins.get(); s.has(id) ? s.delete(id) : s.add(id); lsSet("kos_pins", JSON.stringify([...s])); },
+};
+function homeNarocilo(host) {
+  host.innerHTML = `
+    <section class="startcard newcard">
+      <a class="newtile" href="#/narocilo/new">
+        <span class="nticon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M10 8h7M10 12h7M10 16h7"/><path d="M6.5 8h.01M6.5 12h.01M6.5 16h.01" stroke-width="3"/></svg></span>
+        <span class="nttitle">NOVO NAROČILO</span></a>
       <p>Vpiši številko naročila, nato dodaj postavke ročno ali uvozi seznam (PDF, preglednica ali stara KOSOVNICA). Obstoječi artikli se povežejo sami.</p>
-      <label class="fl lc">Številka naročila<input class="f big mono key" id="ns_num" placeholder="npr. N26-0654"></label>
-      <span style="flex:1"></span>
-      <button class="bigbtn" id="ns_new">Novo naročilo</button>
     </section>
-    <section class="startcard wide">
-      <div class="starticon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></div>
+    <section class="startcard wide listcard">
+      <div class="starticon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></div>
       <h2>OBSTOJEČE NAROČILO</h2>
       <label class="fl lc">Številka, naziv ali kupec
         <input class="f big" id="ns_q" placeholder="npr. N26-658 ali elevator" autocomplete="off"></label>
       <div class="results" id="ns_res"></div>
-    </section>
-  </div>`;
-  const go = () => { lsSet("kos_newnar", $("#ns_num").value.trim()); location.hash = "#/narocilo/new"; };
-  $("#ns_new").onclick = go;
-  $("#ns_num").onkeydown = (e) => { if (e.key === "Enter") go(); };
+    </section>`;
   const q = $("#ns_q");
-  const draw = async () => {
-    const term = q.value.trim();
-    let rows = await App.api("GET", "/api/narocila?q=" + encodeURIComponent(term));
-    if (!term) rows = rows.slice(0, 8);
-    $("#ns_res").innerHTML = `<div class="rh">${term ? `Zadetki (${rows.length})` : "Nazadnje spremenjena"}</div>` +
-      (rows.length ? rows.map((r) => `<a class="r" href="#/narocilo/${r.id}">
-        <span class="k2">${esc(r.number)}</span><span class="k3">${esc(r.name)}${r.customer ? ` <span class="muted">· ${esc(r.customer)}</span>` : ""}</span>
-        <span class="small muted">${r.n_lines} postavk</span>
-        ${r.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : '<span class="badge">osnutek</span>'}</a>`).join("")
-        : `<div class="empty">Ni naročil.</div>`);
-  };
+  const draw = async () => narList($("#ns_res"), await App.api("GET", "/api/narocila?q=" + encodeURIComponent(q.value.trim())), q.value.trim());
   let t;
   q.oninput = () => { clearTimeout(t); t = setTimeout(draw, 150); };
   q.onkeydown = (e) => { const a = $("#ns_res a.r"); if (e.key === "Enter" && a) location.hash = a.getAttribute("href"); };
-  $("#ns_num").focus();
   draw();
-});
+}
+
+// a list of orders with sorting (last change / number ↓ / number ↑) and pins – home screen and Artikli in naročila
+const NAR_SORTS = [["upd", "Nazadnje spremenjena", "Nazadnje spremenjena na vrhu"], ["desc", "Številka ↓", "Najnovejše naročilo (leto, nato številka) na vrhu"],
+                   ["asc", "Številka ↑", "Najstarejše naročilo na vrhu"]];
+function narRowHtml(r, pins, extra = "") {
+  return `<a class="r" href="#/narocilo/${r.id}">
+        <span class="k2">${esc(r.number)}</span><span class="k3">${esc(r.name)}${r.customer ? ` <span class="muted">· ${esc(r.customer)}</span>` : ""}</span>
+        ${extra}<span class="small muted">${r.n_lines} postavk</span>
+        ${r.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : '<span class="badge">osnutek</span>'}
+        <button type="button" class="pin ${pins.has(r.id) ? "on" : ""}" data-pin="${r.id}" tabindex="-1"
+          title="${pins.has(r.id) ? "Odpni" : "Pripni na vrh seznama (na tem računalniku)"}" aria-label="Pripni"><svg width="15" height="15" viewBox="0 0 24 24" fill="${pins.has(r.id) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/></svg></button>
+        ${whoInfo(r)}</a>`;
+}
+function narSort(rows, sort) {
+  rows = rows.slice();
+  if (sort === "upd") return rows;
+  const dir = sort === "asc" ? 1 : -1;
+  return rows.sort((x, y) => {
+    const a = narNumKey(x.number), b = narNumKey(y.number);
+    if (a[0] !== b[0]) return a[0] - b[0];               // numbers that don't look like N25-0869 go last
+    for (let i = 1; i < 4; i++) if (a[i] !== b[i]) return (a[i] < b[i] ? -1 : 1) * dir;
+    return 0;
+  });
+}
+// el gets the header (count + sort buttons) and the scrolling list; extra(r) adds html to a row
+function narList(el, all, term, opts = {}) {
+  const show = () => {
+    const sort = lsGet("kos_nsort", "upd"), pins = NarPins.get(), rows = narSort(all, sort);
+    const pinned = rows.filter((r) => pins.has(r.id)), rest = rows.filter((r) => !pins.has(r.id));
+    const row = (r) => narRowHtml(r, pins, opts.extra ? opts.extra(r) : "");
+    el.innerHTML = `<div class="rh"><span>${opts.title || (term ? `Zadetki (${rows.length})` : `Naročila (${rows.length})`)}</span>
+        <span class="sortseg" role="group" aria-label="Razvrsti">${NAR_SORTS.map(([k, l, t]) => `<button type="button" data-sort="${k}" class="${sort === k ? "on" : ""}" title="${t}">${l}</button>`).join("")}</span></div>
+      <div class="rl">` +
+      (rows.length ? (pinned.length ? `<div class="rsub">Pripeta</div>${pinned.map(row).join("")}${rest.length ? '<div class="rsub">Ostala</div>' : ""}` : "") + rest.map(row).join("")
+        : `<div class="empty">${opts.empty || (term ? "Ni zadetkov." : "Ni naročil.")}</div>`) + `</div>`;
+    $$("[data-sort]", el).forEach((b) => (b.onclick = () => { lsSet("kos_nsort", b.dataset.sort); show(); }));
+    $$("[data-pin]", el).forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); NarPins.toggle(Number(b.dataset.pin)); show(); }));
+  };
+  show();
+}
 
 // ================================================================ editor
 const Nar = {
@@ -63,6 +94,7 @@ const Nar = {
       NAR_KEYS.forEach((k) => (Nar[k] = st[k]));
       Nar.render();
       Docs.render();
+      Nar.refreshStates(nav);
       return;
     }
     let n;
@@ -71,7 +103,7 @@ const Nar = {
       lsSet("kos_newnar", "");
     } else {
       try { n = await App.api("GET", "/api/narocila/" + id); }
-      catch { if (nav !== App.nav) return; if (prev) Docs.close(prev.key, true); $("#view").innerHTML = `<div class="empty-r">Naročilo ne obstaja. <a href="#/narocilo">Nazaj</a></div>`; return; }
+      catch { if (nav !== App.nav) return; if (prev) Docs.close(prev.key, true); $("#view").innerHTML = `<div class="empty-r">Naročilo ne obstaja. <a href="#/domov">Nazaj</a></div>`; return; }
       if (nav !== App.nav) return;          // the user went to another tab while this one was loading
     }
     Docs.open("narocilo", id);
@@ -96,7 +128,7 @@ const Nar = {
     $("#view").innerHTML = `
     <section class="ehead">
       <label class="fl" style="flex:0 1 180px">Naročilo *<input class="f big mono" id="n_num" value="${esc(n.number)}" ${fr ? "disabled" : ""} placeholder="N26-0654"></label>
-      <label class="fl" style="flex:1 1 240px">Naziv<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
+      <label class="fl" style="flex:1 1 240px">Naziv${n.id ? `<span class="lwho">${whoInfo(n, true)}</span>` : ""}<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
       <label class="fl" style="flex:0 1 220px">Kupec<input class="f big" id="n_cust" value="${esc(n.customer)}" ${fr ? "disabled" : ""}></label>
       ${n.id ? `<span class="status ${fr ? "navy" : n.done === real.length && real.length ? "ok" : "warn"}">${fr ? "Potrjeno" : `Kosovnice ${n.done}/${real.length}`}</span>` : `<span class="status">Novo · ni shranjeno</span>`}
       <div class="actions">
@@ -306,7 +338,7 @@ const Nar = {
         if (Nar.n === n) { Nar.lines.forEach((l, i) => (l.sklop = lineBefore[i])); Nar.render(); }
         return;
       }
-      Object.assign(n, { sklopi: r.sklopi || [], history: r.history, updated: r.updated });
+      Object.assign(n, { sklopi: r.sklopi || [], history: r.history, updated: r.updated, author: r.author });
       toast("Sklopi shranjeni.");
       if (Nar.n !== n) return;              // another tab is on screen now
     } else Nar.setDirty();
@@ -978,6 +1010,25 @@ const Nar = {
     toast("Naročilo potrjeno.");
     Nar.render();
   },
+  // the tab kept its unsaved lines, but their artikli may have been edited since (e.g. "preveri" fixed): ask anew
+  async refreshStates(nav) {
+    if (Nar.frozen()) return;
+    const ids = [...new Set(Nar.lines.filter((l) => l.artikel_id).map((l) => l.artikel_id))];
+    if (!ids.length) return;
+    const key = Docs.active;
+    let r;
+    try { r = await App.api("POST", "/api/artikli/states", { ids }); } catch { return; }
+    if (nav !== App.nav || Docs.active !== key) return;
+    let changed = false;
+    Nar.lines.forEach((l) => {
+      const x = l.artikel_id && r[String(l.artikel_id)];
+      if (x && (x.state !== l.state || x.net !== l.net)) { l.state = x.state; l.net = x.net; changed = true; }
+    });
+    if (!changed) return;
+    Nar.n.done = Nar.lines.filter((l) => l.artikel_id && l.state && l.state !== "nov").length;
+    Nar.render();
+  },
+
   async refreshLine(lineId) {
     const l = Nar.lines.find((x) => x.id === lineId);
     if (!confirm(`Prevzamem trenutno kosovnico ${l.drawing_no} v naročilo ${Nar.n.number}?\n\nSpremenjeno po potrditvi: ${(l.changed_items || []).join(", ")}\n\nZamenja se samo ta postavka (z vsemi podsestavi), ostale ostanejo zamrznjene. Sprememba se zapiše v zgodovino naročila.`)) return;

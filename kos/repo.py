@@ -2,6 +2,7 @@
 import csv
 from pathlib import Path
 import json
+import math
 import re
 import threading
 
@@ -27,14 +28,15 @@ def clean_text(s, maxlen=400):
 
 
 def fnum(v):
-    if v is None or v == "":
+    """A number from user input; None when empty or not a usable number (also inf / NaN, which would break
+    the JSON sent to the browser and every sum)."""
+    if v is None or v == "" or isinstance(v, bool):
         return None
-    if isinstance(v, (int, float)):
-        return float(v)
     try:
-        return float(str(v).strip().replace(" ", "").replace(",", "."))
-    except ValueError:
+        f = float(v) if isinstance(v, (int, float)) else float(str(v).strip().replace(" ", "").replace(",", "."))
+    except (ValueError, OverflowError):
         return None
+    return f if math.isfinite(f) else None
 
 
 class Forbidden(AppError):
@@ -499,8 +501,8 @@ class Repo:
         floor = int(self.setting("ident_floor", "0") or 0)
         last = int(self.setting("ident_last_suggested", "0") or 0)
         nxt = max(nums + [floor, last]) + 1
-        self.set_setting("ident_last_suggested", nxt)
-        self.db.commit()
+        with self.db.transaction():
+            self.set_setting("ident_last_suggested", nxt)
         return str(nxt).zfill(5)
 
     def material_usage(self, mid):
@@ -593,8 +595,8 @@ class Repo:
 
     def bump_data_version(self):
         """Called by tools that write to the database directly (bulk import): the server rebuilds its search."""
-        self.set_setting("data_version", now())
-        self.db.commit()
+        with self.db.transaction():
+            self.set_setting("data_version", now())
 
     def _art_index(self):
         """Search index kept in memory (id, text, updated) – built once, kept current by _aidx_put,
@@ -638,6 +640,222 @@ class Repo:
                 r["n_lines"], r["n_flags"] = c.get("n_lines") or 0, c.get("n_flags") or 0
                 out.append(r)
         return out
+
+    def _artikli_rows(self, ids):
+        """List rows (as search_artikli gives them) for these artikli, in this order."""
+        ids = [i for i in dict.fromkeys(ids)]
+        out = []
+        for k in range(0, len(ids), 500):
+            part = ids[k:k + 500]
+            marks = ",".join("?" * len(part))
+            rows = {r["id"]: r for r in self.db.q(f"SELECT * FROM artikli WHERE id IN ({marks})", part)}
+            cnt = {r["artikel_id"]: r for r in self.db.q(
+                f"""SELECT artikel_id, COUNT(*) AS n_lines, SUM(CASE WHEN flag<>'' THEN 1 ELSE 0 END) AS n_flags
+                    FROM art_lines WHERE artikel_id IN ({marks}) GROUP BY artikel_id""", part)}
+            for aid in part:
+                if aid in rows:
+                    r = rows[aid]
+                    c = cnt.get(aid) or {}
+                    r["n_lines"], r["n_flags"] = c.get("n_lines") or 0, c.get("n_flags") or 0
+                    out.append(r)
+        return out
+
+    def material_search(self, q="", key=None, limit=40):
+        """Search by material: which artikli use it (directly or inside a sub-assembly) and in which orders.
+        Without key: the matching materials that are used, with counts. With key ("m:<id>" or "t:<name>" for a
+        material that is not in the base): the artikli and orders for that one material."""
+        toks = [nkey(t) for t in str(q or "").split() if nkey(t)]
+        if not toks and not key:
+            return {"materials": []}
+        mats = self.mat_dict()
+        lines = self.db.q("SELECT artikel_id, material_id, naziv, pos, qty FROM art_lines WHERE kind<>'sub'")
+        uses = {}   # key -> {artikel_id: [pos, ...]}
+        names = {}
+        for ln in lines:
+            m = mats.get(ln["material_id"]) if ln["material_id"] else None
+            if m:
+                k = f"m:{m['id']}"
+                if k not in names:
+                    names[k] = (m["name"], m.get("ident") or "", m.get("mat_short") or "", m.get("category") or "")
+            elif (ln["naziv"] or "").strip():
+                nm = ln["naziv"].strip().upper()
+                k = f"t:{nm}"
+                names.setdefault(k, (nm, "", "", "ni v bazi"))
+            else:
+                continue
+            if key and k != key:
+                continue
+            uses.setdefault(k, {}).setdefault(ln["artikel_id"], []).append(ln["pos"] or "")
+        # who contains whom (sub-assemblies), and which orders hold which artikli
+        parents = {}
+        for r in self.db.q("SELECT artikel_id, child_id FROM art_lines WHERE kind='sub' AND child_id IS NOT NULL"):
+            parents.setdefault(r["child_id"], set()).add(r["artikel_id"])
+        in_orders = {}
+        for r in self.db.q("SELECT narocilo_id, artikel_id FROM nar_lines WHERE artikel_id IS NOT NULL"):
+            in_orders.setdefault(r["artikel_id"], set()).add(r["narocilo_id"])
+
+        def spread(direct):
+            """all artikli that contain these ones (through sub-assemblies, any depth) -> {id: via child id}"""
+            via, todo = {}, list(direct)
+            while todo:
+                c = todo.pop()
+                for p in parents.get(c, ()):
+                    if p not in direct and p not in via:
+                        via[p] = c
+                        todo.append(p)
+            return via
+
+        if key:
+            direct = uses.get(key, {})
+            via = spread(set(direct))
+            arts = self._artikli_rows(list(direct) + list(via))
+            byid = {a["id"]: a for a in self._artikli_rows(list(set(via.values())))}
+            for a in arts:
+                if a["id"] in direct:
+                    a["poz"] = sorted({p for p in direct[a["id"]] if p}, key=lambda p: (len(p), p))
+                else:
+                    c = byid.get(via[a["id"]]) or {}
+                    a["via"] = c.get("drawing_no", "")
+            arts.sort(key=lambda a: (a["id"] not in direct, a.get("updated") or ""), reverse=False)
+            arts = [a for a in arts if a["id"] in direct] + [a for a in arts if a["id"] not in direct]
+            nids = set()
+            for a in arts:
+                nids |= in_orders.get(a["id"], set())
+            nars = []
+            if nids:
+                nars = [r for r in self.search_narocila() if r["id"] in nids]
+                # which of the order's artikli use the material
+                for r in nars:
+                    r["uses"] = sorted({a["drawing_no"] for a in arts if r["id"] in in_orders.get(a["id"], set())})
+            nm = names.get(key, ("", "", "", ""))
+            return {"material": {"key": key, "name": nm[0], "ident": nm[1], "mat_short": nm[2], "category": nm[3]},
+                    "artikli": arts, "narocila": nars}
+
+        res = []
+        for k, used in uses.items():
+            nm = names[k]
+            hay = nkey(" ".join(nm))
+            if not all(t in hay for t in toks):
+                continue
+            direct = set(used)
+            alla = direct | set(spread(direct))
+            nids = set()
+            for a in alla:
+                nids |= in_orders.get(a, set())
+            res.append({"key": k, "name": nm[0], "ident": nm[1], "mat_short": nm[2], "category": nm[3],
+                        "n_art": len(direct), "n_via": len(alla) - len(direct), "n_nar": len(nids)})
+        # exact name first, then the most used
+        qn = nkey(q)
+        res.sort(key=lambda r: (nkey(r["name"]) != qn, not nkey(r["name"]).startswith(qn), -r["n_art"], r["name"]))
+        return {"materials": res[:limit], "more": max(0, len(res) - limit)}
+
+    def advanced_search(self, f, limit=500):
+        """ARTIKLI IN NAROČILA: all filters together. Text filters on artikli (artikel no., drawing no., name,
+        material) and on orders (number / name / customer) also link the two lists: an artikel filter shows the
+        orders that hold those artikli, an order filter the artikli in those orders (with their sub-assemblies).
+        Dates (before / on / after a day) and users filter each list by its own records."""
+        toks = lambda v: [nkey(t) for t in str(v or "").split() if nkey(t)]
+        t_no, t_dr, t_nm, t_nar, t_mat = (toks(f.get(k)) for k in ("artikel_no", "drawing", "name", "order", "material"))
+        art_text, nar_text = bool(t_no or t_dr or t_nm or t_mat), bool(t_nar)
+
+        arts = self.db.q("""SELECT a.id, a.artikel_no, a.drawing_no, a.drawing_name, a.created, a.updated, a.author,
+                                   a.created_by, COUNT(l.id) AS n_lines,
+                                   SUM(CASE WHEN l.flag<>'' THEN 1 ELSE 0 END) AS n_flags
+                            FROM artikli a LEFT JOIN art_lines l ON l.artikel_id = a.id
+                            GROUP BY a.id, a.artikel_no, a.drawing_no, a.drawing_name, a.created, a.updated,
+                                     a.author, a.created_by""")
+        nars = self.search_narocila()
+        parents, children = {}, {}
+        for r in self.db.q("SELECT artikel_id, child_id FROM art_lines WHERE kind='sub' AND child_id IS NOT NULL"):
+            parents.setdefault(r["child_id"], set()).add(r["artikel_id"])
+            children.setdefault(r["artikel_id"], set()).add(r["child_id"])
+        in_orders, order_arts = {}, {}
+        for r in self.db.q("SELECT narocilo_id, artikel_id FROM nar_lines WHERE artikel_id IS NOT NULL"):
+            in_orders.setdefault(r["artikel_id"], set()).add(r["narocilo_id"])
+            order_arts.setdefault(r["narocilo_id"], set()).add(r["artikel_id"])
+
+        def closure(start, graph):
+            seen, todo = set(start), list(start)
+            while todo:
+                for x in graph.get(todo.pop(), ()):
+                    if x not in seen:
+                        seen.add(x)
+                        todo.append(x)
+            return seen
+
+        # ---- artikli by their own text
+        A = {a["id"]: a for a in arts}
+        ids = set(A)
+        if t_no:
+            ids = {i for i in ids if all(t in nkey(A[i]["artikel_no"]) for t in t_no)}
+        if t_dr:
+            ids = {i for i in ids if all(t in nkey(A[i]["drawing_no"]) for t in t_dr)}
+        if t_nm:
+            ids = {i for i in ids if all(t in nkey(A[i]["drawing_name"]) for t in t_nm)}
+        mat_info = {}
+        if t_mat:   # uses a matching material: directly (positions) or inside a sub-assembly
+            mats = self.mat_dict()
+            direct = {}
+            for ln in self.db.q("SELECT artikel_id, material_id, naziv, pos FROM art_lines WHERE kind<>'sub'"):
+                m = mats.get(ln["material_id"]) if ln["material_id"] else None
+                hay = nkey(f"{m['name']} {m.get('ident') or ''} {m.get('mat_short') or ''} {m.get('category') or ''}") if m \
+                    else nkey(ln["naziv"] or "")
+                if hay and all(t in hay for t in t_mat):
+                    d = direct.setdefault(ln["artikel_id"], {"poz": set(), "mats": set()})
+                    d["poz"].add(ln["pos"] or "")
+                    d["mats"].add(m["name"] if m else (ln["naziv"] or "").upper())
+            for aid, d in direct.items():
+                mat_info[aid] = {"mat_poz": sorted((p for p in d["poz"] if p), key=lambda p: (len(p), p)),
+                                 "mat_names": sorted(d["mats"])}
+            todo = list(direct)
+            while todo:   # artikli that contain those as sub-assemblies
+                c = todo.pop()
+                for p_ in parents.get(c, ()):
+                    if p_ not in mat_info:
+                        mat_info[p_] = {"mat_via": A[c]["drawing_no"] if c in A else "", "mat_names": mat_info[c]["mat_names"]}
+                        todo.append(p_)
+            ids &= set(mat_info)
+        # ---- orders by their own text
+        N = {n["id"]: n for n in nars}
+        nids = set(N)
+        if t_nar:
+            nids = {i for i in nids if all(t in nkey(f"{N[i]['number']} {N[i]['name']} {N[i]['customer']}") for t in t_nar)}
+        # ---- link the two
+        if nar_text:   # artikli in those orders, with everything inside them
+            in_sel = closure({a for n in nids for a in order_arts.get(n, ())}, children)
+            ids = ids & in_sel if art_text else in_sel
+        if art_text:   # orders holding those artikli (also as part of a bigger artikel)
+            holders = closure(ids, parents)
+            hold = {n for a in holders for n in in_orders.get(a, ())}
+            nids &= hold
+            for n in nids:
+                N[n]["hits"] = sorted({A[a]["drawing_no"] for a in holders & order_arts.get(n, set()) if a in A})
+
+        # ---- dates and users, each list by its own records
+        def keep(r):
+            for fld, key in (("created", "created"), ("updated", "updated")):
+                day, op = str(f.get(key + "_date") or "")[:10], f.get(key + "_op") or "on"
+                if day:
+                    d = str(r.get(fld) or "")[:10]
+                    if not d or (op == "before" and not d < day) or (op == "after" and not d > day) or (op == "on" and d != day):
+                        return False
+            cb, ub = str(f.get("created_by") or "").strip().lower(), str(f.get("updated_by") or "").strip().lower()
+            if cb and cb not in str(r.get("created_by") or r.get("author") or "").lower():
+                return False
+            if ub and ub not in str(r.get("author") or "").lower():
+                return False
+            return True
+
+        out_a = [A[i] for i in ids if keep(A[i])]
+        for a in out_a:
+            a.update(mat_info.get(a["id"], {}))
+            a["n_orders"] = len({n for x in closure({a["id"]}, parents) for n in in_orders.get(x, ())})
+        out_a.sort(key=lambda a: a["updated"] or "", reverse=True)
+        out_n = [N[i] for i in nids if keep(N[i])]
+        out_n.sort(key=lambda n: n["updated"] or "", reverse=True)
+        users = sorted({u for r in arts + nars for u in (r.get("author"), r.get("created_by")) if u}, key=str.lower)
+        return {"artikli": out_a[:limit], "n_artikli": len(out_a), "narocila": out_n[:limit], "n_narocila": len(out_n),
+                "users": users}
 
     def artikli_attention(self, limit=500):
         """For Opozorila: artikli with rows to check, and artikli used in orders that still have no kosovnica."""
@@ -697,9 +915,17 @@ class Repo:
 
     def _clean_line(self, ln):
         kind = "sub" if ln.get("kind") == "sub" else "mat"
+
+        def ref(k):
+            v = ln.get(k)
+            if not v:
+                return None
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                raise AppError(f"Poz. {ln.get('pos') or '?'}: neveljaven {k}.")
         out = {"pos": clean_text(ln.get("pos"), 20), "kind": kind,
-               "material_id": int(ln["material_id"]) if ln.get("material_id") else None,
-               "child_id": int(ln["child_id"]) if ln.get("child_id") else None,
+               "material_id": ref("material_id"), "child_id": ref("child_id"),
                "naziv": clean_text(ln.get("naziv"), 200).upper(), "mat_text": clean_text(ln.get("mat_text"), 60),
                "unit_mass": fnum(ln.get("unit_mass")), "calc": _calc_type(ln),
                "qty": fnum(ln.get("qty")) if fnum(ln.get("qty")) is not None else 1.0,
@@ -723,11 +949,21 @@ class Repo:
             out["flag"] = "prazno"
         elif out["flag"] == "prazno":
             out["flag"] = ""
+        p = out["pos"] or "?"
+        for k, label in (("qty", "kos"), ("length", "dolžina"), ("width", "širina"), ("d_out", "zunanji premer"),
+                         ("d_in", "notranji premer"), ("unit_mass", "masa na enoto")):
+            if out[k] is not None and out[k] < 0:
+                raise AppError(f"Poz. {p}: {label} ne more biti negativna ({out[k]:g}).")
+        if out["d_out"] and out["d_in"] and out["d_in"] >= out["d_out"]:
+            raise AppError(f"Poz. {p}: notranji premer ({out['d_in']:g}) mora biti manjši od zunanjega ({out['d_out']:g}).")
+        if kind == "sub" and out["child_id"] and not self.artikel(out["child_id"], with_lines=False):
+            raise AppError(f"Poz. {p}: podsestav (artikel {out['child_id']}) ne obstaja več.")
         if out["material_id"]:
             m = self.material(out["material_id"])
-            if m:
-                out["naziv"] = m["name"]
-                out["unit_mass"], out["calc"] = None, None
+            if not m:
+                raise AppError(f"Poz. {p}: material (id {out['material_id']}) ne obstaja več v bazi – izberi ga znova.")
+            out["naziv"] = m["name"]
+            out["unit_mass"], out["calc"] = None, None
         return out
 
     def empty_artikel_for(self, drawing_no):
@@ -780,7 +1016,7 @@ class Repo:
                 self.db.exec("DELETE FROM art_lines WHERE artikel_id=?", (aid,))
             else:
                 t = now()
-                head.update(created=t, updated=t, author=who, parent_id=data.get("parent_id"),
+                head.update(created=t, updated=t, author=who, created_by=who, parent_id=data.get("parent_id"),
                             positions=clean_text(data.get("positions"), 100))
                 aid = self.db.insert("artikli", head)
             for i, l in enumerate(lines):
@@ -870,7 +1106,7 @@ class Repo:
 
     # ================================================================ naročila
     def search_narocila(self, q="", status=""):
-        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.status, n.updated, n.author,
+        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.status, n.updated, n.author, n.created, n.created_by,
                                    (SELECT COUNT(*) FROM nar_lines l WHERE l.narocilo_id=n.id) AS n_lines
                             FROM narocila n""")
         toks = [nkey(t) for t in str(q or "").split() if nkey(t)]
@@ -894,8 +1130,20 @@ class Repo:
         if not a["lines"]:
             return "nov", rep
         flagged = any(t.get("flag") for t in rep["tree"] if t["type"] == "mat")
-        empty_sub = any("kosovnica še ni vnesena" in i or ": prazne pozicije " in i for i in rep["issues"])
+        empty_sub = any(x in i for i in rep["issues"] for x in (
+            "kosovnica še ni vnesena", ": prazne pozicije ", "podsestav ne obstaja več", "vsebuje samega sebe",
+            "negativna masa", " – manjka dolžina", " – manjka mera"))
         return ("preveri" if flagged or empty_sub else "ok"), rep
+
+    def artikel_states(self, ids):
+        """Current ok / preveri / nov and net mass of artikli (an order tab with unsaved changes asks for these
+        when it is shown again, since its artikli may have been fixed in the meantime)."""
+        out = {}
+        for aid in {int(i) for i in ids or [] if str(i).isdigit()}:
+            if self.artikel(aid, with_lines=False):
+                st, rep = self._art_state(aid)
+                out[str(aid)] = {"state": st, "net": rep["net"]}
+        return out
 
     def narocilo_full(self, nid):
         n = self.narocilo(nid)
@@ -1047,7 +1295,7 @@ class Repo:
                 self.db.exec("DELETE FROM nar_lines WHERE narocilo_id=?", (nid,))
             else:
                 t = now()
-                head.update(status="osnutek", created=t, updated=t, author=who)
+                head.update(status="osnutek", created=t, updated=t, author=who, created_by=who)
                 nid = self.db.insert("narocila", head)
             for i, ln in enumerate(lines):
                 ln.update(narocilo_id=nid, sort=i)

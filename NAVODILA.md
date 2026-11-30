@@ -4,6 +4,26 @@ Spletna aplikacija za vnos kosovnic iz tehničnih risb, za naročila in za bazo 
 (namesto VESOLJSKE BAZE in Excelove KOSOVNICE z makri). Teče na vašem strežniku. Uporabniki jo
 odprejo v brskalniku, brez nameščanja.
 
+* **Domov** (hiška zgoraj levo): začetni zaslon – levo nov / obstoječi artikel, desno novo / obstoječe naročilo.
+  Seznam naročil razvrstiš po **zadnji spremembi** ali po **številki** (↓ najnovejše / ↑ najstarejše; N25-0869 =
+  leto 25, naročilo 869 – najprej leto, nato številka). Z **bucikico** desno v vrstici naročilo pripneš na vrh
+  seznama (velja za ta računalnik).
+* **Kdo in kdaj:** pri vsakem artiklu in naročilu (v seznamih na začetnem zaslonu in desno nad poljem Naziv v
+  urejevalniku) piše, kdo ga je ustvaril in kdo ga je zadnji shranil, z datumom. Celotna zgodovina sprememb je v
+  zavihku Uporaba in zgodovina / Zgodovina.
+* **Artikli in naročila – iskanje** (meni KOSOVNICE): levo pogoji, desno tabela artiklov in tabela naročil.
+  Pogoji: artikel (SAOP), številka risbe, naziv, naročilo ali kupec, **material** (ime, IDENT ali skupina, npr. `PL 5`,
+  `00029`, `INOX`), datum nastanka / spremembe (**pred** / **na** / **po** izbranem dnevu) ter kdo je ustvaril /
+  spremenil. Vsi vpisani pogoji veljajo hkrati. Pogoji za artikel omejijo tudi naročila (naročila s temi artikli,
+  tudi kot del večjega artikla), pogoj za naročilo pa artikle (artikli v teh naročilih s podsestavi). Pri iskanju
+  po materialu stolpec Material pokaže pozicije ali »prek …«, če je material v podsestavu.
+  Klik na naslov stolpca razvrsti tabelo (ponovni klik obrne vrstni red); naročila po številki se razvrstijo po
+  letu in nato številki. Klik na vrstico odpre artikel ali naročilo. Pripeta naročila so vedno na vrhu.
+  Z gumbom **Stolpci ▾** desno nad tabelo izbereš, kateri stolpci so vidni (številka risbe / naročila ostane
+  vedno); izbira se zapomni na tem računalniku.
+* **Meni KOSOVNICE** (klik na logotip): Artikli in naročila (iskanje), Materiali (številka = opozorila v bazi
+  materialov), Nastavitve, Tiskanje (natisne artikel ali naročilo v odprtem zavihku), Administracija (uporabniki;
+  samo skrbniki), O programu.
 * **ARTIKEL**: kosovnica ene risbe. Vpis ročno ali uvoz iz DWG/DXF/PDF/XLSX/CSV. Korekcija sprejme formulo
   (`=(600x25)+(600*850)`). Iz izbranih pozicij naredi nov artikel `RISBA-POZ-1-2-3`.
 * **SKLOPI** (v naročilu): naročilo razdeliš na sklope za proizvodnjo (transporterji, pogon, nakladalnik …). Zavihek **Sklopi**
@@ -13,13 +33,18 @@ odprejo v brskalniku, brez nameščanja.
 * **NAROČILO**: seznam artiklov s količinami. Postavke se same povežejo z obstoječimi artikli (po številki
   artikla SAOP, nato po številki risbe). Če artikla ni, nastane prazen artikel. **Potrdi naročilo**
   zamrzne vse kosovnice.
-* **MATERIALI**: ima tri dele.
+* **MATERIALI** (meni KOSOVNICE → Materiali): ima tri dele.
   * Baza materialov.
   * Prepoznavanje: oblike (pločevina, jeklo okroglo, lama … → PL, D, _) in material (besede z risb → pripona IN/H/MN/-BRON in barva).
   * Opozorila.
-* **Zavihki:** vsak odprt artikel in naročilo dobi svoj zavihek zgoraj (oznaka = številka risbe ali naročila).
+* **Zavihki:** vsak odprt artikel in naročilo dobi svoj zavihek zgoraj desno od hiške (oznaka = številka risbe ali naročila).
   Med zavihki preklapljaš brez izgube neshranjenih sprememb (● = neshranjeno). × zapre zavihek.
-* Izvoz v .xlsx s formulami, ki delujejo v Excelu in LibreOfficu. Listi: KOSOVNICA, ZA ODPIS MATERIALA, OPOZORILA.
+* Izvoz v .xlsx v obliki stare Excelove KOSOVNICE: isti stolpci (POZ., ST.RISBE, IDENT, KOS/IZD., …, MASA (neto),
+  ŽAGA … STRUŽENJE, KOREKCIJA, bruto in izmet v T–V) in iste formule (VLOOKUP v bazo, SUMIF na listu ZA ODPIS
+  MATERIALA). Baza, ki jo berejo formule, je skriti list `List1` v isti datoteki
+  (namesto povezave na VESOLJSKO BAZO), zato datoteka deluje tudi brez dostopa do strežnika. Edina razlika: pri
+  materialih s pravilom »cela tabla« (vibro mreže) je bruto formula aplikacijina. Lista: ZA ODPIS MATERIALA in
+  KOSOVNICA (+ skriti List1 z bazo). Natisnjene strani aplikacije ostanejo nespremenjene.
 
 V bazo SAOP aplikacija **ne piše**. Ima svojo bazo.
 
@@ -82,19 +107,53 @@ Storitev se zažene ob vsakem zagonu strežnika.
 
 ### Pozabljeno geslo
 
-Geslo za skupne nastavitve (Nastavitve → Sistem) je neobvezno. Če ga pozabite, na strežniku v mapi aplikacije
-zaženite **`ponastavi_geslo.bat`** (ali `py -3 server.py --config config.ini --reset-password`). Geslo se izbriše,
-vsi podatki ostanejo, aplikacije ni treba ustaviti. Novo geslo nato nastavite v aplikaciji.
+Če skrbnik pozabi geslo, na strežniku v mapi aplikacije zaženite **`ponastavi_geslo.bat`** (ali
+`py -3 server.py --config config.ini --reset-password`). Vsem skrbnikom se geslo odstrani, vsi podatki ostanejo,
+aplikacije ni treba ustaviti. Samo enemu uporabniku: `py -3 server.py --config config.ini --reset-password --user Ime`.
+Nato se prijavite brez gesla in ga v KOSOVNICE → Administracija nastavite znova.
 
 ### Varnostne kopije
 
 * **SQL Server**: bazo `Kosovnice` vključite v obstoječi načrt varnostnega kopiranja.
 * **SQLite**: kopirajte `data\kosovnice.sqlite`. Kopijo lahko prenesete tudi v aplikaciji (meni z vašim imenom → prenesi varnostno kopijo).
 
-## 3. Uporabniki
+### Posodobitev programa in nadgradnja baze
 
-Prijave ni. Vsak ob prvem obisku vpiše svoje ime (gumb desno zgoraj). Ime se zapiše v zgodovino
-sprememb. Aplikacija je namenjena notranji mreži, zato je ne izpostavljajte internetu.
+Nova različica: ustavite Kosovnice, zamenjajte datoteke programa (mapo `data` z bazo pustite), zaženite znova.
+Baza si zapomni svojo različico (O programu → Baza → različica) in se ob zagonu sama nadgradi:
+
+* **SQLite**: pred nadgradnjo se samodejno naredi kopija v `data\backup\kosovnice_vX_pred_vY_….sqlite`
+  (hranijo se zadnjih 10 – starejše se brišejo). Vsak korak nadgradnje teče v svoji transakciji; če spodleti,
+  se razveljavi, program se ne zažene in baza ostane na prejšnji različici.
+* **SQL Server**: program se ne zažene, dokler baze ne nadgradite zavestno: najprej naredite varnostno kopijo
+  baze na SQL Serverju, nato program enkrat zaženite z `py server.py --migrate`.
+* **Starejši program na novejši bazi** (npr. vrnitev na prejšnjo različico): program se ne zažene, da ne bi
+  pokvaril podatkov, ki jih ne pozna. Namestite novejšo različico ali obnovite bazo iz kopije v `data\backup`.
+* Novi stolpci in tabele se dodajo brez nadgradnje (starejši program jih preprosto ne uporablja).
+
+Če se Kosovnice ne zaženejo, je razlog izpisan v črnem oknu pod »KOSOVNICE SE NISO ZAGNALE«.
+
+## 3. Uporabniki in prijava (KOSOVNICE → Administracija)
+
+Kosovnice odprejo samo prijavljeni uporabniki – kdor odpre naslov v brskalniku, vidi le okno za prijavo.
+
+* **Prva prijava:** nova (ali starejša) baza dobi uporabnika **Admin** – skrbnika brez gesla. Prijavite se kot Admin,
+  v meniju **KOSOVNICE → Administracija** mu nastavite geslo in dodajte ostale uporabnike.
+* **Administracija** (vidijo jo samo skrbniki): seznam uporabnikov (ime, skrbnik, geslo, zadnja prijava), dodajanje,
+  preimenovanje, nastavitev ali odstranitev gesla, pravica skrbnika in odstranitev uporabnika. Geslo je neobvezno,
+  vendar se brez gesla lahko kot ta uporabnik prijavi vsak, ki pozna ime – skrbniki naj imajo geslo vedno (stran
+  opozori, če ga nimajo). Zadnjega skrbnika ni mogoče odstraniti ali mu vzeti pravice.
+* Sprememba imena, gesla ali pravice uporabnika ga odjavi na vseh računalnikih. Prijava sicer velja 30 dni v tem
+  brskalniku in se med uporabo podaljšuje.
+* **Ime** prijavljenega uporabnika se zapiše pri artiklih in naročilih (ustvaril / spremenil) in v zgodovino.
+  Preimenovanje uporabnika ne spremeni imen, ki so že zapisana.
+* **Skupne nastavitve** (Tiskanje, Izračun, Pravila, Zaloga, Prepoznavanje materialov, predloga mape) lahko spreminjajo
+  samo skrbniki; ostali jih vidijo. Kosovnice, naročila in materiale urejajo vsi prijavljeni.
+* Gumb z imenom desno zgoraj: **lastno geslo** (nastavi, zamenjaj, odstrani) in **odjava**.
+* Prijavo lahko izklopite (samo za preizkus na enem računalniku): v `config.ini` pod `[server]` vpišite `prijava = ne`.
+  Takrat vsak sam vpiše ime, skupne nastavitve pa ščiti staro geslo za skupne nastavitve.
+
+Aplikacija je namenjena notranji mreži (navaden http), zato je ne izpostavljajte internetu.
 
 V istem meniju nastavite **najvišji IDENT, ki je že v SAOP**. Gumb »Predlagaj« pri novem materialu
 predlaga naslednjo prosto številko nad to mejo.
@@ -103,8 +162,9 @@ predlaga naslednjo prosto številko nad to mejo.
 
 * Nastavitve odpreš v meniju pod logotipom KOSOVNICE (levo zgoraj).
 * **Osebno** (samo na tvojem računalniku): ime, svetla / temna tema, gostota vrstic, velikost pisave, stolpci v Porabi materiala (Neto, Bruto, Za nabavo, Kupiti, Zaloga …),
-  stolpec IDENT, začetni zavihek in **izvoz** (.xlsx / .ods / .csv, kateri listi, žive formule ali samo vrednosti,
-  barve, datum v imenu datoteke). Izvoz .ods deluje samo, če je na strežniku nameščen LibreOffice.
+  stolpec IDENT, začetni zavihek in **izvoz** (.xlsx / .xls / .ods / .csv, kateri listi, žive formule ali samo
+  vrednosti, bruto na listu ZA ODPIS iz KOSOVNICE ali iz neto, barve, datum v imenu datoteke). Izvoz .xls (stari
+  Excel 97–2003) in .ods deluje samo, če je na strežniku nameščen LibreOffice.
 * **Tiskanje** (skupno): logotip, podatki podjetja, papir, stolpci, noga. Gumb **Natisni** v artiklu in naročilu
   ponudi kosovnico, delavniški list (brez mas in IDENT) in porabo materiala. Natisneš ali shraniš kot PDF.
 * **Izračun** (skupno): cena zvarjenca, decimalke, zaokroževanje za nabavo (cele palice / table), privzeti izmet.
@@ -116,14 +176,24 @@ predlaga naslednjo prosto številko nad to mejo.
 * **Ključavnica:** Izračun, Posebna pravila ter masa, izračun in izmet obstoječih materialov so zaklenjeni. Odklene jih namerno dejanje
   (preprost seštevek + Potrdi), ker vplivajo na vse kosovnice. Dodajanje novih materialov ostane prosto.
 * **Zaloga SAOP**: pripravljeno za kasneje.
-* **Sistem**: najvišji IDENT v SAOP, geslo za skupne nastavitve in Prepoznavanje, profili uvoza, varnostna kopija.
+* **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), profili uvoza, varnostna kopija.
+
+### Premikanje po kosovnici s tipkovnico (kot v Excelu)
+
+* **↑ ↓** – celica nad / pod (v istem stolpcu); pod zadnjo vrstico se doda nova. Ko je pod NAZIV odprt seznam
+  materialov, ↑ ↓ izbirata v seznamu.
+* **← →** – celica levo / desno v isti vrstici. Kar si vpisal, ostane v celici, iz katere greš.
+* **F2**, dvoklik ali klik v besedilo – popravljanje besedila: ← → premikata kazalec, na začetku/koncu besedila
+  pa v sosednjo celico.
+* **Esc** – razveljavi, kar si vpisal v to celico, odkar si vanjo vstopil.
+* **Enter / Tab** – naslednja celica (kot prej).
 
 ## 4. Uvoz risb – kako deluje
 
 1. **Uvoz ▾** → spustite datoteko (ali prilepite tabelo iz Excela).
 2. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
    določite sami. Nastavitev se zapomni za naslednjo risbo z enako glavo.
-3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **MATERIALI → Prepoznavanje**.
+3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.
    * **Oblike** prevedejo naziv: `pločevina 8` → `PL 8`, `jeklo okroglo 40` → `D 40`, `lama 50x8` → `_50x8`, `RHS 80x40x4` → `CEV P 80x40x4`.
    * **Material** doda pripono: `PL 10` + `Hardox 450` → `PL 10 H`.
@@ -208,6 +278,13 @@ py -3 tools\bulk_import.py "\\STREŽNIK\Kosovnice" --write    (uvoz)
 * Pregled zaloge iz SAOP (okvirno) in seznam »za naročit«.
 * Predogled DWG/DXF risbe v zavihku Risba.
 * Uvoz STEP.
+
+### Pisave
+
+Program ima s seboj pisavo **Barlow** (zasloni) in **Barlow Semi Condensed** (tabele kosovnic in izpisi) v mapi
+`static\fonts` – izgled je enak na vseh računalnikih in v PDF-jih, tudi brez interneta. Licenca: SIL Open Font
+License 1.1 (`static\fonts\OFL-Barlow.txt`). Datoteke .woff2 so iste kot v programu GNEZDO, zato sta programa
+videti enako. Excelovi izvozi ostanejo v pisavi Arial CE (kot stara KOSOVNICA).
 
 ## 6. Za IT
 

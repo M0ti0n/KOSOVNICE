@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import zipfile
 import subprocess
 import tempfile
 from pathlib import Path
@@ -63,14 +64,24 @@ def read_sheets(filename, data):
     ext = Path(filename).suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True, keep_links=False)
-        return [(ws.title, [[cell(v) for v in r] for r in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
+        try:
+            wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True, keep_links=False)
+            return [(ws.title, [[cell(v) for v in r] for r in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
+        except (zipfile.BadZipFile, KeyError, OSError, EOFError) as e:
+            if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":   # an old .xls renamed to .xlsx
+                return read_sheets(Path(filename).with_suffix(".xls").name, data)
+            raise ValueError(f"Datoteke {filename} ni mogoče odpreti kot .xlsx – je poškodovana ali v drugi obliki.") from e
     if ext == ".xls":
         try:
             import xlrd
         except ImportError:
             raise ValueError("Za .xls namesti paket xlrd (pip install xlrd) ali datoteko shrani kot .xlsx.")
-        book = xlrd.open_workbook(file_contents=data)
+        try:
+            book = xlrd.open_workbook(file_contents=data)
+        except Exception as e:  # noqa – xlrd raises its own error types
+            if data[:2] == b"PK":   # a .xlsx renamed to .xls
+                return read_sheets(Path(filename).with_suffix(".xlsx").name, data)
+            raise ValueError(f"Datoteke {filename} ni mogoče odpreti kot .xls – je poškodovana ali v drugi obliki.") from e
         return [(sh.name, [[cell(c.value) for c in sh.row(i)] for i in range(sh.nrows)]) for sh in book.sheets()]
     if ext in (".csv", ".txt"):
         text = _decode(data)

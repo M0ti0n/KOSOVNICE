@@ -1,26 +1,18 @@
-"""Export to .xlsx with live, suite-neutral formulas (arithmetic, SUM, SUMIF, PI).
-Opens the same in Excel, LibreOffice Calc, OnlyOffice and Google Sheets."""
+"""Export to .xlsx in the layout of the old KOSOVNICA Excel template, with its formulas (IF, VLOOKUP, SUMIF, MID).
+Opens the same in Excel, LibreOffice Calc and OnlyOffice."""
 import io
+from copy import copy
 from datetime import date
+from pathlib import Path
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 
 from . import calc
 
-HEAD = ["POZ.", "ŠT. RISBE", "NAZIV", "MAT.", "IDENT", "KOS / IZD.", "KOS SKUPAJ", "MASA / ENOTO", "ENOTA",
-        "TIP", "DOLŽINA / ØD", "ŠIRINA / d", "KOREKCIJA", "IZMET", "MASA NETO [kg]", "MASA BRUTO [kg]",
-        "OPOMBA", "KLJUČ"]
-KEYS = ["pos", "number", "name", "mat", "ident", "qty", "total", "um", "unit", "calc", "l", "w", "corr", "scrap",
-        "net", "gross", "note", "key"]
-C = {k: get_column_letter(i + 1) for i, k in enumerate(KEYS)}
 UNIT = {"A": "kg/m", "B": "kg/m²", "C": "kg/kos"}
 BOLD = Font(bold=True)
-SUB_FILL = PatternFill("solid", fgColor="DDE6F0")
-HEAD_FILL = PatternFill("solid", fgColor="1F3954")
 FLAG_FILL = PatternFill("solid", fgColor="FCE4C4")
-GRID = Border(bottom=Side(style="thin", color="B0B7C0"))
 
 
 def tint(hex_color, amount=0.82):
@@ -32,204 +24,299 @@ def tint(hex_color, amount=0.82):
     return "%02X%02X%02X" % (r, g, b)
 
 
-DEFAULT_OPTS = {"sheets": ("kos", "odpis", "opozorila"), "values": False, "colors": True}
+DEFAULT_OPTS = {"sheets": ("kos", "odpis"), "values": False, "colors": True, "bruto": "kos"}
+TEMPLATE = Path(__file__).resolve().parent.parent / "data" / "kosovnica_predloga.xlsx"
+FIRST = 4          # first BOM row on KOSOVNICA (as in the old KOSOVNICA template)
+BASE_ROW = 23      # first material row on List1 (as in VESOLJSKA BAZA, List1!$B$23)
+SUB_FILL_L = PatternFill("solid", fgColor="E4EAF2")
 
 
-def export(rep, title, subtitle, count, kind_label, opts=None):
-    """opts: sheets (kos/odpis/opozorila), values (numbers instead of live formulas), colors (group tints)."""
+def _dnum(v):
+    """A diameter for the old ring text 'D320/D100' (decimal comma, as typed in Slovenian Excel)."""
+    v = float(v or 0)
+    return str(int(v)) if v.is_integer() else f"{v:g}".replace(".", ",")
+
+
+def _copy_style(src, dst):
+    dst.font, dst.border, dst.fill = copy(src.font), copy(src.border), copy(src.fill)
+    dst.number_format, dst.alignment, dst.protection = src.number_format, copy(src.alignment), copy(src.protection)
+
+
+def _base_rows(rep, base):
+    """List1 rows (the material base the old formulas look up) and the NAZIV key of every material.
+    The key is the material name; names used twice in the base (PL 5 in two grades) keep the plain name for
+    the first one, as VLOOKUP would find it, and get the grade added for the others."""
+    rows, key_of, used, by_key = [], {}, set(), {}
+
+    def add(m):
+        name = (m.get("name") or "").strip() or "?"
+        key = name
+        if key.upper() in used:
+            extra = (m.get("mat_short") or m.get("grade") or m.get("ident") or "").strip()
+            key = f"{name} {extra}".strip()
+            n = 2
+            while key.upper() in used:
+                key, n = f"{name} ({n})", n + 1
+        used.add(key.upper())
+        rows.append(dict(m, key=key))
+        by_key[key] = rows[-1]
+        return key
+
+    for m in sorted(base or [], key=lambda m: m.get("id") or 0):
+        key_of[m["id"]] = add(m)
+    taken = {}   # key -> the values a BOM line already set on it
+    for t in rep["tree"]:
+        if t["type"] != "mat":
+            continue
+        mid = t.get("material_id")
+        vals = (t.get("unit_mass"), t.get("calc"), t.get("scrap"))
+        if not mid or mid not in key_of:   # not in the base (unknown material): add it so the lookups work
+            k = ("x", t["name"], t.get("unit_mass"), t.get("calc"))
+            if k not in key_of:
+                key_of[k] = add({"name": t["name"], "ident": t.get("ident"), "unit_mass": t.get("unit_mass"),
+                                 "calc": t.get("calc"), "scrap": t.get("scrap"), "grade": t.get("mat")})
+            key = key_of[k]
+        else:
+            key = key_of[mid]
+            if key in taken and taken[key] != vals:
+                # the same material frozen with other values (an order line re-taken later with "Prevzemi
+                # novo" after the mass or scrap changed): its own row, so each line keeps its own numbers
+                k = ("v", mid, vals)
+                if k not in key_of:
+                    b0 = by_key[key]
+                    key_of[k] = add(dict({kk: vv for kk, vv in b0.items() if kk != "key"}, name=b0["key"] + " (zamrznjeno)"))
+                key = key_of[k]
+        t["_key"] = key
+        taken.setdefault(key, vals)
+        # the values the app calculated with win (a confirmed order keeps its frozen masses and scrap)
+        b = by_key[key]
+        b.update({"unit_mass": t.get("unit_mass"), "calc": t.get("calc"), "scrap": t.get("scrap"),
+                  "ident": t.get("ident") or b.get("ident")})
+    return rows
+
+
+def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
+    """The BOM in the layout and with the formulas of the old KOSOVNICA Excel template (sheets ZA ODPIS
+    MATERIALA and KOSOVNICA). The material base the formulas look up is the hidden sheet List1,
+    laid out like List1 of VESOLJSKA BAZA, so the formulas are the old ones without the external link.
+    opts: sheets (kos/odpis), values (numbers instead of live formulas), colors (group tints),
+    bruto: "kos" = ZA ODPIS gross summed from KOSOVNICA (as the old file), "odpis" = gross from the net on ZA ODPIS."""
     o = dict(DEFAULT_OPTS, **(opts or {}))
     vals, colors, sheets = o["values"], o["colors"], set(o["sheets"]) or {"kos"}
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "KOSOVNICA"
-    ws["A1"] = f"KOSOVNICA – {kind_label}"
-    ws["A1"].font = Font(bold=True, size=14)
-    ws["A2"], ws["C2"] = kind_label + ":", title
-    ws["E2"] = subtitle
-    ws["A3"], ws["C3"] = "Število kosov:", count
-    ws["H2"], ws["J2"] = "Datum:", date.today().strftime("%d.%m.%Y")
-    ws["H3"] = "SKUPAJ neto / bruto [kg]:"
-    for c in ("C2", "C3", "E2"):
-        ws[c].font = BOLD
-    ws["C3"].fill = PatternFill("solid", fgColor="FFF2B3")
-    hr = 5
-    for i, h in enumerate(HEAD, start=1):
-        c = ws.cell(row=hr, column=i, value=h)
-        c.font = Font(bold=True, color="FFFFFF")
-        c.fill = HEAD_FILL
-        c.alignment = Alignment(wrap_text=True, vertical="center", horizontal="center")
-    ws.row_dimensions[hr].height = 30
-    r = first = hr + 1
+    edit = o.get("bruto") == "odpis" and not vals   # gross on ZA ODPIS from its own net columns
+    wb = load_workbook(TEMPLATE)
+    ws, wo = wb["KOSOVNICA"], wb["ZA ODPIS MATERIALA"]
+    brows = _base_rows(rep, base)
+    keys_up = {m["key"].upper() for m in brows}
+    end = max(6000, BASE_ROW + len(brows) + 50)
+    L1 = f"List1!$B${BASE_ROW}:$G${end}"
+    L1O = f"List1!$B${BASE_ROW}:$O${end}"
+
+    # ---------------------------------------------------------------- List1 (material base)
+    if not vals:
+        wl = wb.create_sheet("List1")
+        for col, h in zip("BCDGHIJKLNO", ("NAZIV", "MASA [kg/m, m2, kos]", "PRETVORNIK", "ENACBA", "MATERIAL", "IDENT",
+                                         "DIN", "EN", "ŠT.JEKL.", "ŠIFRA KLASIFIKACIJE", "ŠKART")):
+            wl[f"{col}{BASE_ROW - 1}"] = h
+            wl[f"{col}{BASE_ROW - 1}"].font = BOLD
+        for i, m in enumerate(brows):
+            r = BASE_ROW + i
+            wl[f"B{r}"], wl[f"C{r}"], wl[f"D{r}"], wl[f"G{r}"] = m["key"], m.get("unit_mass") or 0, 1, m.get("calc") or "C"
+            wl[f"H{r}"], wl[f"I{r}"] = m.get("grade") or None, m.get("ident") or None
+            wl[f"J{r}"], wl[f"K{r}"], wl[f"L{r}"] = m.get("din") or None, m.get("en") or None, m.get("wnr") or None
+            wl[f"N{r}"], wl[f"O{r}"] = m.get("klas") or None, m.get("scrap") or 0
+        for col, wd in zip("BCDGHIJKLNO", (24, 10, 6, 6, 14, 9, 14, 14, 9, 8, 7)):
+            wl.column_dimensions[col].width = wd
+        wl["B1"] = "Baza materialov, kot jo berejo formule na listih KOSOVNICA in ZA ODPIS MATERIALA."
+        wl.sheet_state = "hidden"
+
+    # ---------------------------------------------------------------- KOSOVNICA
+    tpl = {c.column_letter: copy(c._style) for c in ws[FIRST]}
+    ws["B1"] = title
+    ws["F1"] = f"{kind_label}: {title}"
+    ws["F2"] = subtitle or None
+    ws["H1"] = date.today().strftime("%d.%m.%Y")
+    ws["F1"].font, ws["F2"].font = Font(name="Arial CE", bold=True, size=12), Font(name="Arial CE", size=9)
+    ws["F2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws["D2"] = count
+    ws["W3"] = "OPOMBA"
+    ws["W3"].font = Font(name="Arial CE", bold=True, size=10)
+    r = FIRST
     parent_row = {}
     for t in rep["tree"]:
         lvl = t["level"]
-        parent = "$C$3" if lvl == 0 else f"{C['total']}{parent_row.get(lvl - 1, hr)}"
-        ws[f"{C['pos']}{r}"] = _num(t["pos"])
-        ws[f"{C['qty']}{r}"] = t["qty"]
-        ws[f"{C['total']}{r}"] = t["total_qty"] * count if vals else f"={C['qty']}{r}*{parent}"
-        ind = "    " * lvl
+        for col, st in tpl.items():
+            ws[f"{col}{r}"]._style = copy(st)
+        ws.row_dimensions[r].height = ws.row_dimensions[FIRST].height or 24.95
+        ws[f"A{r}"] = _num(t["pos"])
+        prow = parent_row.get(lvl - 1) if lvl > 0 else None
+        if vals or prow is None:
+            ws[f"D{r}"] = t["total_qty"] if vals else t["qty"]
+        else:   # a part of a sub-assembly: pieces per product = pieces in the sub-assembly × sub-assemblies
+            ws[f"D{r}"] = f"={_num(t['qty']) or 0}*D{prow}"
+        ws[f"E{r}"] = t["total_qty"] * count if vals else f"=$D$2*D{r}"
         if t["type"] == "sub":
             parent_row[lvl] = r
-            ws[f"{C['number']}{r}"] = t["drawing_no"]
-            ws[f"{C['name']}{r}"] = ind + (t["name"] or "")
-            ws[f"{C['ident']}{r}"] = t.get("artikel_no") or None
-            for ci in range(1, len(HEAD) + 1):
-                ws.cell(row=r, column=ci).fill = SUB_FILL
-                ws.cell(row=r, column=ci).font = BOLD
+            ws[f"B{r}"], ws[f"C{r}"] = t["drawing_no"], t.get("artikel_no") or None
+            nm = t["name"] or None
+            if nm and nm.strip().upper() in keys_up:   # a drawing named like a material would be found by the lookups
+                nm += " (sklop)"
+            ws[f"F{r}"] = nm
+            for col in "ABCDEFGHIJK":
+                c = ws[f"{col}{r}"]
+                c.font = Font(name="Arial CE", size=12, bold=True)
+                c.fill = SUB_FILL_L
+            r += 1
+            continue
+        key = t.get("_key") or t["name"]
+        ws[f"C{r}"], ws[f"F{r}"], ws[f"J{r}"] = t["ident"] or None, key, t.get("mat") or None
+        ws[f"W{r}"] = t.get("note") or None
+        if t["d_out"]:
+            ws[f"H{r}"] = f"D{_dnum(t['d_out'])}/D{_dnum(t['d_in'])}"
         else:
-            ws[f"{C['number']}{r}"] = t["parent"]
-            ws[f"{C['name']}{r}"] = ind + t["name"]
-            ws[f"{C['mat']}{r}"] = t.get("mat") or None
-            ws[f"{C['ident']}{r}"] = t["ident"] or None
-            ws[f"{C['um']}{r}"] = t["unit_mass"]
-            ws[f"{C['unit']}{r}"] = UNIT.get(t["calc"], "")
-            ws[f"{C['calc']}{r}"] = t["calc"]
-            ws[f"{C['scrap']}{r}"] = t["scrap"]
-            ws[f"{C['scrap']}{r}"].number_format = "0.0%"
-            ws[f"{C['note']}{r}"] = t.get("note") or None
-            ws[f"{C['key']}{r}"] = t["key"]
-            corr_cell = f"{C['corr']}{r}"
-            if t.get("corr_expr") and not vals:
-                ws[corr_cell] = "=" + t["corr_expr"].lstrip("=").replace("x", "*").replace("X", "*").replace("×", "*").replace(",", ".")
-            else:
-                ws[corr_cell] = t["corr"]
-            E, H, K, L, M, N = (f"{C[k]}{r}" for k in ("total", "um", "l", "w", "corr", "scrap"))
-            if vals:  # plain numbers (e.g. for sending to a supplier)
-                if t["d_out"]:
-                    ws[K], ws[L] = t["d_out"], t["d_in"] or 0
-                    ws[K].number_format = ws[L].number_format = '"Ø"0.##'
-                else:
-                    ws[K], ws[L] = t["length"], t["width"]
-                ws[f"{C['net']}{r}"], ws[f"{C['gross']}{r}"] = t["net"] * count, t["gross"] * count
-            elif t["calc"] == "A":
-                ws[K] = t["length"]
-                ws[f"{C['net']}{r}"] = f"={E}*{H}*({K}-{M})/1000"
-                ws[f"{C['gross']}{r}"] = f"={E}*{H}*{K}*(1+{N})/1000"
-            elif t["calc"] == "B":
-                if t["d_out"]:
-                    ws[K], ws[L] = t["d_out"], t["d_in"] or 0
-                    ws[K].number_format = ws[L].number_format = '"Ø"0.##'
-                    ws[f"{C['net']}{r}"] = f"={E}*{H}*(PI()/4*({K}^2-{L}^2)-{M})/1000000"
-                else:
-                    ws[K], ws[L] = t["length"], t["width"]
-                    ws[f"{C['net']}{r}"] = f"={E}*{H}*({K}*{L}-{M})/1000000"
-                ws[f"{C['gross']}{r}"] = f"={C['net']}{r}*(1+{N})"
-                rule = calc.whole_sheet_rule({"category": t.get("category"), "calc": "B"}, rep.get("ws_rules"))
-                if rule:
-                    # whole sheet rule (woven mesh): piece over `over` % of the sheet → gross = whole sheet,
-                    # never more than one sheet while the piece fits on one
-                    a = f"({K}^2)" if t["d_out"] else f"({K}*{L})"
-                    sh = rule["w"] * rule["h"]
-                    full = f"{E}*{H}*{sh}/1000000"
-                    g = f"{C['net']}{r}*(1+{N})"
-                    ws[f"{C['gross']}{r}"] = (f"=IF(OR({E}=0,{a}<=0,{a}>{sh}),{g},"
-                                              f"IF(OR({a}>{round(sh * (rule.get('over') or 0) / 100, 3)!r},{g}>{full}),MAX({full},{C['net']}{r}),{g}))")
-            else:
-                ws[f"{C['net']}{r}"] = f"={E}*{H}"
-                ws[f"{C['gross']}{r}"] = f"={C['net']}{r}*(1+{N})"
-            col = tint(t.get("color")) if colors else None
-            if col:
-                ws[f"{C['mat']}{r}"].fill = PatternFill("solid", fgColor=col)
-                ws[f"{C['name']}{r}"].fill = PatternFill("solid", fgColor=col)
-            if t["flag"]:
-                ws[f"{C['pos']}{r}"].fill = FLAG_FILL
-        for ci in range(1, len(HEAD) + 1):
-            ws.cell(row=r, column=ci).border = GRID
-        ws[f"{C['net']}{r}"].number_format = ws[f"{C['gross']}{r}"].number_format = "0.000"
+            ws[f"H{r}"] = t["length"]
+            if t["calc"] == "B":
+                ws[f"I{r}"] = t["width"]
+        if t.get("corr_expr") and not vals:
+            ws[f"R{r}"] = "=" + t["corr_expr"].lstrip("=").replace("x", "*").replace("X", "*").replace("×", "*").replace(",", ".")
+        else:
+            ws[f"R{r}"] = t["corr"] or None
+        if vals:
+            ws[f"G{r}"], ws[f"T{r}"], ws[f"V{r}"] = t["unit_mass"], t["calc"], t["scrap"]
+            ws[f"K{r}"], ws[f"U{r}"] = t["net"] * count, t["gross"] * count
+        else:
+            f = f"F{r}"
+            look = f"VLOOKUP({f},{L1},6,FALSE())"
+            ws[f"G{r}"] = f"=(VLOOKUP({f},{L1},2,FALSE()))"
+            ws[f"K{r}"] = (f'=IF({look}="A",D{r}*G{r}*(H{r}-R{r})*0.001*$D$2,'
+                           f'IF(AND({look}="B",LEFT(H{r},1)="D"),(3.1415/4*((MID(H{r},2,SEARCH("/",H{r})-2))^2'
+                           f'-(MID(H{r},(SEARCH("/",H{r})+2),(LEN(H{r})-(SEARCH("/",H{r})+1))))^2-R{r})*G{r})'
+                           f'*0.000001*D{r}*$D$2,IF({look}="B",D{r}*G{r}*(H{r}*I{r}-R{r})*0.000001*$D$2,'
+                           f'G{r}*D{r}*$D$2)))')
+            ws[f"T{r}"] = f"=({look})"
+            sel = f"VLOOKUP({f},$F${FIRST}:$T$5608,15,FALSE())"
+            ws[f"U{r}"] = (f'=IF({sel}="A",E{r}*G{r}*(H{r}*(1+V{r}))*0.001,'
+                           f'IF({sel}="B",K{r}*(1+V{r}),E{r}*G{r}*(1+V{r})))')
+            ws[f"V{r}"] = f"=(VLOOKUP({f},{L1O},14,FALSE()))"
+            rule = None if t["d_out"] else calc.whole_sheet_rule({"category": t.get("category"), "calc": t["calc"]},
+                                                                 rep.get("ws_rules"))
+            if rule:
+                # the app's whole-sheet rule (e.g. woven mesh): a piece over `over` % of the sheet takes the whole
+                # sheet – the only gross formula that is not the old one
+                a, sh = f"(H{r}*I{r})", rule["w"] * rule["h"]
+                full, g = f"E{r}*G{r}*{sh}/1000000", f"K{r}*(1+V{r})"
+                ws[f"U{r}"] = (f"=IF(OR(E{r}=0,{a}<=0,{a}>{sh}),{g},"
+                               f"IF(OR({a}>{round(sh * (rule.get('over') or 0) / 100, 3)!r},{g}>{full}),MAX({full},K{r}),{g}))")
+        col = tint(t.get("color")) if colors else None
+        if col:
+            ws[f"F{r}"].fill = PatternFill("solid", fgColor=col)
+        if t["flag"]:
+            ws[f"A{r}"].fill = FLAG_FILL
         r += 1
-    last = max(r - 1, first)
-    if vals:
-        ws["N3"], ws["P3"] = rep["net"] * count, rep["gross"] * count
-    else:
-        ws["N3"] = f"=SUM({C['net']}{first}:{C['net']}{last})"
-        ws["P3"] = f"=SUM({C['gross']}{first}:{C['gross']}{last})"
-    for c in ("N3", "P3"):
-        ws[c].number_format = "0.00"
-        ws[c].font = BOLD
-    widths = dict(pos=6, number=16, name=30, mat=9, ident=8, qty=8, total=8, um=9, unit=7, calc=5, l=10, w=10,
-                  corr=12, scrap=7, net=11, gross=11, note=22, key=6)
-    for k, col in C.items():
-        ws.column_dimensions[col].width = widths[k]
-    ws.column_dimensions[C["key"]].hidden = True
-    ws.freeze_panes = ws[f"A{hr + 1}"]
-    ws.print_title_rows = f"{hr}:{hr}"
-    ws.page_setup.orientation = "landscape"
-    ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    last = max(r - 1, FIRST)
+    ws["K2"] = rep["net"] * count if vals else f"=SUM(K3:K{last})"
+    for cf in list(ws.conditional_formatting):
+        rules = cf.rules
+        rng = str(cf.sqref).split(":")[0]
+        ws.conditional_formatting._cf_rules.pop(cf)
+        for rule in rules:
+            ws.conditional_formatting.add(f"{rng}:{rng[0]}{last}", rule)
+    if "MASA_SK" in wb.defined_names:
+        wb.defined_names["MASA_SK"].attr_text = f"KOSOVNICA!$K${FIRST}:$K${last}"
+    ws.print_area = f"A1:Q{last}"
+    ws.print_title_rows = "1:3"
 
-    if "odpis" in sheets:
-        _odpis(wb, rep, title, subtitle, count, first, last, vals, colors)
-    if rep["issues"] and "opozorila" in sheets:
-        wi = wb.create_sheet("OPOZORILA")
-        wi["A1"] = "Opozorila"
-        wi["A1"].font = BOLD
-        for i, msg in enumerate(rep["issues"], start=2):
-            wi[f"A{i}"] = msg
-        wi.column_dimensions["A"].width = 100
-    if "kos" not in sheets and len(wb.worksheets) > 1:
+    # ---------------------------------------------------------------- ZA ODPIS MATERIALA
+    otpl = {c.column_letter: copy(c._style) for c in wo[3]}
+    mats, seen = [], set()
+    for t in rep["tree"]:
+        if t["type"] == "mat" and t["_key"] not in seen:
+            seen.add(t["_key"])
+            mats.append(t)
+    totals = {}
+    for t in rep["tree"]:
+        if t["type"] == "mat":
+            x = totals.setdefault(t["_key"], [0.0, 0.0])
+            x[0] += t["net"] * count
+            x[1] += t["gross"] * count
+    mats.sort(key=lambda t: (t["_key"].upper()))
+    rr = 3
+    for t in mats:
+        for col, st in otpl.items():
+            wo[f"{col}{rr}"]._style = copy(st)
+        k = t["_key"]
+        wo[f"A{rr}"] = k
+        if vals:
+            um = t["unit_mass"] or 0
+            n, g = totals[k]
+            wo[f"B{rr}"], wo[f"C{rr}"], wo[f"D{rr}"], wo[f"F{rr}"] = um, t["ident"] or None, n, g
+            wo[f"E{rr}"], wo[f"G{rr}"] = (n / um if um else None), (g / um if um else None)
+        else:
+            wo[f"B{rr}"] = f"=(VLOOKUP(A{rr},KOSOVNICA!$F${FIRST}:$G${last},2,FALSE()))"
+            wo[f"C{rr}"] = f"=(VLOOKUP(A{rr},{L1O},8,FALSE()))"
+            wo[f"D{rr}"] = f"=SUMIF(KOSOVNICA!F:F,A{rr},KOSOVNICA!K:K)"
+            wo[f"E{rr}"] = f"=D{rr}/B{rr}"
+            if edit:
+                # gross follows the net amount on this sheet (net quantity × unit mass × (1 + scrap)), so a
+                # net mass or net quantity typed in here carries over; scrap is in column H and can be changed too
+                wo[f"H{rr}"] = f"=(VLOOKUP(A{rr},{L1O},14,FALSE()))"
+                wo[f"F{rr}"] = f"=IF(B{rr}=0,D{rr},E{rr}*B{rr})*(1+H{rr})"
+            else:
+                wo[f"F{rr}"] = f"=SUMIF(KOSOVNICA!F:F,A{rr},KOSOVNICA!U:U)"
+            wo[f"G{rr}"] = f"=F{rr}/B{rr}"
+        tc = tint(t.get("color")) if colors else None
+        if tc:
+            wo[f"A{rr}"].fill = PatternFill("solid", fgColor=tc)
+        if not t["ident"]:
+            wo[f"C{rr}"].fill = FLAG_FILL
+        rr += 1
+    olast = max(rr - 1, 3)
+    if edit:
+        _copy_style(wo["G2"], wo["H2"])
+        wo["H2"] = "ŠKART"
+        for i in range(3, olast + 1):
+            _copy_style(wo[f"E{i}"], wo[f"H{i}"])
+            wo[f"H{i}"].number_format = "0.0%"
+        wo.column_dimensions["H"].width = 9
+    if vals:
+        wo["D1"], wo["F1"] = rep["net"] * count, rep["gross"] * count
+    else:
+        wo["D1"], wo["F1"] = f"=SUM(D3:D{olast})", f"=SUM(F3:F{olast})"
+    wo["I1"] = f"{kind_label}: {title}"
+    wo["I2"] = subtitle or None
+    wo["I1"].font = BOLD
+    wo.print_area = f"A1:{'H' if edit else 'G'}{olast}"
+
+    # ---------------------------------------------------------------- page headers (as in the old template)
+    # Excel refuses a header longer than 255 characters (all three parts together)
+    firm = (o.get("company") or "")[:50].replace("&", "&&")
+    ttl = f"{title} {subtitle or ''}".strip()[:100].replace("&", "&&")
+    ws.oddHeader.left.text = firm or None
+    ws.oddHeader.center.text = f"KOSOVNICA – {kind_label}: {ttl}"
+    ws.oddHeader.right.text = "DATUM: &D   LIST: &P / &N"
+    wo.oddHeader.left.text = firm or None
+    wo.oddHeader.center.text = f"SPISEK POSAMEZNIH PROFILOV IN PLOČEVIN – {ttl}"
+    wo.oddHeader.right.text = "&P / &N"
+    for s in (ws, wo):
+        s.oddFooter.left.text = s.oddFooter.right.text = None
+
+    # ---------------------------------------------------------------- the rest
+    if "odpis" not in sheets:
+        wb.remove(wo)
+    if "kos" not in sheets and "odpis" in sheets:
         if vals:
             wb.remove(ws)
-        else:  # the other sheets' formulas read from KOSOVNICA – keep it, hidden
+        else:  # ZA ODPIS reads from KOSOVNICA – keep it, hidden
             ws.sheet_state = "hidden"
-            wb.active = 1
+    vis = [s for s in wb.worksheets if s.sheet_state == "visible"]
+    act = ws if ws in vis else vis[0]
+    wb.active = wb.worksheets.index(act)
+    for s in wb.worksheets:
+        s.sheet_view.tabSelected = s is act
     wb.calculation.fullCalcOnLoad = True
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
-
-
-def _odpis(wb, rep, title, subtitle, count, first, last, vals, colors):
-    wo = wb.create_sheet("ZA ODPIS MATERIALA")
-    wo["A1"] = f"ZA ODPIS MATERIALA – {title} {subtitle}  (× {count:g})"
-    wo["A1"].font = Font(bold=True, size=13)
-    heads = ["NAZIV", "MAT.", "IDENT", "ENOTA", "MASA / ENOTO", "NETO MASA [kg]", "NETO KOLIČINA",
-             "BRUTO MASA [kg]", "ZA NABAVO (BRUTO)", "KLJUČ"]
-    for i, h in enumerate(heads, start=1):
-        c = wo.cell(row=3, column=i, value=h)
-        c.font = Font(bold=True, color="FFFFFF")
-        c.fill = HEAD_FILL
-        c.alignment = Alignment(horizontal="center", wrap_text=True)
-    src = "'KOSOVNICA'!"
-    kc, nc, gc = C["key"], C["net"], C["gross"]
-    rr = 4
-    for t in rep["materials"]:
-        wo[f"A{rr}"], wo[f"B{rr}"], wo[f"C{rr}"] = t["name"], t["mat"] or None, t["ident"] or None
-        wo[f"D{rr}"], wo[f"E{rr}"], wo[f"J{rr}"] = t["unit"], t["unit_mass"], t["key"]
-        if vals:
-            um = t["unit_mass"] or 1
-            wo[f"F{rr}"], wo[f"H{rr}"] = t["net"] * count, t["gross"] * count
-            wo[f"G{rr}"], wo[f"I{rr}"] = t["net"] * count / um, t["gross"] * count / um
-        else:
-            wo[f"F{rr}"] = f"=SUMIF({src}${kc}${first}:${kc}${last},$J{rr},{src}${nc}${first}:${nc}${last})"
-            wo[f"G{rr}"] = f"=F{rr}/E{rr}"
-            wo[f"H{rr}"] = f"=SUMIF({src}${kc}${first}:${kc}${last},$J{rr},{src}${gc}${first}:${gc}${last})"
-            wo[f"I{rr}"] = f"=H{rr}/E{rr}"
-        for col in "FH":
-            wo[f"{col}{rr}"].number_format = "0.00"
-        for col in "GI":
-            wo[f"{col}{rr}"].number_format = "0.000"
-        tc = tint(t.get("color")) if colors else None
-        if tc:
-            wo[f"A{rr}"].fill = wo[f"B{rr}"].fill = PatternFill("solid", fgColor=tc)
-        if not t["ident"]:
-            wo[f"C{rr}"].fill = FLAG_FILL
-        for ci in range(1, 11):
-            wo.cell(row=rr, column=ci).border = GRID
-        rr += 1
-    wo[f"A{rr + 1}"] = "SKUPAJ"
-    wo[f"A{rr + 1}"].font = BOLD
-    if vals:
-        wo[f"F{rr + 1}"], wo[f"H{rr + 1}"] = rep["net"] * count, rep["gross"] * count
-    else:
-        wo[f"F{rr + 1}"] = f"=SUM(F4:F{max(rr - 1, 4)})"
-        wo[f"H{rr + 1}"] = f"=SUM(H4:H{max(rr - 1, 4)})"
-    for c in (f"F{rr + 1}", f"H{rr + 1}"):
-        wo[c].number_format = "0.00"
-        wo[c].font = BOLD
-    for col, wd in zip("ABCDEFGHIJ", (30, 9, 9, 7, 11, 13, 13, 13, 15, 6)):
-        wo.column_dimensions[col].width = wd
-    wo.column_dimensions["J"].hidden = True
-    wo.freeze_panes = "A4"
 
 
 def export_csv(rep, count):

@@ -1,38 +1,40 @@
 /* ARTIKEL – start screen and editor (kosovnica on the left, tools on the right). */
 "use strict";
 
-// ================================================================ start
-App.route(/^\/artikel$/, async () => {
-  $("#view").innerHTML = `
-  <div class="start">
-    <section class="startcard">
-      <div class="starticon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></div>
-      <h2>NOV ARTIKEL</h2>
+// one artikel in a list (home screen, Artikli in naročila); extra = html before the counts
+function artRowHtml(r, cls = "", extra = "") {
+  return `<a class="r ${cls}" href="#/artikel/${r.id}">
+        <span class="k1">${esc(r.artikel_no || "—")}</span><span class="k2">${esc(r.drawing_no)}</span>
+        <span class="k3">${esc(r.drawing_name)}</span>${extra}
+        <span class="small muted">${r.n_lines ? r.n_lines + " poz." : '<span class="badge bad">brez kosovnice</span>'}${r.n_flags ? ` · <span class="badge warn">${r.n_flags} preveri</span>` : ""}</span>
+        ${whoInfo(r)}</a>`;
+}
+// ================================================================ home screen: the ARTIKEL half
+function homeArtikel(host) {
+  host.innerHTML = `
+    <section class="startcard newcard">
+      <a class="newtile" href="#/artikel/new">
+        <span class="nticon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7v10h10z"/><path d="M10 14h1.5"/></svg></span>
+        <span class="nttitle">NOV ARTIKEL</span></a>
       <p>Odpre prazen artikel. Podatke vpišeš ročno ali jih uvoziš iz risbe (DWG, DXF, PDF) ali preglednice.</p>
-      <span style="flex:1"></span>
-      <a class="bigbtn" href="#/artikel/new">Nov artikel</a>
     </section>
-    <section class="startcard wide">
-      <div class="starticon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></div>
+    <section class="startcard wide listcard">
+      <div class="starticon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></div>
       <h2>OBSTOJEČI ARTIKEL</h2>
       <label class="fl lc">Številka artikla, risbe ali naziv
         <input class="f big key" id="as_q" placeholder="npr. 321565, ET3-DE ali boben" autocomplete="off"></label>
       <div class="results" id="as_res"></div>
       <span class="keys">↑↓ izberi · Enter odpri</span>
-    </section>
-  </div>`;
+    </section>`;
   const q = $("#as_q");
   let sel = 0, rows = [];
   const draw = async () => {
     const term = q.value.trim();
-    rows = await App.api("GET", "/api/artikli?limit=" + (term ? 30 : 6) + "&q=" + encodeURIComponent(term));
+    rows = await App.api("GET", "/api/artikli?limit=" + (term ? 100 : 50) + "&q=" + encodeURIComponent(term));
     sel = 0;
-    $("#as_res").innerHTML = `<div class="rh">${term ? `Zadetki (${rows.length})` : "Nazadnje spremenjeni"}</div>` +
-      (rows.length ? rows.map((r, i) => `<a class="r ${i === 0 ? "sel" : ""}" href="#/artikel/${r.id}">
-        <span class="k1">${esc(r.artikel_no || "—")}</span><span class="k2">${esc(r.drawing_no)}</span>
-        <span class="k3">${esc(r.drawing_name)}</span>
-        <span class="small muted">${r.n_lines ? r.n_lines + " poz." : '<span class="badge bad">brez kosovnice</span>'}${r.n_flags ? ` · <span class="badge warn">${r.n_flags} preveri</span>` : ""}</span></a>`).join("")
-        : `<div class="empty">Ni zadetkov.${term ? ` <a href="#/artikel/new" id="as_new">Ustvari nov artikel ${esc(term)}</a>` : ""}</div>`);
+    $("#as_res").innerHTML = `<div class="rh">${term ? `Zadetki (${rows.length})` : "Nazadnje spremenjeni"}</div><div class="rl">` +
+      (rows.length ? rows.map((r, i) => artRowHtml(r, i === 0 ? "sel" : "")).join("")
+        : `<div class="empty">Ni zadetkov.${term ? ` <a href="#/artikel/new" id="as_new">Ustvari nov artikel ${esc(term)}</a>` : ""}</div>`) + `</div>`;
     const n = $("#as_new");
     if (n) n.onclick = () => lsSet("kos_newdrawing", term);
   };
@@ -44,11 +46,11 @@ App.route(/^\/artikel$/, async () => {
       e.preventDefault();
       sel = Math.max(0, Math.min(els.length - 1, sel + (e.key === "ArrowDown" ? 1 : -1)));
       els.forEach((a, i) => a.classList.toggle("sel", i === sel));
+      if (els[sel]) els[sel].scrollIntoView({ block: "nearest" });
     } else if (e.key === "Enter" && els[sel]) location.hash = els[sel].getAttribute("href");
   };
-  q.focus();
   draw();
-});
+}
 
 // ================================================================ editor
 const ED = { a: null, lines: [], dirty: false, tab: "uvoz", imp: null, impOpts: {}, cur: 0, sel: new Set(), count: 1, pendingToken: null };
@@ -94,7 +96,7 @@ App.route(/^\/artikel\/(new(?:-\d+)?|\d+)$/, async (id) => {
     lsSet("kos_newdrawing", "");
   } else {
     try { a = await App.api("GET", "/api/artikli/" + id); }
-    catch { if (nav !== App.nav) return; if (prev) Docs.close(prev.key, true); $("#view").innerHTML = `<div class="empty-r">Artikel ne obstaja. <a href="#/artikel">Nazaj</a></div>`; return; }
+    catch { if (nav !== App.nav) return; if (prev) Docs.close(prev.key, true); $("#view").innerHTML = `<div class="empty-r">Artikel ne obstaja. <a href="#/domov">Nazaj</a></div>`; return; }
     if (nav !== App.nav) return;          // the user went to another tab while this one was loading
   }
   Docs.open("artikel", id);
@@ -156,11 +158,25 @@ function nextPos() {
 function dirty() { const was = ED.dirty; ED.dirty = true; const b = $("#a_save"); if (b) b.classList.add("primary"); if (!was) Docs.refresh(); }
 const calcOfLine = (ln) => (ln.kind === "sub" ? "S" : ln.material ? ln.material.calc : ln.calc || "C");
 
+// same checks as the server's "preveri" (kos/calc.py explode + repo._art_state), so the artikel and the
+// order it is used in agree: flagged rows, empty positions and material rows without the size they need
+function lineProblem(l) {
+  if (l.flag) return true;
+  if (l.kind === "sub") return false;
+  if (isPlaceholder(l)) return true;
+  const c = l.material ? l.material.calc : l.naziv ? l.calc || "C" : null;
+  if (c === "A") return !l.length;
+  if (c === "B") return !l.d_out && !(l.length && l.width);
+  return false;
+}
 function artStatus() {
-  const flags = ED.lines.filter((l) => l.flag).length;
+  const flags = ED.lines.filter(lineProblem).length;
   if (!ED.a.id) return `<span class="status">Nov · ni shranjeno</span>`;
   if (!ED.a.lines.length) return `<span class="status warn">Kosovnica še ni vnesena</span>`;
-  if (flags) return `<span class="status warn">${flags} za preveriti</span>`;
+  if (flags) return `<span class="status warn" title="označene vrstice, prazne pozicije ali manjkajoče mere">${flags} za preveriti</span>`;
+  // nothing to check in this kosovnica itself, but the saved one says otherwise – usually a sub-assembly
+  if (!ED.dirty && ED.a.state === "preveri")
+    return `<span class="status warn" title="${esc((ED.a.state_issues || []).join("\n"))}">Preveri podsestave</span>`;
   return `<span class="status ok">V redu</span>`;
 }
 
@@ -173,7 +189,7 @@ function renderArtikel() {
       <input class="f big mono" id="h_artno" maxlength="6" inputmode="numeric" value="${esc(a.artikel_no || "")}" placeholder="iz SAOP" title="6-mestna številka artikla iz SAOP – lahko kasneje"></label>
     <label class="fl" style="flex:0 1 240px">Številka risbe *
       <input class="f big mono ${a.id ? "" : "key"}" id="h_drawing" value="${esc(a.drawing_no)}" placeholder="npr. 1561-12-19"></label>
-    <label class="fl" style="flex:1 1 260px">Naziv risbe
+    <label class="fl" style="flex:1 1 260px">Naziv risbe${a.id ? `<span class="lwho">${whoInfo(a, true)}</span>` : ""}
       <input class="f big" id="h_name" value="${esc(a.drawing_name)}" placeholder="npr. BOBEN POGONSKI"></label>
     ${artStatus()}
     <div class="actions">
@@ -218,7 +234,7 @@ function renderArtikel() {
       <div class="pfoot">
         <span class="tot">Masa kosa: neto <b id="t_net"></b> kg · bruto <b id="t_gross"></b> kg</span>
         <span style="flex:1"></span>
-        <span class="keys">Enter naprej · ↑↓ vrstice · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Ctrl+S shrani</span>
+        <span class="keys">Enter naprej · ↑↓←→ med celicami (kot v Excelu; F2 ali klik = popravljanje besedila) · Esc razveljavi celico · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Ctrl+S shrani</span>
       </div>
     </section>
     <aside class="pane-r" aria-label="Orodja artikla">
@@ -472,6 +488,12 @@ function bindCell(inp) {
       if (!ln.corr_expr && mk) mk.remove();
     }
   });
+  // Excel-like: a cell reached with the keyboard is in "enter" mode (arrows move to the next cell); a click
+  // into the text, F2 or a double click puts it in "edit" mode (←/→ move the cursor inside the text first)
+  inp.addEventListener("focus", () => { inp.dataset.orig = inp.value; });
+  inp.addEventListener("mousedown", () => { inp.dataset.edit = "1"; });
+  inp.addEventListener("dblclick", () => { inp.dataset.edit = "1"; });
+  inp.addEventListener("blur", () => { delete inp.dataset.edit; });
   inp.addEventListener("keydown", (e) => cellKey(e, inp));
 }
 
@@ -496,10 +518,46 @@ function cellKey(e, inp) {
     if (k + 1 < ED.lines.length) focusCell(k + 1, "naziv");
     return;
   }
-  if (e.key === "ArrowDown" && f !== "naziv") { e.preventDefault(); growTail(k); if (k + 1 < ED.lines.length) focusCell(k + 1, f); }
-  if (e.key === "ArrowUp" && f !== "naziv") { e.preventDefault(); if (k > 0) focusCell(k - 1, f); }
+  if (e.altKey || ctrl) return;
+  // (while the material list under NAZIV is open, ↑/↓ choose in the list – handled there before this)
+  if (e.key === "ArrowDown") { e.preventDefault(); growTail(k); if (k + 1 < ED.lines.length) focusCell(k + 1, f); return; }
+  if (e.key === "ArrowUp") { e.preventDefault(); if (k > 0) focusCell(k - 1, f); return; }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const dir = e.key === "ArrowRight" ? 1 : -1, len = inp.value.length;
+    const a = inp.selectionStart, b = inp.selectionEnd, all = a === 0 && b === len;
+    const edge = a === b && (dir < 0 ? a === 0 : a === len);
+    if (!inp.dataset.edit || all || edge) {
+      const nx = nextCell(k, f, dir);
+      e.preventDefault();
+      if (nx && nx[0] === k) focusCell(k, nx[1]);   // stays in the row, like Excel at the last column
+    }
+    return;
+  }
+  if (e.key === "F2") {   // edit the text: cursor to the end, ←/→ now move inside it
+    e.preventDefault();
+    inp.dataset.edit = "1";
+    inp.setSelectionRange(inp.value.length, inp.value.length);
+    return;
+  }
+  if (e.key === "Escape" && inp.dataset.orig !== undefined && inp.value !== inp.dataset.orig) {
+    // undo what was typed in this cell since it was entered
+    e.preventDefault();
+    inp.value = inp.dataset.orig;
+    if (f === "naziv") restoreLabel(k);
+    else inp.dispatchEvent(new Event("input"));
+    inp.select();
+  }
 }
-function focusCell(i, f) { const el = $(`#grid tr[data-i="${i}"] input[data-f="${f}"]`); if (el) { el.focus(); el.select(); } }
+// focus a cell; if it can't be used in that row (e.g. ŠIR. for a bar), the nearest usable one in that row
+function focusCell(i, f) {
+  const usable = (fl) => { const el = $(`#grid tr[data-i="${i}"] input[data-f="${fl}"]`); return el && !el.disabled ? el : null; };
+  let el = usable(f);
+  if (!el) {
+    const at = FIELDS.indexOf(f);
+    for (let d = 1; d < FIELDS.length && !el; d++) el = usable(FIELDS[at - d]) || usable(FIELDS[at + d]);
+  }
+  if (el) { el.focus(); el.select(); delete el.dataset.edit; }
+}
 function nextCell(i, f, dir) {
   let idx = FIELDS.indexOf(f) + dir;
   while (i >= 0 && i < ED.lines.length) {
@@ -1233,7 +1291,7 @@ async function saveArtikel() {
     const d = isNew && oldId ? Docs.rekey("artikel", oldId, saved.id) : Docs.find(key);
     if (d && d.state && d.state.a === a) {
       if (JSON.stringify(artikelBody(a, d.state.lines)) === sent) Object.assign(d, { state: null, dirty: false });   // nothing typed since: reload saved
-      else Object.assign(a, { id: saved.id, updated: saved.updated, drawing_no: saved.drawing_no });   // typed further: keep it, next save updates this artikel
+      else Object.assign(a, { id: saved.id, updated: saved.updated, drawing_no: saved.drawing_no, author: saved.author, created: saved.created, created_by: saved.created_by });   // typed further: keep it, next save updates this artikel
       Object.assign(d, { label: saved.drawing_no, title: saved.drawing_name || "" });
     }
     Docs.render();

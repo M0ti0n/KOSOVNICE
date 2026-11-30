@@ -33,7 +33,7 @@ TABLES = {
     "artikli": [
         ("id", "ID"), ("artikel_no", "S"), ("drawing_no", "S"), ("drawing_name", "S"),
         ("revision", "S"), ("note", "T"), ("parent_id", "I"), ("positions", "S"),
-        ("created", "S"), ("updated", "S"), ("author", "S"), ("dkey", "S"),
+        ("created", "S"), ("updated", "S"), ("author", "S"), ("created_by", "S"), ("dkey", "S"),
     ],
     "art_lines": [
         ("id", "ID"), ("artikel_id", "I"), ("sort", "I"), ("pos", "S"), ("kind", "S"),
@@ -45,13 +45,17 @@ TABLES = {
     "narocila": [
         ("id", "ID"), ("number", "S"), ("name", "S"), ("customer", "S"), ("status", "S"),
         ("note", "T"), ("confirmed_at", "S"), ("confirmed_by", "S"), ("snapshot", "T"),
-        ("created", "S"), ("updated", "S"), ("author", "S"),
+        ("created", "S"), ("updated", "S"), ("author", "S"), ("created_by", "S"),
         ("sklopi", "T"),   # SKLOPI: groups of order lines for production (JSON list of {id, name, color})
     ],
     "nar_lines": [
         ("id", "ID"), ("narocilo_id", "I"), ("sort", "I"), ("pos", "S"), ("artikel_id", "I"),
         ("drawing_no", "S"), ("name", "S"), ("artikel_no", "S"), ("qty", "F"), ("note", "T"),
         ("sklop", "S"),    # id of the SKLOP this line belongs to ("" = none)
+    ],
+    "users": [         # who may sign in (KOSOVNICE → Administracija); pw_hash "" = no password
+        ("id", "ID"), ("name", "S"), ("name_key", "S"), ("pw_hash", "S"), ("is_admin", "I"), ("stamp", "S"),
+        ("created", "S"), ("last_signin", "S"),
     ],
     "history": [
         ("id", "ID"), ("entity", "S"), ("entity_id", "I"), ("at", "S"), ("who", "S"), ("text", "T"),
@@ -64,6 +68,7 @@ TABLES = {
 }
 
 INDEXES = [
+    ("ix_users_name", "users", "name_key"),
     ("ix_mat_name", "materials", "name"),
     ("ix_mat_ident", "materials", "ident"),
     ("ix_art_drawing", "artikli", "drawing_no"),
@@ -88,7 +93,8 @@ MSSQL_TYPES = {"ID": "INT IDENTITY(1,1) PRIMARY KEY", "S": "NVARCHAR(400)", "T":
 class Database:
     """Thin, thread-safe wrapper. All access goes through q/one/exec/insert."""
 
-    def __init__(self, sqlite_path=None, mssql_conn=None):
+    def __init__(self, sqlite_path=None, mssql_conn=None, allow_migrate=False, log=print):
+        """allow_migrate: upgrade an older SQL Server database (SQLite is always backed up and upgraded)."""
         self.lock = threading.RLock()
         if mssql_conn:
             import pyodbc  # optional dependency, only for SQL Server
@@ -100,7 +106,9 @@ class Database:
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA journal_mode = WAL")
             self.conn.execute("PRAGMA foreign_keys = OFF")
-        self._ensure_schema()
+        from . import migrate
+        self.schema_note = migrate.upgrade(self, sqlite_path, allow_migrate, log)
+        self.schema_version = migrate.SCHEMA_VERSION
 
     # ------------------------------------------------------------ schema
     def _existing_tables(self):

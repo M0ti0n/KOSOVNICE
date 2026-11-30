@@ -25,13 +25,30 @@ function num(v) {
   const n = Number(s);
   return isNaN(n) ? null : n;
 }
+// "2026-11-29T20:13:05" → "29. 11. 2026 20:13" (date only with time=false)
+function fmtWhen(iso, time = true) {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!m) return "";
+  return `${+m[3]}. ${+m[2]}. ${m[1]}` + (time && m[4] ? ` ${m[4]}:${m[5]}` : "");
+}
+// who made and who last saved an artikel / order (fields created_by, created, author, updated)
+function whoInfo(o, long = false) {
+  if (!o || !(o.created_by || o.author)) return "";
+  const made = o.created_by || o.author, ed = o.author || made;
+  const same = made === ed && (!o.updated || !o.created || o.updated === o.created);
+  const t = `Ustvaril: ${made}${o.created ? ", " + fmtWhen(o.created) : ""}` + (same ? "" : ` · zadnji uredil: ${ed}${o.updated ? ", " + fmtWhen(o.updated) : ""}`);
+  const html = same
+    ? `<span class="wi">ustvaril <b>${esc(made)}</b>${o.created ? " · " + esc(fmtWhen(o.created, long)) : ""}</span>`
+    : `<span class="wi">ustvaril <b>${esc(made)}</b>${o.created ? " · " + esc(fmtWhen(o.created, false)) : ""}</span><span class="wi">uredil <b>${esc(ed)}</b>${o.updated ? " · " + esc(fmtWhen(o.updated, long)) : ""}</span>`;
+  return `<span class="who" title="${esc(t)}">${html}</span>`;
+}
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
 // ------------------------------------------------------------ personal preferences (this computer only)
 const PREFS = {
   get() {
     return { theme: lsGet("kos_theme", "light"), density: lsGet("kos_density", "normal"), fs: lsGet("kos_fs", "normal"),
-      ident: lsGet("kos_ident", "1"), start: lsGet("kos_start", "artikel") };
+      ident: lsGet("kos_ident", "1"), start: lsGet("kos_start", "domov") === "materiali" ? "materiali" : "domov" };   // old "artikel"/"narocilo" = home
   },
   set(k, v) { lsSet({ theme: "kos_theme", density: "kos_density", fs: "kos_fs", ident: "kos_ident", start: "kos_start" }[k], v); PREFS.apply(); },
   apply() {
@@ -70,7 +87,7 @@ const App = {
   routes: [],
   leaveGuard: null,
   meta: null,
-  user() { return lsGet("kos_user", ""); },
+  user() { return Auth.required ? (Auth.user && Auth.user.name) || "" : lsGet("kos_user", ""); },
   async api(method, url, body, opts = {}) {
     const headers = { "X-User": encodeURIComponent(App.user()) };
     if (App.adminPw) headers["X-Admin"] = encodeURIComponent(App.adminPw);
@@ -90,6 +107,11 @@ const App = {
     }
     const ct = r.headers.get("Content-Type") || "";
     const data = ct.includes("json") ? await r.json() : await r.blob();
+    if (!r.ok && r.status === 401 && data && data.need_signin && !opts.retried) {
+      // the sign-in ended (expired, or the admin changed this user): sign in again, then carry on
+      await Auth.signIn(data.error);
+      return App.api(method, url, body, { ...opts, retried: true });
+    }
     if (!r.ok && r.status === 403 && data && data.need_password && !opts.retried) {
       const pw = await askPassword(data.error);
       if (pw !== null) { App.adminPw = pw; return App.api(method, url, body, { ...opts, retried: true }); }
@@ -107,9 +129,6 @@ const App = {
   adminPw: "",
   async refreshMeta() {
     [App.meta, App.company] = await Promise.all([App.api("GET", "/api/meta"), App.api("GET", "/api/company")]);
-    const b = $("#probBadge");
-    b.hidden = !App.meta.problems;
-    b.textContent = App.meta.problems;
     return App.meta;
   },
   groupOf(name) {
@@ -123,10 +142,11 @@ const App = {
     }
     return best || ((App.meta && App.meta.groups) || []).find((g) => g.is_default) || null;
   },
-  start() {
-    $("#btnUser").onclick = () => (location.hash = "#/nastavitve");
+  async start() {
+    await Auth.init();
+    $("#btnUser").onclick = () => (Auth.required ? Auth.menu() : (location.hash = "#/nastavitve"));
     renderUser();
-    if (!App.user()) setTimeout(() => { const u = prompt("Dobrodošel! Vpiši svoje ime:"); if (u) { lsSet("kos_user", u.trim()); renderUser(); } }, 300);
+    if (!Auth.required && !App.user()) setTimeout(() => { const u = prompt("Dobrodošel! Vpiši svoje ime:"); if (u) { lsSet("kos_user", u.trim()); renderUser(); } }, 300);
     window.addEventListener("hashchange", onHash);
     window.addEventListener("beforeunload", (e) => {
       if ((App.leaveGuard && !App.leaveGuard(true)) || Docs.anyDirty()) { e.preventDefault(); e.returnValue = ""; }
@@ -152,10 +172,11 @@ async function dispatch() {
   hideAC();
   Docs.stashActive();                     // the open artikel/order keeps its unsaved state in its tab
   const h = location.hash.replace(/^#/, "") || "/" + PREFS.get().start;
-  if (h === "/") { location.hash = "#/artikel"; return; }
+  if (h === "/" || h === "/artikel" || h === "/narocilo") { setHashSilently("#/domov"); return dispatch(); }   // the old start pages are the home screen now
   const top = h.split("/")[1];
   const isDoc = /^\/(artikel|narocilo)\/./.test(h);
   $$(".maintabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === top && !isDoc));
+  const bb = $("#brandBtn"); if (bb) bb.classList.toggle("on", top === "materiali" || top === "nastavitve" || top === "iskanje");   // pages of the KOSOVNICE menu
   Docs.render();
   const g = $("#btnGear"); if (g) g.classList.toggle("on", top === "nastavitve");
   document.body.classList.toggle("printmode", top === "tisk");
@@ -167,16 +188,110 @@ async function dispatch() {
       catch (e) {
         // a page that could not load (deleted artikel, server down …) shows a message instead of staying blank
         const v = $("#view");
-        if (v) v.innerHTML = `<div class="empty-r"><b>Strani ni mogoče odpreti</b>${esc(e.message || String(e))} · <a href="#/artikel">Nazaj</a></div>`;
+        if (v) v.innerHTML = `<div class="empty-r"><b>Strani ni mogoče odpreti</b>${esc(e.message || String(e))} · <a href="#/domov">Nazaj</a></div>`;
         return;
       }
     }
   }
-  location.hash = "#/artikel";
+  location.hash = "#/domov";
 }
+// ------------------------------------------------------------ home: new / existing artikel and order on one page
+App.route(/^\/domov$/, async () => {
+  $("#view").innerHTML = `<div class="home">
+    <div class="homecol" id="home_a"></div>
+    <div class="homecol" id="home_n"></div>
+  </div>`;
+  homeArtikel($("#home_a"));
+  homeNarocilo($("#home_n"));
+  $("#as_q").focus();
+});
 function setHashSilently(h) { history.replaceState(null, "", h); lastHash = location.hash; }
 
-function renderUser() { $("#btnUser").textContent = App.user() || "Vpiši ime"; }
+function renderUser() {
+  const b = $("#btnUser");
+  b.textContent = App.user() || (Auth.required ? "Prijava" : "Vpiši ime");
+  b.title = Auth.required ? "Prijavljen uporabnik – geslo, odjava" : "Tvoje ime in nastavitve";
+  b.classList.toggle("isadmin", !!(Auth.user && Auth.user.is_admin));
+}
+
+// ------------------------------------------------------------ sign-in (users are added in KOSOVNICE → Administracija)
+const Auth = {
+  required: false, user: null, defaultAdmin: false,
+  async init() {
+    let st;
+    try { st = await (await fetch("/api/auth/state", { headers: { "X-User": "" } })).json(); } catch { st = { required: false }; }
+    Auth.required = !!st.required; Auth.user = st.user || null; Auth.defaultAdmin = !!st.default_admin;
+    if (Auth.required && !Auth.user) await Auth.signIn();
+  },
+  isAdmin() { return !Auth.required || !!(Auth.user && Auth.user.is_admin); },
+  // full-screen sign-in; resolves once signed in
+  signIn(reason) {
+    return new Promise((resolve) => {
+      let el = $("#signin");
+      if (!el) { el = document.createElement("div"); el.id = "signin"; document.body.appendChild(el); }
+      el.innerHTML = `<form class="si-card" autocomplete="on">
+        <div class="si-brand"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>KOSOVNICE</div>
+        <h1>Prijava</h1>
+        ${reason && Auth.user ? `<p class="si-note">${esc(reason)}</p>` : ""}
+        <label class="fl">Ime<input class="f" id="si_name" name="username" autocomplete="username" value="${esc((Auth.user && Auth.user.name) || lsGet("kos_last_user", ""))}" required></label>
+        <label class="fl">Geslo<input class="f" id="si_pw" name="password" type="password" autocomplete="current-password" placeholder="(prazno, če ga nimaš)"></label>
+        <div class="si-err" id="si_err" role="alert"></div>
+        <button class="btn primary si-go" type="submit">Prijava</button>
+        ${Auth.defaultAdmin ? `<p class="si-hint">Prva prijava: ime <b>Admin</b>, brez gesla. Nato v <b>KOSOVNICE → Administracija</b>
+          dodaj uporabnike in Adminu nastavi geslo.</p>` : `<p class="si-hint">Uporabnike doda skrbnik v KOSOVNICE → Administracija.</p>`}
+      </form>`;
+      el.hidden = false;
+      const name = $("#si_name", el), pw = $("#si_pw", el);
+      (name.value ? pw : name).focus();
+      $("form", el).onsubmit = async (e) => {
+        e.preventDefault();
+        $("#si_err", el).textContent = "";
+        const r = await fetch("/api/auth/signin", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: name.value.trim(), password: pw.value }) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { $("#si_err", el).textContent = d.error || "Prijava ni uspela."; pw.select(); return; }
+        Auth.user = d; Auth.defaultAdmin = Auth.defaultAdmin && !(d.name === "Admin" && d.has_password);
+        lsSet("kos_last_user", d.name);
+        el.hidden = true; el.innerHTML = "";
+        if (typeof renderUser === "function" && $("#btnUser")) renderUser();
+        resolve(d);
+      };
+    });
+  },
+  async signOut() {
+    if (Docs.anyDirty() && !confirm("Nekateri zavihki imajo neshranjene spremembe. Se vseeno odjavim?")) return;
+    await fetch("/api/auth/signout", { method: "POST" });
+    location.hash = "#/domov";
+    location.reload();
+  },
+  menu() {
+    const u = Auth.user || {};
+    modal(`<h2>${esc(u.name || "")}${u.is_admin ? ' <span class="badge navy">skrbnik</span>' : ""}</h2>
+      <p class="small muted" style="margin-top:0">${u.has_password ? "Imaš geslo." : "Nimaš gesla – kdorkoli pozna tvoje ime, se lahko prijavi kot ti."}</p>
+      <div class="form2">
+        ${u.has_password ? '<label class="fl lc w2">Trenutno geslo<input class="f" type="password" id="pw_cur" autocomplete="current-password"></label>' : ""}
+        <label class="fl lc">Novo geslo<input class="f" type="password" id="pw_new" autocomplete="new-password"></label>
+        <label class="fl lc">Ponovi novo geslo<input class="f" type="password" id="pw_new2" autocomplete="new-password"></label>
+      </div>
+      <div class="mactions"><button class="btn" id="pw_out">Odjava</button><span style="flex:1"></span>
+        ${u.has_password ? '<button class="btn" id="pw_rm" title="Brez gesla">Odstrani geslo</button>' : ""}
+        <button class="btn" data-close>Zapri</button><button class="btn primary" id="pw_ok">Shrani geslo</button></div>`,
+    (box, close) => {
+      const send = async (password) => {
+        const r = await App.api("POST", "/api/auth/password", { current: ($("#pw_cur", box) || {}).value || "", password });
+        Auth.user = r; renderUser(); close(); toast(password ? "Geslo je shranjeno." : "Geslo je odstranjeno.");
+      };
+      $("#pw_ok", box).onclick = () => {
+        const a = $("#pw_new", box).value, b = $("#pw_new2", box).value;
+        if (!a) return toast("Vpiši novo geslo.", true);
+        if (a !== b) return toast("Gesli se ne ujemata.", true);
+        send(a);
+      };
+      if ($("#pw_rm", box)) $("#pw_rm", box).onclick = () => confirm("Odstranim tvoje geslo?") && send("");
+      $("#pw_out", box).onclick = () => { close(); Auth.signOut(); };
+    });
+  },
+};
 function userMenu() {
   modal(`<h2>Uporabnik in nastavitve</h2>
     <div class="form2">
@@ -479,7 +594,7 @@ function purchaseRound(m) {
 const kgDec = () => (App.company ? App.company.calc.kg_dec : 2);
 
 // personal export options (Nastavitve → Osebno → Izvoz), sent with every export
-const EXPORT_DEFAULTS = { fmt: "xlsx", sheets: "kos,odpis,opozorila", vals: "0", col: "1", date: "0" };
+const EXPORT_DEFAULTS = { fmt: "xlsx", sheets: "kos,odpis", vals: "0", bruto: "kos", col: "1", date: "0" };
 function exportPrefs() {
   const o = {};
   for (const k of Object.keys(EXPORT_DEFAULTS)) o[k] = lsGet("kos_exp_" + k, EXPORT_DEFAULTS[k]);
@@ -616,7 +731,7 @@ const Docs = {
     if (Docs.active === key) {
       Docs.active = null;
       const nb = Docs.list[i] || Docs.list[i - 1];
-      location.hash = nb ? `#/${nb.kind}/${nb.id}` : `#/${d.kind}`;
+      location.hash = nb ? `#/${nb.kind}/${nb.id}` : "#/domov";
     } else Docs.render();
   },
   anyDirty() {
@@ -669,6 +784,10 @@ const Docs = {
 const ICONS = {
   gear: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   print: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  users: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.7 2.5 3 5.2"/></svg>',
+  search: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+  home: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>',
+  box: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>',
   info: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>',
 };
 const MainMenu = {
@@ -685,10 +804,13 @@ const MainMenu = {
     const m = $("#brandMenu"), b = $("#brandBtn");
     const t = MainMenu.printTarget();
     m.innerHTML = `
+      <a class="mi" role="menuitem" href="#/iskanje" data-mm>${ICONS.search} Artikli in naročila<span class="sub">iskanje</span></a>
+      <a class="mi" role="menuitem" href="#/materiali" data-mm>${ICONS.box} Materiali${App.meta && App.meta.problems ? `<span class="sub"><span class="tabbadge" title="opozorila v bazi materialov">${App.meta.problems}</span></span>` : ""}</a>
       <a class="mi" role="menuitem" href="#/nastavitve" data-mm>${ICONS.gear} Nastavitve</a>
-      <button class="mi" role="menuitem" id="mm_print" ${t.d ? "" : "disabled"}>${ICONS.print} Natisni${t.d ? `<span class="sub">${t.d.kind === "artikel" ? "artikel" : "naročilo"} ${esc(t.label)}</span>` : ""}</button>
+      <button class="mi" role="menuitem" id="mm_print" ${t.d ? "" : "disabled"}>${ICONS.print} Tiskanje${t.d ? `<span class="sub">${t.d.kind === "artikel" ? "artikel" : "naročilo"} ${esc(t.label)}</span>` : ""}</button>
       ${t.d ? (t.dirty ? `<div class="hint">Natisne se shranjena različica – neshranjene spremembe niso vključene.</div>` : "") : `<div class="hint">${esc(t.why)}</div>`}
       <div class="sep"></div>
+      ${Auth.required && Auth.isAdmin() ? `<a class="mi" role="menuitem" href="#/administracija" data-mm>${ICONS.users} Administracija<span class="sub">uporabniki</span></a>` : ""}
       <button class="mi" role="menuitem" id="mm_about">${ICONS.info} O programu</button>`;
     m.hidden = false;
     b.setAttribute("aria-expanded", "true");
@@ -707,13 +829,13 @@ const MainMenu = {
       <dl class="about">
         <dt>Različica</dt><dd>${esc(mt.version || "—")}${mt.version_date ? ` · ${esc(mt.version_date)}` : ""}</dd>
         <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
-        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"} · ${fmt(mt.artikli || 0, 0)} artiklov · ${fmt(mt.narocila || 0, 0)} naročil · ${fmt(mt.materials || 0, 0)} materialov</dd>
+        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${fmt(mt.artikli || 0, 0)} artiklov · ${fmt(mt.narocila || 0, 0)} naročil · ${fmt(mt.materials || 0, 0)} materialov</dd>
         <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
         <dt>Uvoz DWG</dt><dd>${mt.dwg ? "da (ODA File Converter)" : "ne – risbe shrani kot DXF"}</dd>
-        <dt>Izvoz .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>
+        <dt>Izvoz .xls / .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>
         <dt>Uporabnik</dt><dd>${esc(App.user() || "—")}</dd>
       </dl>
-      <p class="small muted" style="margin:10px 0 0">V bazo SAOP program ne piše. Navodila za namestitev in uporabo so v datoteki README.md v mapi programa.</p>
+      <p class="small muted" style="margin:10px 0 0">V bazo SAOP program ne piše. Navodila za namestitev in uporabo so v datoteki NAVODILA.md v mapi programa.</p>
       <div class="mactions"><button class="btn primary" data-close>Zapri</button></div>`, () => {});
   },
 };
