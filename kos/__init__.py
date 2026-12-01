@@ -1,3 +1,3 @@
 """Kosovnice – business logic package."""
-VERSION = "2.8.1"
-VERSION_DATE = "2026-11-30"
+VERSION = "2.8.2"
+VERSION_DATE = "2026-12-01"
