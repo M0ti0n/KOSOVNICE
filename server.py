@@ -739,7 +739,7 @@ class Handler(BaseHTTPRequestHandler):
     def artikel_report(self, qs, aid):
         self.ok(self.repo.report_artikel(aid, fnum(qs.get("n")) or 1))
 
-    def _export(self, qs, rep, title, subtitle, kind, fname):
+    def _export(self, qs, rep, title, subtitle, kind, fname, head=None):
         """Export as the user set it in Nastavitve → Osebno → Izvoz (sent as query parameters)."""
         n = fnum(qs.get("n")) or 1
         fmt = qs.get("fmt", "xlsx")
@@ -750,7 +750,7 @@ class Handler(BaseHTTPRequestHandler):
         opts = {"sheets": [x for x in qs.get("sheets", "kos,odpis").split(",") if x],
                 "values": qs.get("vals") == "1", "colors": qs.get("col", "1") == "1",
                 "company": self.repo.company()["print"].get("company") or "",
-                "bruto": "odpis" if qs.get("bruto") == "odpis" else "kos"}
+                "bruto": "odpis" if qs.get("bruto") == "odpis" else "kos", "head": head}
         data = xlsx.export(rep, title, subtitle, n, kind, opts, self.repo.materials(include_inactive=True))
         if fmt == "ods":
             return self.download(_convert(data, "ods"), fname + ".ods", "application/vnd.oasis.opendocument.spreadsheet")
@@ -763,7 +763,8 @@ class Handler(BaseHTTPRequestHandler):
         a = rep["root"]
         self._export(qs, rep, a["drawing_no"], a["drawing_name"] + (f"  (artikel {a['artikel_no']})" if a["artikel_no"] else ""),
                      "ARTIKEL", file_name(self.repo.company()["files"]["artikel"],
-                                          {"naziv": a["drawing_name"], "risba": a["drawing_no"], "artikel": a["artikel_no"]}))
+                                          {"naziv": a["drawing_name"], "risba": a["drawing_no"], "artikel": a["artikel_no"]}),
+                     (a["drawing_name"], a["drawing_no"], a["artikel_no"]))
 
     def attachment_add(self, qs, aid):
         if not self.repo.artikel(aid, with_lines=False):
@@ -971,7 +972,8 @@ class Handler(BaseHTTPRequestHandler):
                      + (f" · SKLOP: {sk}" if sk else "") + (" · POTRJENO" if r["status"] == "potrjeno" else ""), "NAROČILO",
                      file_name(self.repo.company()["files"]["narocilo"],
                                {"stevilka": r["number"], "naziv": r["name"], "kupec": r["customer"]})
-                     + (" - " + re.sub(r'[\\/:*?"<>|]+', "-", sk)[:80] if sk else ""))
+                     + (" - " + re.sub(r'[\\/:*?"<>|]+', "-", sk)[:80] if sk else ""),
+                     (r["name"], r["number"], r["customer"]))
 
     # ------------------------------------------------------------ backup
     def backup(self, qs):

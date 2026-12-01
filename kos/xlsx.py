@@ -1,6 +1,8 @@
 """Export to .xlsx in the layout of the old KOSOVNICA Excel template, with its formulas (IF, VLOOKUP, SUMIF, MID).
 Opens the same in Excel, LibreOffice Calc and OnlyOffice."""
 import io
+import re
+import zipfile
 from copy import copy
 from datetime import date
 from pathlib import Path
@@ -320,9 +322,17 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
     ws.oddHeader.left.text = firm or None
     ws.oddHeader.center.text = f"KOSOVNICA – {kind_label}: {ttl}"
     ws.oddHeader.right.text = "DATUM: &D   LIST: &P / &N"
-    wo.oddHeader.left.text = firm or None
-    wo.oddHeader.center.text = f"SPISEK POSAMEZNIH PROFILOV IN PLOČEVIN – {ttl}"
-    wo.oddHeader.right.text = "&P / &N"
+    # ZA ODPIS as in the old file: "NAZIV RISBA, ARTIKEL" (the old file name), the list's title and "-ČISTE MASE-"
+    # in 16 pt, the page in 14 pt on the right; the header starts a little lower so printers don't cut it off
+    nm, no, ex = [_clean(str(x or "")).strip() for x in (o.get("head") or (subtitle, title, ""))]
+    line1 = (f"{nm} {no}".strip() + (f", {ex}" if ex else ""))[:120].replace("&", "&&")
+    wo.oddHeader.left.text = None
+    wo.oddHeader.center.text = f"{line1}\nSPISEK POSAMEZNIH PROFILOV IN PLOČEVIN\n&B-ČISTE MASE-&B"
+    wo.oddHeader.center.size = 16
+    wo.oddHeader.right.text = "&P/&N"
+    wo.oddHeader.right.size = 14
+    wo.page_margins.header = 0.3
+    wo.page_margins.top = max(wo.page_margins.top or 0, 1.25)
     for s in (ws, wo):
         s.oddFooter.left.text = s.oddFooter.right.text = None
 
@@ -342,7 +352,21 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
     wb.calculation.fullCalcOnLoad = True
     buf = io.BytesIO()
     wb.save(buf)
-    return buf.getvalue()
+    return _header_newlines(buf.getvalue())
+
+
+def _header_newlines(data):
+    """openpyxl writes a line break in a page header as the escape _x000a_, which Excel and LibreOffice print
+    as text: put real line breaks back in the header parts of the sheets."""
+    src, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for it in src.infolist():
+            b = src.read(it.filename)
+            if it.filename.startswith("xl/worksheets/sheet") and b"_x000a_" in b:
+                b = re.sub(rb"<(oddHeader|oddFooter|evenHeader|firstHeader)>(.*?)</\1>",
+                           lambda m: m.group(0).replace(b"_x000a_", b"&#10;"), b, flags=re.S)
+            z.writestr(it, b)
+    return out.getvalue()
 
 
 def export_csv(rep, count):
