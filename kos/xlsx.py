@@ -315,6 +315,18 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
     wo["I1"].font = BOLD
     wo.print_area = f"A1:{'H' if edit else 'G'}{olast}"
 
+    # ---------------------------------------------------------------- black text on coloured cells
+    # the template's font colour is "automatic": Excel shows it black, LibreOffice turns it white on darker fills
+    # (the green NETO / BRUTO boxes) – make it black wherever a cell is filled
+    for sh in (ws, wo):
+        for row in sh.iter_rows():
+            for c in row:
+                if c.fill is not None and c.fill.fill_type and (c.font.color is None or c.font.color.rgb is None
+                                                                or c.font.color.auto):
+                    f = copy(c.font)
+                    f.color = "FF000000"
+                    c.font = f
+
     # ---------------------------------------------------------------- page headers (as in the old template)
     # Excel refuses a header longer than 255 characters (all three parts together)
     firm = _clean(o.get("company") or "")[:50].replace("&", "&&")
