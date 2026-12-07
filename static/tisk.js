@@ -208,27 +208,38 @@ function mapaSvg(t, d, opts = {}) {
     const [x, y, w, h] = r, top = Y(y + h), list = d.risbe || [];
     if (opts.boxes) fx += `<rect x="${x}" y="${top}" width="${w}" height="${h}" fill="${opts.boxes.risbe}" fill-opacity=".12" stroke="${opts.boxes.risbe}" stroke-width=".3" stroke-dasharray="1.5 1"/>`;
     if (list.length) {
-      const pad = 2, wid = Math.max(...list.map((s) => textW(s)));
+      const pad = 2, G = 3, wid = Math.max(...list.map((s) => textW(s)));   // G: gap between columns, a line in the middle
       let best = null;
       for (let cols = 1; cols <= 4; cols++) {
         const rows = Math.ceil(list.length / cols), colW = (w - 2 * pad) / cols;
-        const size = Math.min(6, (h - 2 * pad) / (rows * 1.3), (colW - 1.5) / wid);
+        const size = Math.min(6, (h - 2 * pad) / (rows * 1.3), (colW - (cols > 1 ? G : 0)) / wid);
         if (!best || size > best.size + 0.05) best = { cols, rows, size, colW };
       }
       const MIN = 2.2;
       let shown = list, more = 0;
       if (best.size < MIN) {          // too many even in 4 columns: show what fits, then "… še N"
-        const rows = Math.floor((h - 2 * pad) / (MIN * 1.3)), cols = Math.max(1, Math.min(4, Math.floor((w - 2 * pad) / (wid * MIN + 1.5))));
+        const rows = Math.floor((h - 2 * pad) / (MIN * 1.3)), cols = Math.max(1, Math.min(4, Math.floor((w - 2 * pad) / (wid * MIN + G))));
         const cap = Math.max(1, rows * cols - 1);
         shown = list.slice(0, cap); more = list.length - cap;
         best = { cols, rows, size: MIN, colW: (w - 2 * pad) / cols };
         shown = shown.concat([`… še ${more}`]);
       }
-      const lh = best.size * 1.3;
-      shown.forEach((s, i) => {
-        const c = Math.floor(i / best.rows), rr = i % best.rows;
-        fx += `<text x="${x + pad + c * best.colW}" y="${top + pad + lh * rr + best.size}" font-size="${best.size.toFixed(2)}" stroke="none" fill="#000">${svgEsc(s)}</text>`;
-      });
+      const lh = best.size * 1.3, cols = Math.ceil(shown.length / best.rows);
+      // columns side by side, each as wide as its longest number, with a thin line in the gap between them
+      const colWs = [];
+      for (let c = 0; c < cols; c++) colWs.push(Math.max(...shown.slice(c * best.rows, (c + 1) * best.rows).map((s) => textW(s) * best.size)));
+      let cx = x + pad;
+      for (let c = 0; c < cols; c++) {
+        const part = shown.slice(c * best.rows, (c + 1) * best.rows);
+        if (c) {
+          const lx = cx - G / 2, n = Math.max(part.length, Math.min(best.rows, shown.length - (c - 1) * best.rows));
+          fx += `<line x1="${lx.toFixed(2)}" y1="${(top + pad).toFixed(2)}" x2="${lx.toFixed(2)}" y2="${(top + pad + lh * n + best.size * 0.35).toFixed(2)}" stroke-width="0.25"/>`;
+        }
+        part.forEach((s, rr) => {
+          fx += `<text x="${cx.toFixed(2)}" y="${(top + pad + lh * rr + best.size).toFixed(2)}" font-size="${best.size.toFixed(2)}" stroke="none" fill="#000">${svgEsc(s)}</text>`;
+        });
+        cx += colWs[c] + G;
+      }
     }
   }
   return `<svg class="mapa-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${t.w} ${t.h}" ${opts.print ? `width="${t.w}mm" height="${t.h}mm"` : ""}

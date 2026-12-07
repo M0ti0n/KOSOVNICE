@@ -124,6 +124,10 @@ const Nar = {
 
 
   render() {
+    // drawn again on the same order (a sklop chosen, a view switched): keep where the lists were scrolled to
+    const key = Nar.n.id || Nar.n, keep = Nar._drawn === key && $("#ngrid") ? { g: ($(".pane-l.bom > .gridwrap") || {}).scrollTop || 0,
+      r: ($("#nbody") || {}).scrollTop || 0, w: window.scrollY, tab: Nar.tab } : null;
+    Nar._drawn = key;
     const n = Nar.n, fr = Nar.frozen();
     const real = Nar.lines.filter((l) => l.drawing_no || l.artikel_id);
     const changed = Nar.lines.filter((l) => l.changed_after).length;
@@ -206,6 +210,12 @@ const Nar = {
     $$(".rtabs button").forEach((b) => (b.onclick = () => { if (b.disabled) return; Nar.tab = b.dataset.tab; $$(".rtabs button").forEach((x) => x.classList.toggle("on", x === b)); Nar.right(); }));
     Nar.drawRows();
     Nar.right();
+    if (keep) {
+      const g = $(".pane-l.bom > .gridwrap");
+      if (g) g.scrollTop = keep.g;
+      if (keep.tab === Nar.tab && $("#nbody")) $("#nbody").scrollTop = keep.r;
+      window.scrollTo(window.scrollX, keep.w);
+    }
   },
 
   stateHtml(l) {
@@ -314,6 +324,8 @@ const Nar = {
     }
     l.sklop = v;
     await Nar.skChanged();
+    const again = $(`#ngrid select[data-sk="${i}"]`);
+    if (again) again.focus({ preventScroll: true });   // the next sklop can be chosen with the keyboard right away
   },
   // order: which order (an import may add to an order that is not on screen); reuse = return an existing one of that name
   skAdd(name, order) {
