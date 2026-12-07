@@ -228,17 +228,19 @@ function mapaSvg(t, d, opts = {}) {
       // columns side by side, each as wide as its longest number, with a thin line in the gap between them
       const colWs = [];
       for (let c = 0; c < cols; c++) colWs.push(Math.max(...shown.slice(c * best.rows, (c + 1) * best.rows).map((s) => textW(s) * best.size)));
+      // the room left over goes between the columns (up to 8 mm), so the numbers stay as big as they were
+      const gap = cols > 1 ? Math.max(G, Math.min(8, (w - 2 * pad - colWs.reduce((a, b) => a + b, 0)) / (cols - 1))) : G;
       let cx = x + pad;
       for (let c = 0; c < cols; c++) {
         const part = shown.slice(c * best.rows, (c + 1) * best.rows);
         if (c) {
-          const lx = cx - G / 2, n = Math.max(part.length, Math.min(best.rows, shown.length - (c - 1) * best.rows));
+          const lx = cx - gap / 2, n = Math.max(part.length, Math.min(best.rows, shown.length - (c - 1) * best.rows));
           fx += `<line x1="${lx.toFixed(2)}" y1="${(top + pad).toFixed(2)}" x2="${lx.toFixed(2)}" y2="${(top + pad + lh * n + best.size * 0.35).toFixed(2)}" stroke-width="0.25"/>`;
         }
         part.forEach((s, rr) => {
           fx += `<text x="${cx.toFixed(2)}" y="${(top + pad + lh * rr + best.size).toFixed(2)}" font-size="${best.size.toFixed(2)}" stroke="none" fill="#000">${svgEsc(s)}</text>`;
         });
-        cx += colWs[c] + G;
+        cx += colWs[c] + gap;
       }
     }
   }
