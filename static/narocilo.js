@@ -559,7 +559,19 @@ const Nar = {
     if (focus) { const el = $(`#ngrid tr[data-i="${focus[0]}"] input[data-f="${focus[1]}"]`); if (el) { el.focus(); el.select(); } }
   },
   bindRowButtons(tb) {
-    $$("[data-open]", tb).forEach((a) => (a.onclick = () => {
+    $$("[data-open]", tb).forEach((a) => (a.onclick = async (e) => {
+      // unsaved changes (e.g. an artikel number just typed) are saved first, so the artikel opens with them
+      if (Nar.dirty && !Nar.frozen()) {
+        e.preventDefault();
+        const l = Nar.lines[Number(a.closest("tr").dataset.i)];
+        await Nar.save();
+        if (Nar.dirty) return;   // not saved (the message says why)
+        const id = (Nar.lines.find((x) => x === l || (x.pos === l.pos && x.drawing_no === l.drawing_no)) || {}).artikel_id || Number(a.dataset.open);
+        lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: Nar.n.number, frozen: Nar.frozen(),
+          ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
+        location.hash = `#/artikel/${id}`;
+        return;
+      }
       // remember where we came from: the artikel shows a way back (and what to do on a confirmed order)
       lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: Nar.n.number, frozen: Nar.frozen(),
         ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
@@ -1090,6 +1102,7 @@ const Nar = {
     catch { return; }
     finally { Nar.saving = false; const b2 = $("#n_save"); if (b2) b2.disabled = false; }
     toast(r.created_artikli && r.created_artikli.length ? `Shranjeno · novi artikli brez kosovnice: ${r.created_artikli.join(", ")}` : `Shranjeno: ${r.number}`);
+    if (r.warnings && r.warnings.length) setTimeout(() => toast(r.warnings.join(" · "), true), 1200);
     if (Docs.active !== key || Nar.n !== n) {
       // another tab is on screen now: keep that one as it is, just point this tab at the saved order
       const d = isNew && oldId ? Docs.rekey("narocilo", oldId, r.id) : Docs.find(key);

@@ -237,6 +237,7 @@ def run(base, signin, samples):
 
     report_28_cases(a, base, signin, mat, L, meta)
     mcp_cases(a, base, signin)
+    artikel_no_cases(a)
 
     # ---------- robustness
     check("invalid JSON -> 400", a.call("POST", "/api/artikli", raw=b"{bad")[0] == 400)
@@ -284,6 +285,25 @@ def _recalc(data):
                         str(Path(t, "out")), str(Path(t, "in.xlsx"))], capture_output=True, timeout=120)
         f = Path(t, "out", "in.xlsx")
         return load_workbook(f, data_only=True) if f.is_file() else None
+
+
+def artikel_no_cases(a):
+    """An artikel number typed in an order goes to the artikel (2.10.3)."""
+    _, x = a.post("/api/artikli", {"drawing_no": "ANO-1", "lines": []})
+    _, y = a.post("/api/artikli", {"drawing_no": "ANO-2", "artikel_no": "611111", "lines": []})
+    _, z = a.post("/api/artikli", {"drawing_no": "ANO-3", "lines": []})
+    c, n = a.post("/api/narocila", {"number": "ANO-N1", "lines": [{"pos": "1", "drawing_no": "ANO-1", "artikel_no": "622222", "qty": 1},
+                                                                 {"pos": "2", "drawing_no": "ANO-2", "artikel_no": "633333", "qty": 1}]})
+    check("artikel_no: typed in the order -> written into the artikel without one", a.get(f"/api/artikli/{x['id']}")[1]["artikel_no"] == "622222")
+    check("artikel_no: artikel with its own number keeps it, the order shows it, with a warning",
+          a.get(f"/api/artikli/{y['id']}")[1]["artikel_no"] == "611111" and n["lines"][1]["artikel_no"] == "611111" and n.get("warnings"), n.get("warnings"))
+    c, r = a.put(f"/api/narocila/{n['id']}", {"number": "ANO-N1", "base_updated": n["updated"], "lines": [
+        {"pos": "1", "drawing_no": "ANO-1", "qty": 1}, {"pos": "3", "drawing_no": "ANO-3", "artikel_no": "611111", "qty": 1}]})
+    check("artikel_no: a number another artikel has is refused, nothing written",
+          c == 400 and "ANO-2" in r.get("error", "") and a.get(f"/api/artikli/{z['id']}")[1]["artikel_no"] == "", r)
+    c, r = a.post("/api/narocila", {"number": "ANO-N2", "lines": [{"pos": "1", "drawing_no": "ANO-3", "artikel_no": "644444", "qty": 1},
+                                                                 {"pos": "2", "drawing_no": "NEW-ANO", "artikel_no": "644444", "qty": 1}]})
+    check("artikel_no: one number on two different drawings in an order is refused", c == 400 and a.get(f"/api/artikli/{z['id']}")[1]["artikel_no"] == "", r)
 
 
 def mcp_cases(a, base, signin):

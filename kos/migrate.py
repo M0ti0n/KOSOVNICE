@@ -52,10 +52,28 @@ def _v3_corr_positive(db):
     db.exec("UPDATE art_lines SET corr=-corr WHERE corr<0 AND (corr_expr IS NULL OR corr_expr='')")
 
 
+def _v4_artikel_no_from_orders(db):
+    """Artikel numbers typed in orders before 2.10.3 stayed in the order only: an artikel without a number gets
+    the one its order lines carry – only where that is clear (one number for the artikel, not used elsewhere)."""
+    used = {r["artikel_no"] for r in db.q("SELECT artikel_no FROM artikli WHERE artikel_no IS NOT NULL AND artikel_no<>''")}
+    cand = {}
+    for r in db.q("""SELECT l.artikel_id, l.artikel_no FROM nar_lines l JOIN artikli a ON a.id = l.artikel_id
+                     WHERE l.artikel_no IS NOT NULL AND l.artikel_no<>'' AND (a.artikel_no IS NULL OR a.artikel_no='')"""):
+        cand.setdefault(r["artikel_id"], set()).add(r["artikel_no"])
+    owners = {}
+    for aid, nos in cand.items():
+        if len(nos) == 1:
+            owners.setdefault(next(iter(nos)), []).append(aid)
+    for no, aids in owners.items():
+        if len(aids) == 1 and no not in used:
+            db.exec("UPDATE artikli SET artikel_no=? WHERE id=?", (no, aids[0]))
+
+
 STEPS = [
     (1, "začetek številčenja različic baze", _v1_baseline),
     (2, "kdo je ustvaril artikel / naročilo", _v2_created_by),
     (3, "korekcija brez minusa", _v3_corr_positive),
+    (4, "številke artiklov iz naročil", _v4_artikel_no_from_orders),
 ]
 SCHEMA_VERSION = STEPS[-1][0]
 KEEP_BACKUPS = 10

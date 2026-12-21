@@ -1238,6 +1238,15 @@ class Repo:
         n["history"] = self.history("narocilo", nid)
         return n
 
+    def _link_target(self, ln):
+        """The existing artikel _link_line would link this line to (without creating one)."""
+        if ln.get("artikel_id") and isinstance(ln["artikel_id"], int):
+            a = self.artikel(int(ln["artikel_id"]), with_lines=False)
+            if a:
+                return a
+        a = self.artikel_by_no(ln.get("artikel_no")) if ln.get("artikel_no") else None
+        return a or (self.artikel_by_drawing(ln["drawing_no"]) if ln.get("drawing_no") else None)
+
     def _link_line(self, ln, create_missing, who):
         """Find the artikel for an order line: by SAOP number, then by drawing number."""
         if ln.get("artikel_id") and self.artikel(int(ln["artikel_id"]), with_lines=False):
@@ -1302,7 +1311,7 @@ class Repo:
             self.log("narocilo", nid, who, "sklopi: " + (", ".join(s["name"] for s in sk) or "—"))
         return sk
 
-    def save_narocilo(self, data, nid=None, who="", base_updated=None, create_missing=True):
+    def save_narocilo(self, data, nid=None, who="", base_updated=None, create_missing=True, warnings=None):
         number = clean_text(data.get("number"), 60)
         if not number:
             raise AppError("Številka naročila je obvezna.")
@@ -1343,6 +1352,26 @@ class Repo:
                           "sklop": str(ln.get("sklop") or "") if str(ln.get("sklop") or "") in sk_ids else ""})
         head = {"number": number, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
                 "note": clean_text(data.get("note"), 2000), "sklopi": json.dumps(sklopi, ensure_ascii=False)}
+        # an artikel number typed in the order goes to the artikel when that has none yet (SAOP gives the number
+        # when the order is opened there); first check that no other artikel has it, before anything is written
+        give = {}
+        for ln in lines:
+            an = ln["artikel_no"]
+            if not an:
+                continue
+            what = f"Postavka {ln['pos'] or ln['drawing_no'] or an}"
+            o = self.artikel_by_no(an)
+            if o and not ln.get("artikel_id") and ln["drawing_no"] and nkey(o["drawing_no"]) != nkey(ln["drawing_no"]):
+                # both typed and they don't belong together: never switch the line to another drawing silently
+                raise AppError(f"{what}: številka artikla {an} pripada risbi {o['drawing_no']}, ne {ln['drawing_no']}.")
+            t = self._link_target(ln)
+            key = t["id"] if t else "nova:" + nkey(ln["drawing_no"])
+            dn = t["drawing_no"] if t else ln["drawing_no"]
+            if an in give and give[an][0] != key:
+                raise AppError(f"Številka artikla {an} je v naročilu vpisana pri dveh risbah: {give[an][1]} in {dn}.")
+            give[an] = (key, dn)
+            if t and not t["artikel_no"] and o and o["id"] != t["id"]:
+                raise AppError(f"{what}: številka artikla {an} je že dodeljena risbi {o['drawing_no']}.")
         for ln in lines:  # link outside the order transaction (may create artikli)
             aid, new = self._link_line(ln, create_missing, who)
             ln["artikel_id"] = aid
@@ -1350,6 +1379,16 @@ class Repo:
                 created.append(ln["drawing_no"])
             if aid:
                 a = self.artikel(aid, with_lines=False)
+                if ln["artikel_no"] and not a["artikel_no"]:
+                    with self.db.transaction():
+                        t = now()
+                        self.db.update("artikli", aid, {"artikel_no": ln["artikel_no"], "updated": t, "author": who})
+                        self.log("artikel", aid, who, f"številka artikla {ln['artikel_no']} vpisana iz naročila {number}")
+                    a = self.artikel(aid, with_lines=False)
+                    self._aidx_put(aid, a)
+                elif ln["artikel_no"] and a["artikel_no"] != ln["artikel_no"] and warnings is not None:
+                    warnings.append(f"{a['drawing_no']}: artikel že ima številko {a['artikel_no']} – vpisana {ln['artikel_no']} "
+                                    "ni prevzeta (spremeniš jo v artiklu).")
                 ln["drawing_no"] = a["drawing_no"]
                 ln["name"] = ln["name"] or a["drawing_name"]
                 ln["artikel_no"] = a["artikel_no"] or ln["artikel_no"]

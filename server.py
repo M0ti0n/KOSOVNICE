@@ -1007,10 +1007,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def narocilo_save(self, qs, nid=None):
         d = self.js()
+        warn = []
         nid, created = self.repo.save_narocilo(d, nid, self.user, d.get("base_updated"),
-                                               create_missing=d.get("create_missing", True))
+                                               create_missing=d.get("create_missing", True), warnings=warn)
         n = self.repo.narocilo_full(nid)
         n["created_artikli"] = created
+        n["warnings"] = warn
         self.ok(n)
 
     def narocilo_delete(self, qs, nid):

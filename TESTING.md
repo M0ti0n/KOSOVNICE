@@ -85,6 +85,7 @@ py tools/test/api_test.py --no-signin
 py tools/test/ui_test.py --shots test_screens
 py tools/test/rows_test.py test_screens
 py tools/test/rows_edge_test.py
+py tools/test/order_link_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -109,6 +110,8 @@ py tools/test/rows_edge_test.py
 * `rows_edge_test.py` – edge cases of moving rows: Alt+↑/↓ and dragging while a material / drawing list is open
   and a name is typed but not chosen, ticked rows dropped onto themselves, the current row after a drag, Esc after
   a move, switching app tabs, filter "brez sklopa", confirmed and unlocked orders, paste + move + copy.
+* `order_link_test.py` – an artikel number typed in an order reaches the artikel ("uredi →" saves the order
+  first), an artikel with its own number keeps it, a number of another artikel is refused.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

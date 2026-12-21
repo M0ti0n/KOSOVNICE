@@ -33,7 +33,9 @@ odprejo v brskalniku, brez nameščanja.
   Sklop na kosovnice ne vpliva, zato ga lahko spreminjaš tudi pri potrjenem naročilu.
 * **NAROČILO**: seznam artiklov s količinami. Postavke se same povežejo z obstoječimi artikli (po številki
   artikla SAOP, nato po številki risbe). Če artikla ni, nastane prazen artikel. **Potrdi naročilo**
-  zamrzne vse kosovnice.
+  zamrzne vse kosovnice. **Številka artikla** (SAOP), vpisana v naročilu, se ob shranjevanju vpiše tudi v artikel,
+  če ta še nima številke. Če jo že ima, ostane njegova (sporočilo pove, katera); številke, ki jo ima drug artikel,
+  naročilo ne sprejme. »uredi →« pri neshranjenem naročilu najprej shrani, nato odpre artikel.
 * **MATERIALI** (meni KOSOVNICE → Materiali): ima tri dele.
   * Baza materialov.
   * Prepoznavanje: oblike (pločevina, jeklo okroglo, lama … → PL, D, _) in material (besede z risb → pripona IN/H/MN/-BRON in barva).
