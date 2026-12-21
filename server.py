@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from kos import dxfgeom, imports, mapa, risbe, xlsx
+from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, risbe, xlsx  # noqa: F401  (kos.mcp)
 from kos.db import Database
 from kos.migrate import MigrationError
 from kos.match import Matcher
@@ -60,6 +60,7 @@ class App:
         # sign-in (KOSOVNICE → Administracija): on unless config.ini says [server] prijava = ne
         self.signin = cfg.get("server", "prijava", fallback="da").strip().lower() not in ("ne", "no", "0", "false", "off")
         self.users = Users(self.db, self.repo)
+        self.mcp = kos.mcp.Mcp(self)
         if self.signin:
             self.users.ensure_admin()
         conv = cfg.get("dwg", "converter", fallback="").strip()
@@ -198,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
         path = url.path.rstrip("/") or "/"
         qs = {k: v[-1] for k, v in parse_qs(url.query).items()}
         try:
+            if path == "/mcp":
+                return self.mcp(method)
             if method == "GET" and not path.startswith("/api/"):
                 return self.static(path)
             if self.app.signin and not path.startswith("/api/auth/") and not self.me:
@@ -667,6 +670,80 @@ class Handler(BaseHTTPRequestHandler):
         self._cookie = Users.cookie(self.app.users.token(u))   # this browser stays signed in, the others are signed out
         self.ok(Users.view(u))
 
+    # ------------------------------------------------------------ MCP: AI agents (kos/mcp.py)
+    def mcp(self, method):
+        """POST /mcp – one JSON-RPC message from an AI agent; the agent's key (Bearer) says which user it is."""
+        M = self.app.mcp
+        if not M.enabled():
+            return self.send(404, {"error": "MCP ni vklopljen (KOSOVNICE → Administracija → AI dostop)."})
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).netloc != (self.headers.get("Host") or ""):
+            return self.send(403, {"error": "Origin not allowed."})   # a web page in a browser must not reach it
+        if method != "POST":
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        u = M.user_for(self.headers.get("Authorization"))
+        if not u:
+            self.send_response(401)
+            body = json.dumps({"error": "Manjka ali napačen ključ (Authorization: Bearer kos_…)."}).encode()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("WWW-Authenticate", 'Bearer realm="kosovnice"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        try:
+            msg = json.loads(self.body().decode("utf-8") or "null")
+        except (UnicodeDecodeError, ValueError):
+            return self.send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        base = f"http://{self.headers.get('Host') or 'localhost'}"
+        msgs = msg if isinstance(msg, list) else [msg]
+        out = []
+        for m in msgs:
+            if isinstance(m, dict) and m.get("method") == "tools/call":
+                self.log_message("MCP %s: %s %s", u["name"], (m.get("params") or {}).get("name"),
+                                 json.dumps((m.get("params") or {}).get("arguments") or {}, ensure_ascii=False)[:160])
+            try:
+                r = M.handle(m, u, base)
+            except Exception as e:  # noqa – one broken call must not take the connection with it
+                traceback.print_exc()
+                self.app.db.rollback()
+                r = {"jsonrpc": "2.0", "id": m.get("id") if isinstance(m, dict) else None,
+                     "error": {"code": -32603, "message": f"Internal error: {type(e).__name__}"}}
+            if r is not None:
+                out.append(r)
+        if not out:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send(200, out if isinstance(msg, list) else out[0])
+
+    def mcp_state(self, qs):
+        self._admin_users()
+        M = self.app.mcp
+        self.ok({"enabled": M.enabled(), "url": f"http://{self.headers.get('Host') or 'localhost'}/mcp",
+                 "tokens": M.tokens(), "tools": [{"name": t["name"], "title": t["title"]} for t in kos.mcp.TOOLS]})
+
+    def mcp_put(self, qs):
+        self._admin_users()
+        self.app.mcp.set_enabled(bool(self.js().get("enabled")), self.user)
+        self.mcp_state(qs)
+
+    def mcp_token_add(self, qs):
+        self._admin_users()
+        d = self.js()
+        token, tid = self.app.mcp.add_token(d.get("name"), d.get("user_id"), self.user)
+        self.ok({"id": tid, "token": token})
+
+    def mcp_token_delete(self, qs, tid):
+        self._admin_users()
+        self.app.mcp.remove_token(tid, self.user)
+        self.ok({"ok": True})
+
     def _admin_users(self):
         if not self.app.signin:
             raise AppError("Prijava ni vklopljena (config.ini: [server] prijava = ne).")
@@ -1118,6 +1195,10 @@ ROUTES = [
     (r"/api/narocila/(\d+)/sklopi", "PUT", H.narocilo_sklopi),
     (r"/api/narocila/(\d+)/export\.xlsx", "GET", H.narocilo_xlsx),
     (r"/api/backup", "GET", H.backup),
+    (r"/api/mcp", "GET", H.mcp_state),
+    (r"/api/mcp", "PUT", H.mcp_put),
+    (r"/api/mcp/tokens", "POST", H.mcp_token_add),
+    (r"/api/mcp/tokens/(\d+)", "DELETE", H.mcp_token_delete),
 ]
 
 

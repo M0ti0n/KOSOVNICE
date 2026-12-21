@@ -7,7 +7,7 @@ is used from any browser.
 
 The user interface is in **Slovenian**. The full user manual (Slovenian) is in [NAVODILA.md](NAVODILA.md).
 
-**Version 2.9.2** · 2026-12-21
+**Version 2.10** · 2026-12-21
 
 ## Download
 
@@ -71,6 +71,14 @@ Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quic
 - Settings for rounding, scrap, special rules (e.g. a woven-mesh piece over 60 % of a sheet counts as a whole
   sheet), print layout and file names.
 
+**AI access (MCP)**
+- Kosovnice is an MCP server (Model Context Protocol, Streamable HTTP at `/mcp`), so an AI agent – a web model
+  such as Claude Desktop or a local model – can answer questions about artikli, orders and material use.
+- Eight **read-only** tools: search (also by material), artikel with BOM, order with lines, list orders, material
+  usage (artikel or order, by sklop, for N sets), material search, material-name recognition, things to check.
+- Off by default; an admin turns it on and issues per-user access keys (Bearer tokens, only a hash is stored) in
+  Administracija. `tools/mcp_bridge.py` connects apps that start MCP servers over stdio (Claude Desktop).
+
 The app keeps its own database (SQLite, or Microsoft SQL Server). It **never writes to the ERP database**.
 The database knows its version and upgrades itself on start; a SQLite database is copied to `data/backup` first.
 The app ships the **Barlow** font (SIL Open Font License), so it looks the same on every PC, also offline.
@@ -122,9 +130,10 @@ kos/                 business logic
   migrate.py         database versions and upgrades
   auth.py            users, passwords and sign-in
   mapa.py            folder-cover template
+  mcp.py             MCP server for AI agents (read-only tools, access keys)
   xlsx.py            .xlsx export with formulas
 static/              the web app (plain JavaScript, no build step), fonts in static/fonts
-tools/               bulk import of old Excel BOMs, material-base converter
+tools/               bulk import of old Excel BOMs, material-base converter, mcp_bridge.py (stdio ↔ /mcp)
 tools/test/          automated API and browser tests (see TESTING.md)
 data/                material base seed, folder-cover template, Excel export template
 download/            the ready-to-run zip

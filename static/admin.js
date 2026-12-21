@@ -31,6 +31,7 @@ App.route(/^\/administracija$/, async () => {
         uporabnika odjavi na vseh računalnikih. Samo skrbnik lahko spreminja skupne nastavitve, prepoznavanje materialov
         in to stran. Pozabljeno geslo: na strežniku zaženi <code>ponastavi_geslo.bat</code> (skrbnikom odstrani geslo, podatki ostanejo).</p>
     </section>
+    <section class="admcard" id="adm_mcp"></section>
   </div>`;
   $("#adm_add").onsubmit = async (e) => {
     e.preventDefault();
@@ -42,6 +43,7 @@ App.route(/^\/administracija$/, async () => {
     admLoad();
   };
   admLoad();
+  mcpLoad();
 });
 
 const ADM = { pwFor: null, renameFor: null };
@@ -93,5 +95,81 @@ async function admLoad() {
       admLoad();
     });
     const f = $("form input", tr); if (f) f.focus();
+  });
+}
+
+// ---------------------------------------------------------------- AI dostop (MCP): keys for AI agents
+const MCPA = { newKey: null };
+async function mcpLoad() {
+  const nav = App.nav;
+  const [st, users] = await Promise.all([App.api("GET", "/api/mcp"), App.api("GET", "/api/users")]);
+  const el = $("#adm_mcp");
+  if (nav !== App.nav || !el) return;
+  const nk = MCPA.newKey;
+  const bridge = `{"mcpServers": {"kosovnice": {
+    "command": "py",
+    "args": ["C:\\\\Kosovnice\\\\tools\\\\mcp_bridge.py", "${st.url}"],
+    "env": {"KOSOVNICE_KEY": "${nk ? nk.token : "kos_…"}"}}}}`;
+  el.innerHTML = `
+    <h2>AI dostop (MCP)</h2>
+    <p class="admhelp" style="margin-top:0">AI pomočnik (npr. Claude Desktop ali lokalni model) se poveže na Kosovnice in lahko <b>samo bere</b>:
+      išče artikle in naročila, odpre kosovnico, sešteje porabo materiala, pove, kaj je treba preveriti, in kako bi
+      se prepoznal material. Ničesar ne spreminja. Dela kot uporabnik, ki mu daš ključ; vsak klic se zapiše v dnevnik strežnika.</p>
+    <div class="admin-inl" style="gap:12px;margin:10px 0 14px">
+      <label class="chk"><input type="checkbox" id="mcp_on" ${st.enabled ? "checked" : ""}> <b>MCP vklopljen</b></label>
+      <span class="muted small">Naslov: <code>${esc(st.url)}</code></span>
+    </div>
+    ${nk ? `<div class="mcpnew" role="status">
+      <p><b>Nov ključ »${esc(nk.name)}«</b> – kopiraj ga zdaj, pozneje ga ne bo več mogoče videti.</p>
+      <div class="admin-inl"><input class="f mono" id="mcp_key" readonly value="${esc(nk.token)}" style="width:520px;max-width:100%">
+        <button class="btn sm primary" id="mcp_copy">Kopiraj</button><button class="btn sm" id="mcp_hide">Skrij</button></div>
+      <details style="margin-top:10px"><summary>Kako ga uporabim</summary>
+        <p class="admhelp"><b>Claude Desktop</b> (Settings → Developer → Edit Config) – most <code>tools\\mcp_bridge.py</code> iz mape Kosovnic,
+          potreben je Python:</p><pre class="mcppre">${esc(bridge)}</pre>
+        <p class="admhelp"><b>Program, ki se poveže na naslov (HTTP)</b>: naslov <code>${esc(st.url)}</code> in glava
+          <code>Authorization: Bearer ${esc(nk.token)}</code>.</p>
+      </details></div>` : ""}
+    <div class="admtable">${st.tokens.length ? `<table class="stab admt"><thead><tr><th>Ključ</th><th>Uporabnik</th><th>Ustvaril</th><th>Zadnja uporaba</th><th></th></tr></thead><tbody>
+      ${st.tokens.map((t) => `<tr data-tid="${t.id}"><td><b>${esc(t.name)}</b> <span class="muted mono small">${esc(t.prefix)}…</span></td>
+        <td>${t.user_name ? esc(t.user_name) : '<span class="muted">odstranjen</span>'}</td>
+        <td class="d-c">${esc(t.created_by || "")} · ${esc(fmtWhen(t.created, false))}</td>
+        <td class="d-c">${t.last_used ? esc(fmtWhen(t.last_used)) : '<span class="muted">nikoli</span>'}</td>
+        <td><button class="btn sm danger" data-revoke>Prekliči</button></td></tr>`).join("")}</tbody></table>`
+      : '<p class="muted small">Ni ključev.</p>'}</div>
+    <form class="admadd" id="mcp_add" autocomplete="off">
+      <h3>Nov ključ</h3>
+      <input class="f" id="mcp_name" placeholder="Za kaj (npr. Claude – Miha)" maxlength="60" aria-label="Ime ključa">
+      <select class="f" id="mcp_user" aria-label="Uporabnik">${users.map((u) => `<option value="${u.id}" ${u.id === (Auth.user || {}).id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
+      <button class="btn primary" type="submit">Ustvari ključ</button>
+    </form>
+    <p class="admhelp">Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic. Daj ga samo za en program in ga
+      prekliči, ko ga ne potrebuješ več. Če odstraniš uporabnika, se odstranijo tudi njegovi ključi. Spletni AI (npr. Claude)
+      pošlje vprašanja in prebrane podatke ponudniku – preveri, kaj to pomeni za vaše podatke.</p>`;
+  $("#mcp_on").onchange = async (e) => {
+    try { await App.api("PUT", "/api/mcp", { enabled: e.target.checked }); toast(e.target.checked ? "MCP je vklopljen." : "MCP je izklopljen – AI se ne more povezati."); }
+    finally { mcpLoad(); }
+  };
+  $("#mcp_add").onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $("#mcp_name").value.trim() || "AI";
+    const r = await App.api("POST", "/api/mcp/tokens", { name, user_id: Number($("#mcp_user").value) });
+    MCPA.newKey = { name, token: r.token };
+    mcpLoad();
+  };
+  if ($("#mcp_copy")) $("#mcp_copy").onclick = async () => {
+    const k = $("#mcp_key");
+    k.select();
+    try { await navigator.clipboard.writeText(k.value); } catch { document.execCommand("copy"); }
+    toast("Ključ je kopiran.");
+  };
+  if ($("#mcp_hide")) $("#mcp_hide").onclick = () => { MCPA.newKey = null; mcpLoad(); };
+  $$("#adm_mcp tr[data-tid]").forEach((tr) => {
+    const t = st.tokens.find((x) => x.id === Number(tr.dataset.tid));
+    $("[data-revoke]", tr).onclick = async () => {
+      if (!confirm(`Prekličem ključ »${t.name}«? Program, ki ga uporablja, se ne bo več mogel povezati.`)) return;
+      await App.api("DELETE", `/api/mcp/tokens/${t.id}`);
+      toast(`Ključ »${t.name}« je preklican.`);
+      mcpLoad();
+    };
   });
 }

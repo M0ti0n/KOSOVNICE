@@ -98,6 +98,8 @@ py tools/test/rows_test.py test_screens
   a non-admin user, sign-out, dark theme, invalid grid cells (`1.250`, broken formula, `x` pieces), an ended
   session on the home screen and sign-in with the server down. Fails on any JS error or 5xx. Saves 18
   screenshots – **look at them**.
+* `api_test.py` also checks **MCP** (`/mcp`): off by default, admin-only keys, 401/403/405, initialize, the 8
+  read-only tools, odd arguments, revoked key and switched off.
 * `rows_test.py` – ~50 checks of **Kopiraj / Prilepi** (between app tabs and browser windows, renumbering,
   values saved exactly, sub-assemblies, a sub-assembly into itself, orders with sklopi by name, confirmed orders,
   a filtered order) and **moving rows** (hand handle, position lock on/off, ticked rows together, below the empty

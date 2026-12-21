@@ -236,6 +236,7 @@ def run(base, signin, samples):
         print("SKIP  xls/ods export – LibreOffice not installed on this machine")
 
     report_28_cases(a, base, signin, mat, L, meta)
+    mcp_cases(a, base, signin)
 
     # ---------- robustness
     check("invalid JSON -> 400", a.call("POST", "/api/artikli", raw=b"{bad")[0] == 400)
@@ -283,6 +284,88 @@ def _recalc(data):
                         str(Path(t, "out")), str(Path(t, "in.xlsx"))], capture_output=True, timeout=120)
         f = Path(t, "out", "in.xlsx")
         return load_workbook(f, data_only=True) if f.is_file() else None
+
+
+def mcp_cases(a, base, signin):
+    """MCP: AI agents (POST /mcp with a Bearer key) – read-only tools."""
+    def rpc(key, msg, method="POST", hdr=None):
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        if key:
+            h["Authorization"] = "Bearer " + key
+        h.update(hdr or {})
+        req = urllib.request.Request(base + "/mcp", data=json.dumps(msg).encode() if msg is not None else None, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req) as r:
+                b = r.read()
+                return r.status, (json.loads(b) if b else None)
+        except urllib.error.HTTPError as e:
+            b = e.read()
+            try:
+                return e.code, json.loads(b) if b else None
+            except ValueError:
+                return e.code, None
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    if not signin:
+        check("MCP: needs sign-in (users) – off without it", rpc("kos_x", ping)[0] == 404)
+        return
+    check("MCP: off by default -> 404", rpc("kos_x", ping)[0] == 404)
+    u = Client(base)
+    u.post("/api/auth/signin", {"name": "Backup Test", "password": "bt"})
+    check("MCP: only admins manage it", u.get("/api/mcp")[0] == 403 and u.put("/api/mcp", {"enabled": True})[0] == 403)
+    check("MCP: admin turns it on", a.put("/api/mcp", {"enabled": True})[1].get("enabled") is True)
+    c, t = a.post("/api/mcp/tokens", {"name": "Test AI", "user_id": a.get("/api/users")[1][0]["id"]})
+    key = t.get("token", "")
+    check("MCP: new key shown once (kos_…)", c == 200 and key.startswith("kos_") and len(key) > 40, t)
+    st = a.get("/api/mcp")[1]
+    check("MCP: key list keeps only a prefix, never the key", key not in json.dumps(st) and st["tokens"][0]["prefix"] == key[:9])
+    check("MCP: no key / wrong key -> 401", rpc(None, ping)[0] == 401 and rpc("kos_" + "x" * 43, ping)[0] == 401)
+    check("MCP: a web page (other Origin) -> 403", rpc(key, ping, hdr={"Origin": "http://example.com"})[0] == 403)
+    check("MCP: GET -> 405", rpc(key, None, "GET")[0] == 405)
+    c, r = rpc(key, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                                                     "clientInfo": {"name": "test", "version": "1"}}})
+    check("MCP: initialize", c == 200 and r["result"]["protocolVersion"] == "2025-06-18" and r["result"]["serverInfo"]["name"] == "kosovnice", r)
+    check("MCP: notification -> 202", rpc(key, {"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
+    c, r = rpc(key, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = [x["name"] for x in r["result"]["tools"]]
+    check("MCP: 8 read-only tools", len(names) == 8 and all(x["annotations"]["readOnlyHint"] for x in r["result"]["tools"]), names)
+
+    def call(name, args):
+        c, r = rpc(key, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": name, "arguments": args}})
+        res = (r or {}).get("result") or {}
+        txt = (res.get("content") or [{}])[0].get("text", "")
+        try:
+            return res.get("isError"), json.loads(txt)
+        except ValueError:
+            return res.get("isError"), txt
+    e, o = call("get_artikel", {"drawing_no": "T-100"})
+    check("MCP get_artikel: BOM lines, state, mass", e is False and o.get("drawing_no") == "T-100" and o.get("lines") and o.get("net_kg_per_piece"), o)
+    e, o = call("search", {"material": "IPE 180"})
+    check("MCP search by material", e is False and o.get("artikli_found", 0) >= 1, o)
+    e, o = call("list_orders", {})
+    check("MCP list_orders", e is False and o.get("found", 0) >= 1, o)
+    num = o["orders"][0]["number"] if o.get("orders") else ""
+    e, o2 = call("get_order", {"number": num})
+    check("MCP get_order", e is False and o2.get("number") == num, o2)
+    e, o3 = call("material_usage", {"order": num, "count": 2})
+    check("MCP material_usage", e is False and "materials" in o3, o3)
+    e, o = call("recognize_material", {"text": "FL 50x8"})
+    check("MCP recognize_material", e is False and o.get("status") in ("ok", "ambiguous"), o)
+    e, o = call("search_materials", {"query": "pl 5", "limit": 3})
+    check("MCP search_materials", e is False and len(o.get("materials", [])) == 3, o)
+    e, o = call("list_warnings", {"limit": 3})
+    check("MCP list_warnings", e is False and "material_problems_found" in o, o)
+    e, o = call("get_artikel", {"drawing_no": "NI-TEGA-NI"})
+    check("MCP: not found is a tool error, not a crash", e is True and "NI-TEGA-NI" in o, o)
+    check("MCP: unknown tool / method -> JSON-RPC error",
+          rpc(key, {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "delete_all"}})[1].get("error", {}).get("code") == -32602
+          and rpc(key, {"jsonrpc": "2.0", "id": 5, "method": "tools/nope"})[1].get("error", {}).get("code") == -32601)
+    for bad in ({"material": None, "limit": "x"}, {"query": 5, "limit": -3}, {"order": [1], "count": "abc"}, {"artikel": {"a": 1}}):
+        c, r = rpc(key, {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "material_usage" if "order" in bad or "artikel" in bad else "search", "arguments": bad}})
+        check(f"MCP: odd arguments {bad} -> answer, no crash", c == 200 and "result" in r, r)
+    tid = a.get("/api/mcp")[1]["tokens"][0]["id"]
+    check("MCP: key revoked -> 401", a.delete(f"/api/mcp/tokens/{tid}")[0] == 200 and rpc(key, ping)[0] == 401)
+    a.put("/api/mcp", {"enabled": False})
+    check("MCP: turned off -> 404", rpc(key, ping)[0] == 404)
 
 
 def report_28_cases(a, base, signin, mat, L, meta):

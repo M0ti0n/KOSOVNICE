@@ -205,6 +205,7 @@ class Users:
             if u["is_admin"] and not self.db.one("SELECT id FROM users WHERE is_admin=1 AND id<>?", (uid,)):
                 raise AppError("Zadnjega skrbnika ni mogoče odstraniti.")
             self.db.exec("DELETE FROM users WHERE id=?", (uid,))
+            self.db.exec("DELETE FROM mcp_tokens WHERE user_id=?", (uid,))   # their AI access keys go too
             self.repo.log("uporabnik", uid, who, f"odstranjen uporabnik {u['name']}")
 
     def reset_passwords(self, name=None):

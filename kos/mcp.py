@@ -1,0 +1,420 @@
+"""Kosovnice as an MCP server (Model Context Protocol): an AI agent – a web model (e.g. Claude Desktop) or a local
+one – connects to http://<server>/mcp and uses the tools below.
+
+* Streamable HTTP transport, JSON responses (no server-sent events): POST /mcp with one JSON-RPC message.
+* Only READ tools in this version: the agent can look up artikli, orders, materials, material usage, warnings and
+  how a material name is recognised. It can't change anything in Kosovnice, and Kosovnice never writes to SAOP.
+* Access: an admin turns MCP on in KOSOVNICE → Administracija and gives a user an access key (Bearer token). The
+  agent then works as that user; each call is written to the server log.
+"""
+import hashlib
+import json
+import math
+import secrets
+
+from . import VERSION
+from .db import now
+from .repo import AppError, nkey
+
+PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+INSTRUCTIONS = """Kosovnice is the bill-of-materials (BOM) program of a Slovenian metalworking shop. Words you will meet:
+- artikel: a product with its own BOM ("kosovnica"), usually one technical drawing ("risba", drawing number like
+  1651-11-02); artikel_no is the 6-digit item number in the shop's ERP (SAOP). A BOM line is a material, a
+  sub-assembly (another artikel, "RISBA"/"podsestav") or free text. "poz." = position on the drawing.
+- naročilo: a customer order (number like N26-0654) listing artikli with quantities ("kos" = pieces); lines can
+  be grouped in "sklopi" (sections of a machine). Status "osnutek" = draft, "potrjeno" = confirmed (BOMs frozen).
+- material: from the shop's material database, with IDENT (code in SAOP), unit mass and a calculation kind:
+  A = bars/profiles by length (kg/m), B = sheets by area (kg/m², discs and rings by diameter), C = pieces (kg/piece).
+- net ("neto") mass is what ends up in the product; gross ("bruto") adds scrap/cutting loss and is what to buy.
+- states of an artikel in an order: ok, preveri (to check: unknown material, missing size, …), nov (no BOM yet),
+  manjka (no artikel).
+All tools only read. Sizes are in mm, masses in kg. Answer the user in the language they use (often Slovenian).
+Give the "url" of an artikel or order when the user may want to open it."""
+
+
+def _r(v, d=3):
+    if isinstance(v, float):
+        return round(v, d) if math.isfinite(v) else None
+    return v
+
+
+def _clean(d):
+    """Drop empty values and round floats: shorter answers for the model."""
+    if isinstance(d, dict):
+        return {k: _clean(v) for k, v in d.items() if v not in (None, "", {})}
+    if isinstance(d, list):
+        return [_clean(x) for x in d]
+    return _r(d)
+
+
+UNIT = {"A": "kg/m", "B": "kg/m²", "C": "kg/kos"}
+
+
+def _str(p, k, n=200):
+    v = p.get(k)
+    return str(v).strip()[:n] if v is not None else ""
+
+
+def _int(p, k, d, lo, hi):
+    try:
+        v = int(p.get(k, d))
+    except (TypeError, ValueError):
+        v = d
+    return max(lo, min(hi, v))
+
+
+# ---------------------------------------------------------------- tools
+TOOLS = [
+    {"name": "search",
+     "title": "Search artikli and orders",
+     "description": "Find artikli (by drawing number, drawing name or artikel number) and orders (by order number, "
+                    "name or customer) containing all words of `query`. With `material` (e.g. 'PL 15', 'IPE 180'), "
+                    "lists the artikli whose BOM uses that material (also inside sub-assemblies) and the orders "
+                    "holding them. Newest first.",
+     "inputSchema": {"type": "object", "properties": {
+         "query": {"type": "string", "description": "words to look for; empty = newest"},
+         "material": {"type": "string", "description": "material name or IDENT used in the BOM"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}}},
+    {"name": "get_artikel",
+     "title": "Artikel with its BOM",
+     "description": "One artikel with its BOM lines (material, IDENT, pieces, sizes, correction), its state and the "
+                    "issues to check, mass of one piece, and where it is used (other artikli, orders). Give one of "
+                    "id, drawing_no or artikel_no.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "integer"}, "drawing_no": {"type": "string"}, "artikel_no": {"type": "string"}}}},
+    {"name": "get_order",
+     "title": "Order with its lines",
+     "description": "One order (naročilo) with its lines (drawing, artikel, pieces, sklop, state) and sklopi. "
+                    "Give id or number (e.g. N26-0654).",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "number": {"type": "string"}}}},
+    {"name": "list_orders",
+     "title": "List orders",
+     "description": "Orders, newest change first, optionally filtered by words in number/name/customer and by "
+                    "status ('osnutek' = draft, 'potrjeno' = confirmed).",
+     "inputSchema": {"type": "object", "properties": {
+         "query": {"type": "string"}, "status": {"type": "string", "enum": ["osnutek", "potrjeno"]},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30}}}},
+    {"name": "material_usage",
+     "title": "Material usage (what to buy)",
+     "description": "Materials needed for an artikel or an order, summed over all BOM levels: net and gross mass in "
+                    "kg and the quantity in the material's unit (m for bars, m² for sheets, pieces). `count` = how "
+                    "many pieces of the artikel / sets of the order (default 1). For an order, `sklopi` can limit "
+                    "it to some sklopi by name. Give artikel (id, drawing number or artikel number) or order (id or "
+                    "number).",
+     "inputSchema": {"type": "object", "properties": {
+         "artikel": {"type": "string", "description": "id, drawing number or artikel number"},
+         "order": {"type": "string", "description": "id or order number"},
+         "count": {"type": "number", "default": 1},
+         "sklopi": {"type": "array", "items": {"type": "string"}}}}},
+    {"name": "search_materials",
+     "title": "Search the material database",
+     "description": "Materials whose name matches the query the way the BOM grid finds them ('pl 5', 'ipe 180', "
+                    "'cev 60,3x2,9'): name, IDENT, material grade, unit mass and kind.",
+     "inputSchema": {"type": "object", "required": ["query"], "properties": {
+         "query": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 15}}}},
+    {"name": "recognize_material",
+     "title": "Recognise a material name",
+     "description": "How Kosovnice's import would recognise a material written on a drawing or in a list (e.g. "
+                    "'Pločevina S235 t=5', 'FL 50x8'): status ok / ambiguous / unknown, the matched material and "
+                    "candidates from the database. Only suggests – nothing is saved.",
+     "inputSchema": {"type": "object", "required": ["text"], "properties": {
+         "text": {"type": "string", "description": "the name as written (NAZIV)"},
+         "material_text": {"type": "string", "description": "the MATERIAL column if separate, e.g. S355"}}}},
+    {"name": "list_warnings",
+     "title": "Things to check",
+     "description": "What needs attention: problems in the material database (duplicate IDENT, missing IDENT, "
+                    "not yet in SAOP …), artikli with BOM lines to check, and artikli used in orders that still "
+                    "have no BOM.",
+     "inputSchema": {"type": "object", "properties": {
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
+]
+for _t in TOOLS:
+    _t["annotations"] = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+
+
+class ToolError(Exception):
+    """Shown to the model as a tool result with isError (a wrong id, nothing found …)."""
+
+
+class Mcp:
+    def __init__(self, app):
+        self.app = app
+
+    @property
+    def repo(self):
+        return self.app.repo
+
+    # ------------------------------------------------------------ access keys
+    def enabled(self):
+        return self.app.signin and self.repo.setting("mcp_enabled", "0") == "1"
+
+    def set_enabled(self, on, who):
+        self.repo.set_setting("mcp_enabled", "1" if on else "0")
+        self.repo.log("mcp", 0, who, "MCP " + ("vklopljen" if on else "izklopljen"))
+        self.app.db.commit()
+
+    @staticmethod
+    def _hash(token):
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def tokens(self):
+        rows = self.app.db.q("""SELECT t.id, t.name, t.user_id, t.prefix, t.created, t.created_by, t.last_used,
+                                       u.name AS user_name
+                                FROM mcp_tokens t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.id""")
+        return rows
+
+    def add_token(self, name, user_id, who):
+        name = str(name or "").strip()[:60] or "AI"
+        if not self.app.users.get(user_id):
+            raise AppError("Uporabnik ne obstaja.")
+        token = "kos_" + secrets.token_urlsafe(32)
+        with self.app.db.transaction():
+            tid = self.app.db.insert("mcp_tokens", {"name": name, "user_id": user_id, "token_hash": self._hash(token),
+                                                    "prefix": token[:9], "created": now(), "created_by": who,
+                                                    "last_used": ""})
+            self.repo.log("mcp", tid, who, f"nov ključ MCP »{name}« za {self.app.users.get(user_id)['name']}")
+        return token, tid
+
+    def remove_token(self, tid, who):
+        with self.app.db.transaction():
+            r = self.app.db.one("SELECT name FROM mcp_tokens WHERE id=?", (tid,))
+            if not r:
+                raise AppError("Ključ ne obstaja.")
+            self.app.db.exec("DELETE FROM mcp_tokens WHERE id=?", (tid,))
+            self.repo.log("mcp", tid, who, f"ključ MCP »{r['name']}« preklican")
+
+    def user_for(self, auth_header):
+        """The user an 'Authorization: Bearer kos_…' header belongs to, or None."""
+        h = str(auth_header or "")
+        if not h.lower().startswith("bearer "):
+            return None
+        token = h[7:].strip()
+        if not token.startswith("kos_") or len(token) > 100:
+            return None
+        r = self.app.db.one("SELECT id, user_id FROM mcp_tokens WHERE token_hash=?", (self._hash(token),))
+        u = self.app.users.get(r["user_id"]) if r else None
+        if not u:
+            return None
+        try:
+            self.app.db.exec("UPDATE mcp_tokens SET last_used=? WHERE id=?", (now()[:16], r["id"]))
+            self.app.db.commit()
+        except Exception:  # noqa – a busy database must not refuse the call
+            pass
+        return u
+
+    # ------------------------------------------------------------ JSON-RPC
+    def handle(self, msg, user, base_url):
+        """One JSON-RPC message → the response (a dict), or None for a notification."""
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method", ""), str):
+            return _err(None, -32600, "Invalid Request")
+        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        if "id" not in msg:                     # a notification (notifications/initialized …): no answer
+            return None
+        if not isinstance(params, dict):
+            return _err(mid, -32602, "params must be an object")
+        if method == "initialize":
+            want = str(params.get("protocolVersion") or "")
+            return _ok(mid, {"protocolVersion": want if want in PROTOCOLS else PROTOCOLS[0],
+                             "capabilities": {"tools": {"listChanged": False}},
+                             "serverInfo": {"name": "kosovnice", "title": "Kosovnice", "version": VERSION},
+                             "instructions": INSTRUCTIONS})
+        if method == "ping":
+            return _ok(mid, {})
+        if method == "tools/list":
+            return _ok(mid, {"tools": TOOLS})
+        if method == "tools/call":
+            name, args = params.get("name"), params.get("arguments") or {}
+            fn = getattr(self, "t_" + str(name), None) if any(t["name"] == name for t in TOOLS) else None
+            if not fn:
+                return _err(mid, -32602, f"Unknown tool: {name}")
+            if not isinstance(args, dict):
+                return _err(mid, -32602, "arguments must be an object")
+            self.base = base_url
+            try:
+                out = _clean(fn(args))
+                return _ok(mid, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
+                                 "isError": False})
+            except (ToolError, AppError) as e:
+                return _ok(mid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
+        if method in ("resources/list", "prompts/list", "resources/templates/list"):
+            return _ok(mid, {method.split("/")[0] if method != "resources/templates/list" else "resourceTemplates": []})
+        return _err(mid, -32601, f"Method not found: {method}")
+
+    # ------------------------------------------------------------ helpers
+    def _url(self, kind, i):
+        return f"{self.base}/#/{kind}/{i}"
+
+    def _artikel_id(self, v):
+        v = str(v if v is not None else "").strip()
+        if not v:
+            raise ToolError("Give an artikel: id, drawing number or artikel number.")
+        a = (self.repo.artikel_by_drawing(v) or (self.repo.artikel_by_no(v) if v.isdigit() and len(v) == 6 else None)
+             or (self.repo.artikel(int(v), with_lines=False) if v.isdigit() and int(v) < 2 ** 53 else None))
+        if not a:
+            raise ToolError(f"No artikel '{v}' (looked for id, drawing number and artikel number).")
+        return a["id"]
+
+    def _order_id(self, v):
+        v = str(v if v is not None else "").strip()
+        if not v:
+            raise ToolError("Give an order: id or number.")
+        hit = [r for r in self.repo.search_narocila() if nkey(r["number"]) == nkey(v)]
+        if hit:
+            return hit[0]["id"]
+        if v.isdigit() and int(v) < 2 ** 53 and self.repo.narocilo(int(v)):
+            return int(v)
+        raise ToolError(f"No order '{v}'.")
+
+    def _mat(self, m):
+        return {"id": m["id"], "name": m["name"], "ident": m.get("ident"), "mat": m.get("mat_short") or m.get("grade"),
+                "unit_mass": m.get("unit_mass"), "unit": UNIT.get(m.get("calc"), ""), "kind": m.get("calc"),
+                "category": m.get("category"), "inactive": True if m.get("active") == 0 else None,
+                "not_in_saop_yet": True if m.get("sap_pending") else None}
+
+    # ------------------------------------------------------------ tools
+    def t_search(self, p):
+        q, mat, lim = _str(p, "query"), _str(p, "material"), _int(p, "limit", 20, 1, 100)
+        if mat:
+            r = self.repo.advanced_search({"material": mat}, limit=1000)
+            toks = [nkey(t) for t in q.split() if nkey(t)]
+            arts = [a for a in r["artikli"] if all(t in nkey(f"{a['artikel_no']} {a['drawing_no']} {a['drawing_name']}") for t in toks)]
+            nars = [n for n in r["narocila"] if all(t in nkey(f"{n['number']} {n['name']} {n['customer']}") for t in toks)] if toks else r["narocila"]
+        else:
+            arts, nars = self.repo.search_artikli(q, 1000), self.repo.search_narocila(q)
+        return {
+            "artikli_found": len(arts),
+            "artikli": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
+                         "bom_lines": a.get("n_lines"), "lines_to_check": a.get("n_flags") or None, "in_orders": a.get("n_orders"),
+                         "updated": (a.get("updated") or "")[:16], "by": a.get("author"), "url": self._url("artikel", a["id"])}
+                        for a in arts[:lim]],
+            "orders_found": len(nars),
+            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "status": n["status"],
+                        "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or "")[:16],
+                        "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
+        }
+
+    def t_get_artikel(self, p):
+        key = p.get("id") if p.get("id") is not None else (p.get("drawing_no") or p.get("artikel_no"))
+        aid = self._artikel_id(key)
+        a = self.repo.artikel_full(aid)
+        st, rep = self.repo._art_state(aid)
+        lines = []
+        for l in a["lines"]:
+            m = l.get("material") or {}
+            kind = "sub-assembly" if l["kind"] == "sub" else ("material" if l.get("material_id") else "text")
+            row = {"pos": l["pos"], "type": kind, "qty": l["qty"], "note": l.get("note"), "to_check": l.get("flag") or None}
+            if kind == "sub-assembly":
+                ch = self.repo.artikel(l["child_id"], with_lines=False) or {}
+                row.update(drawing_no=ch.get("drawing_no"), name=ch.get("drawing_name"), artikel_no=ch.get("artikel_no"),
+                           artikel_id=l["child_id"])
+            else:
+                row.update(name=m.get("name") or l.get("naziv"), mat=l.get("mat_text") or m.get("mat_short"),
+                           ident=m.get("ident"), unit_mass=m.get("unit_mass") if m else l.get("unit_mass"),
+                           kind=m.get("calc") if m else l.get("calc"))
+                if l.get("d_out"):
+                    row.update(diameter_mm=l["d_out"], inner_diameter_mm=l.get("d_in"))
+                else:
+                    row.update(length_mm=l.get("length"), width_mm=l.get("width"))
+                row.update(correction=l.get("corr"), correction_formula=l.get("corr_expr"))
+            lines.append(row)
+        one = self.repo.report_artikel(aid, 1)
+        return {"id": aid, "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
+                "state": st, "issues": rep["issues"][:30], "net_kg_per_piece": one["net"], "gross_kg_per_piece": one["gross"],
+                "created": (a.get("created") or "")[:16], "created_by": a.get("created_by"),
+                "updated": (a.get("updated") or "")[:16], "updated_by": a.get("author"),
+                "lines": lines,
+                "used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
+                "used_in_orders": [{"id": u["id"], "number": u["number"], "status": u.get("status")} for u in a.get("used_in_nar") or []][:50],
+                "url": self._url("artikel", aid)}
+
+    def t_get_order(self, p):
+        nid = self._order_id(p.get("id") if p.get("id") is not None else p.get("number"))
+        n = self.repo.narocilo_full(nid)
+        sk = {s["id"]: s["name"] for s in n.get("sklopi") or []}
+        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "status": n["status"],
+                "confirmed": (n.get("confirmed_at") or "")[:16] or None, "confirmed_by": n.get("confirmed_by"),
+                "created": (n.get("created") or "")[:16], "created_by": n.get("created_by"),
+                "updated": (n.get("updated") or "")[:16], "updated_by": n.get("author"), "note": n.get("note"),
+                "sklopi": [s["name"] for s in n.get("sklopi") or []],
+                "lines_with_bom": n.get("done"),
+                "lines": [{"pos": l["pos"], "drawing_no": l["drawing_no"], "name": l["name"], "artikel_no": l["artikel_no"],
+                           "artikel_id": l["artikel_id"], "qty": l["qty"], "sklop": sk.get(l.get("sklop")),
+                           "state": l.get("state"), "net_kg_per_piece": l.get("net"), "note": l.get("note")} for l in n["lines"]],
+                "url": self._url("narocilo", nid)}
+
+    def t_list_orders(self, p):
+        st = _str(p, "status")
+        if st and st not in ("osnutek", "potrjeno"):
+            raise ToolError("status is 'osnutek' or 'potrjeno'.")
+        rows = self.repo.search_narocila(_str(p, "query"), st)
+        lim = _int(p, "limit", 30, 1, 200)
+        return {"found": len(rows), "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"],
+                                               "status": n["status"], "lines": n["n_lines"], "updated": (n["updated"] or "")[:16],
+                                               "by": n["author"], "url": self._url("narocilo", n["id"])} for n in rows[:lim]]}
+
+    def t_material_usage(self, p):
+        try:
+            count = float(p.get("count", 1) or 1)
+        except (TypeError, ValueError):
+            raise ToolError("count must be a number.")
+        if not (0 < count <= 1e6):
+            raise ToolError("count must be between 0 and 1000000.")
+        if p.get("order") not in (None, ""):
+            nid = self._order_id(p.get("order"))
+            n = self.repo.narocilo(nid)
+            want = {nkey(s) for s in (p.get("sklopi") or []) if isinstance(s, str) and nkey(s)}
+            sel = None
+            if want:
+                sel = [s["id"] for s in self.repo._sklopi_of(n) if nkey(s["name"]) in want]
+                if not sel:
+                    raise ToolError("None of these sklopi is in the order: " + ", ".join(p.get("sklopi")))
+            rep = self.repo.report_narocilo(nid, count, sel)
+            what = {"order": n["number"], "sklopi": rep.get("sklopi"), "url": self._url("narocilo", nid)}
+        elif p.get("artikel") not in (None, ""):
+            aid = self._artikel_id(p.get("artikel"))
+            rep = self.repo.report_artikel(aid, count)
+            what = {"artikel": rep["root"]["drawing_no"], "name": rep["root"]["drawing_name"], "url": self._url("artikel", aid)}
+        else:
+            raise ToolError("Give artikel or order.")
+        unit = {"A": "m", "B": "m²", "C": "kos"}
+        return dict(what, count=count, net_kg=rep["net"], gross_kg=rep["gross"], issues=rep["issues"][:30],
+                    materials=[{"name": m["name"], "mat": m.get("mat"), "ident": m.get("ident"), "net_kg": m["net"],
+                                "gross_kg": m["gross"], "net_qty": m.get("net_qty"), "gross_qty": m.get("gross_qty"),
+                                "unit": unit.get(m.get("calc"), m.get("unit"))} for m in rep["materials"]])
+
+    def t_search_materials(self, p):
+        q = _str(p, "query")
+        if not q:
+            raise ToolError("query is empty.")
+        return {"materials": [self._mat(m) for m in self.app.matcher.search(q, limit=_int(p, "limit", 15, 1, 100))]}
+
+    def t_recognize_material(self, p):
+        text = _str(p, "text", 300)
+        if not text:
+            raise ToolError("text is empty.")
+        m, status, cands, info = self.app.matcher.match_row(text, _str(p, "material_text", 100))
+        return {"status": status, "read_as": info.get("target"), "shape": info.get("shape"), "group": info.get("group"),
+                "notice": info.get("notice"), "match": self._mat(m) if m and status != "unknown" else None,
+                "candidates": [self._mat(c) for c in cands[:8]] if status != "ok" else None}
+
+    def t_list_warnings(self, p):
+        lim = _int(p, "limit", 50, 1, 200)
+        probs = self.repo.problems()
+        att = self.repo.artikli_attention()
+        return {"material_problems_found": len(probs),
+                "material_problems": [{"what": x["title"], "detail": x.get("detail"), "severity": x.get("severity")} for x in probs[:lim]],
+                "artikli_with_lines_to_check_found": att["flagged_total"],
+                "artikli_with_lines_to_check": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"],
+                                                 "lines_to_check": a["n_flags"], "url": self._url("artikel", a["id"])} for a in att["flagged"][:lim]],
+                "artikli_in_orders_without_bom_found": att["empty_total"],
+                "artikli_in_orders_without_bom": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"],
+                                                   "url": self._url("artikel", a["id"])} for a in att["empty"][:lim]]}
+
+
+def _ok(mid, result):
+    return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+
+def _err(mid, code, msg):
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": msg}}

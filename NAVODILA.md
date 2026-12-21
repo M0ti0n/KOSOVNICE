@@ -159,6 +159,32 @@ Aplikacija je namenjena notranji mreži (navaden http), zato je ne izpostavljajt
 V istem meniju nastavite **najvišji IDENT, ki je že v SAOP**. Gumb »Predlagaj« pri novem materialu
 predlaga naslednjo prosto številko nad to mejo.
 
+## 3b. AI dostop (MCP)
+
+AI pomočnik se lahko poveže na Kosovnice in odgovarja na vprašanja o vaših podatkih, npr. »Kaj manjka v N26-0932?«,
+»Katera naročila uporabljajo PL 15?«, »Koliko IPE 180 rabimo za 3 stroje N26-0654?«. Povezava uporablja standard
+**MCP** (Model Context Protocol), ki ga podpirajo npr. Claude Desktop, Claude Code in številni programi za lokalne modele.
+
+**AI lahko samo bere.** Na voljo ima 8 orodij: iskanje artiklov in naročil (tudi po materialu), artikel s kosovnico,
+naročilo s postavkami, seznam naročil, poraba materiala (artikel ali naročilo, po sklopih, za N kosov), iskanje po bazi
+materialov, prepoznavanje imena materiala (kot pri uvozu) in seznam stvari za preveriti. Ničesar ne shrani in ne
+spremeni, v SAOP pa sploh ne seže.
+
+**Vklop** (samo skrbnik, potrebna je prijava z uporabniki): KOSOVNICE → Administracija → **AI dostop (MCP)**:
+1. Obkljukaj **MCP vklopljen**.
+2. Pri **Nov ključ** vpiši, za kaj je (npr. »Claude – Miha«), izberi uporabnika in klikni **Ustvari ključ**.
+3. Ključ (`kos_…`) **kopiraj takoj** – prikaže se samo enkrat. AI dela kot ta uporabnik; vsak klic se zapiše v dnevnik
+   strežnika (`MCP Miha: get_order …`).
+4. Ključ vpiši v AI program:
+   * **Claude Desktop** (Settings → Developer → Edit Config): uporabi most `tools\mcp_bridge.py` iz mape Kosovnic
+     (na računalniku mora biti Python); Administracija pokaže celoten primer nastavitve z vašim naslovom in ključem.
+   * **Program, ki se poveže na naslov** (HTTP): naslov `http://STREŽNIK:8080/mcp`, glava
+     `Authorization: Bearer kos_…`.
+
+Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic. Za vsak program naredi svoj ključ in ga prekliči
+(**Prekliči**), ko ga ne potrebuješ. Izklop »MCP vklopljen« takoj ustavi vse povezave. Pri spletnem AI (npr. Claude)
+gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse v podjetju.
+
 ## 3a. Nastavitve (meni KOSOVNICE levo zgoraj)
 
 * Nastavitve odpreš v meniju pod logotipom KOSOVNICE (levo zgoraj).
@@ -286,6 +312,7 @@ py -3 tools\bulk_import.py "\\STREŽNIK\Kosovnice" --write    (uvoz)
 ## 5. Kaj še pride
 
 * Izvoz kosovnice v SAOP (XML). Potrebujemo vzorčno XML datoteko iz SAOP.
+* AI: predlogi pri uvozu (vrstice »preveri« / »ni v bazi«), ki jih potrdi uporabnik.
 * Pregled zaloge iz SAOP (okvirno) in seznam »za naročit«.
 * Predogled DWG/DXF risbe v zavihku Risba.
 * Uvoz STEP.

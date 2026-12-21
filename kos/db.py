@@ -69,6 +69,10 @@ TABLES = {
         ("id", "ID"), ("name", "S"), ("name_key", "S"), ("pw_hash", "S"), ("is_admin", "I"), ("stamp", "S"),
         ("created", "S"), ("last_signin", "S"),
     ],
+    "mcp_tokens": [    # access keys for AI agents (MCP, KOSOVNICE → Administracija); only a hash of the key is kept
+        ("id", "ID"), ("name", "S"), ("user_id", "I"), ("token_hash", "S"), ("prefix", "S"), ("created", "S"),
+        ("created_by", "S"), ("last_used", "S"),
+    ],
     "history": [
         ("id", "ID"), ("entity", "S"), ("entity_id", "I"), ("at", "S"), ("who", "S"), ("text", "T"),
     ],
@@ -81,6 +85,7 @@ TABLES = {
 
 INDEXES = [
     ("ix_users_name", "users", "name_key"),
+    ("ix_mcp_hash", "mcp_tokens", "token_hash"),
     ("ix_mat_name", "materials", "name"),
     ("ix_mat_ident", "materials", "ident"),
     ("ix_art_drawing", "artikli", "drawing_no"),
