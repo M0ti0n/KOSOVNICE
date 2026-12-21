@@ -162,7 +162,7 @@ const Nar = {
         </div>
         <div class="gridwrap">
           <table class="g" id="ngrid">
-            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px">Poz.</th><th style="width:200px">Številka risbe</th><th>Naziv</th>
+            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px;white-space:nowrap">Poz.${Nar.frozen() ? "" : `<button class="poslock ${posLocked(NAR_LOCK) ? "on" : ""}" id="nl_lock" tabindex="-1" aria-pressed="${posLocked(NAR_LOCK)}" title="${POSLOCK_TITLE(posLocked(NAR_LOCK))}">${LOCK_SVG(posLocked(NAR_LOCK))}</button>`}</th><th style="width:200px">Številka risbe</th><th>Naziv</th>
               <th style="width:140px">Sklop</th><th style="width:86px">Artikel</th><th style="width:70px" class="num">Kos</th><th style="width:130px">Stanje</th></tr></thead>
             <tbody></tbody>
           </table>
@@ -199,6 +199,13 @@ const Nar = {
     if ($("#nl_del")) $("#nl_del").onclick = () => Nar.delSelected();
     if ($("#nl_copy")) $("#nl_copy").onclick = () => Nar.copyRows();
     if ($("#nl_paste")) $("#nl_paste").onclick = () => Nar.pasteRows();
+    if ($("#nl_lock")) $("#nl_lock").onclick = () => {
+      lsSet(NAR_LOCK, posLocked(NAR_LOCK) ? "0" : "1");
+      const b = $("#nl_lock"), on = posLocked(NAR_LOCK);
+      b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = POSLOCK_TITLE(on); b.innerHTML = LOCK_SVG(on);
+      Nar.drawRows();
+      toast(on ? "Pozicije zaklenjene – premik postavke zamenja samo vsebino, številke ostanejo." : "Pozicije odklenjene – postavka se premakne skupaj s številko.");
+    };
     if ($("#nl_print")) $("#nl_print").onclick = () => Nar.printDrawings(Nar.lines.filter((l) => Nar.sel.has(l)), `${Nar.sel.size} izbranih postavk`);
     if ($("#nl_all")) $("#nl_all").onchange = (e) => {
       $$("#ngrid [data-chk]").forEach((c) => {
@@ -310,6 +317,38 @@ const Nar = {
     }
     if (idx.includes(tail) && Nar.isEmpty(L[tail])) out += Nar.rowHtml(L[tail], tail);
     return out;
+  },
+  // ---- moving lines (hand handle, Alt+↑/↓): within the list as it is shown – filtered to a sklop or grouped by
+  // sklopi, the hidden lines and the other sklopi stay where they are
+  shown() {   // indexes of the lines on screen, in screen order, without the empty last line
+    return $$("#ngrid tbody tr[data-i]").map((tr) => Number(tr.dataset.i)).filter((i) => !(i === Nar.lines.length - 1 && Nar.isEmpty(Nar.lines[i])));
+  },
+  moveRows(from, t, below, focusF) {
+    const L = Nar.lines, tail = L.length - 1;
+    if (Nar.frozen()) return;
+    if (t === tail && Nar.isEmpty(L[tail])) { t = Nar.shown().slice(-1)[0]; below = true; }   // under the empty row = last
+    if (t == null || from.includes(t)) return;
+    let D = Nar.shown();
+    if (Nar.view === "sklop" && (Nar.n.sklopi || []).length) {   // grouped: only inside one sklop
+      const g = (i) => L[i].sklop || "";
+      if (from.some((i) => g(i) !== g(t))) {
+        toast("V pogledu »Razvrsti po sklopih« premikaš postavke znotraj sklopa. Sklop zamenjaš v stolpcu Sklop.", true);
+        return;
+      }
+      D = D.filter((i) => g(i) === g(t));
+    }
+    const slots = [...D].sort((a, b) => a - b), pos = slots.map((s) => L[s].pos);
+    const moving = from.filter((i) => D.includes(i)).sort((a, b) => D.indexOf(a) - D.indexOf(b)).map((i) => L[i]);
+    const rest = D.map((i) => L[i]).filter((l) => !moving.includes(l));
+    const at = rest.indexOf(L[t]) + (below ? 1 : 0);
+    const order = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
+    if (order.every((l, k) => l === L[D[k]])) return;            // dropped where it was
+    const before = slots.map((s) => L[s]);
+    order.forEach((l, k) => (L[slots[k]] = l));
+    if (posLocked(NAR_LOCK)) order.forEach((l, k) => (l.pos = pos[k]));
+    if (before.every((l, k) => l === L[slots[k]])) return;
+    Nar.setDirty();
+    Nar.drawRows([L.indexOf(moving[0]), focusF || "drawing_no"]);
   },
   nextRowInput(k) {
     // next row as shown on screen (the list can be grouped by sklop)
@@ -493,7 +532,7 @@ const Nar = {
       <td class="stripe"><span style="background:${Nar.skColor(l) || (l.artikel_id ? "var(--navy-2)" : "transparent")}"></span></td>
       <td><input class="c" data-f="pos" value="${esc(l.pos)}" ${fr ? "disabled" : ""}></td>
       <td><input class="c nm mono" data-f="drawing_no" value="${esc(l.drawing_no)}" ${fr ? "disabled" : ""} placeholder="risba ali artikel"></td>
-      <td><input class="c" data-f="name" value="${esc(l.name)}" ${fr ? "disabled" : ""}></td>
+      <td><div style="display:flex;align-items:center"><input class="c" data-f="name" value="${esc(l.name)}" ${fr ? "disabled" : ""}>${fr || (i === Nar.lines.length - 1 && Nar.isEmpty(l)) ? "" : `<span class="grip" draggable="true" data-drag="${i}" title="Povleci gor ali dol (Alt+↑/↓) · ${posLocked(NAR_LOCK) ? "številke pozicij ostanejo na mestu" : "postavka gre skupaj s številko pozicije"}">${GRIP_SVG}</span>`}</div></td>
       <td>${Nar.skSelect(l, i)}</td>
       <td><input class="c mono" data-f="artikel_no" value="${esc(l.artikel_no || "")}" ${fr ? "disabled" : ""} maxlength="6"></td>
       <td><input class="c n" data-f="qty" value="${fmtIn(l.qty)}" ${fr ? "disabled" : ""}></td>
@@ -508,6 +547,11 @@ const Nar = {
     $$("select[data-sk]", tb).forEach((sel) => (sel.onchange = () => Nar.setSklop(Number(sel.dataset.sk), sel.value, sel)));
     $$("input.c", tb).forEach((inp) => Nar.bindCell(inp));
     Nar.bindRowButtons(tb);
+    if (!Nar.frozen()) bindRowDrag(tb, {
+      from: (i) => { const L = Nar.lines, vis = Nar.shown();
+        return Nar.sel.has(L[i]) && Nar.sel.size > 1 ? vis.filter((k) => Nar.sel.has(L[k])) : [i]; },
+      drop: (f, t, below) => Nar.moveRows(f, t, below),
+    });
     Nar.selChanged();
     Nar.totals();
     if (focus) { const el = $(`#ngrid tr[data-i="${focus[0]}"] input[data-f="${focus[1]}"]`); if (el) { el.focus(); el.select(); } }
@@ -627,6 +671,12 @@ const Nar = {
       const order = ["pos", "drawing_no", "name", "artikel_no", "qty"];
       const k = i(), j = order.indexOf(f);
       if ((e.ctrlKey || e.metaKey) && e.key === "Delete") { e.preventDefault(); Nar.delSelected(); return; }   // only rows ticked with the checkbox
+      if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {   // move the line one place up / down
+        e.preventDefault();
+        const D = Nar.shown(), p = D.indexOf(k), n = D[p + (e.key === "ArrowUp" ? -1 : 1)];
+        if (p >= 0 && n != null) Nar.moveRows([k], n, e.key === "ArrowDown", f);
+        return;
+      }
       // Tab from the last cell goes to the next row, not over to the right panel
       if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && f === "qty") {
         e.preventDefault();
@@ -1102,6 +1152,7 @@ const Nar = {
   },
 };
 
+const NAR_LOCK = "kos_poslock_nar";   // the order grid's lock at POZ. (the artikel grid has its own)
 const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel"];
 Docs.hooks.narocilo = {
   stash() { const st = {}; NAR_KEYS.forEach((k) => (st[k] = Nar[k])); return st; },

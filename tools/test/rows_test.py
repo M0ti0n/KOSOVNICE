@@ -43,6 +43,9 @@ try:
     _, N2 = a.post("/api/narocila", {"number": "N26-0002", "name": "STROJ 2", "sklopi": [{"id": "s1", "name": "OHIŠJE", "color": "#2f855a"}],
         "lines": [{"pos": "1", "drawing_no": "DST-1", "qty": 5, "sklop": "s1"}]})
     _, N3 = a.post("/api/narocila", {"number": "N26-0003", "lines": [{"pos": "1", "drawing_no": "SUB-1", "qty": 1}]})
+    _, N4 = a.post("/api/narocila", {"number": "N26-0004", "sklopi": [{"id": "a", "name": "A", "color": "#2b6cb0"}, {"id": "b", "name": "B", "color": "#c05621"}],
+        "lines": [{"pos": str(i), "drawing_no": d, "qty": i, "sklop": sk} for i, (d, sk) in enumerate(
+            [("SRC-1", "a"), ("DST-1", "b"), ("SUB-1", "a"), ("SRC-1", "b"), ("DST-1", "a"), ("SUB-1", "b")], 1)]})
     a.post(f"/api/narocila/{N3['id']}/confirm", {})
     with sync_playwright() as pw:
         br = pw.chromium.launch(); ctx = br.new_context(viewport={"width": 1920, "height": 969})
@@ -212,6 +215,71 @@ try:
         p.wait_for_timeout(200)
         ok("dragging a cell (not the handle) does not move rows", [x[2] for x in G()] == [x[2] for x in before])
         p.reload(); p.wait_for_timeout(1000)
+        # ================= MOVING ORDER LINES
+        NL = lambda: p.evaluate("() => Nar.lines.filter(l => !Nar.isEmpty(l)).map(l => [l.pos, l.qty, l.sklop])")
+        Q = lambda: [x[1] for x in NL()]
+        P = lambda: [x[0] for x in NL()]
+        def ndrag(i, j, below):
+            box = p.locator(f'#ngrid tr[data-i="{j}"]').bounding_box()
+            p.drag_and_drop(f'#ngrid [data-drag="{i}"]', f'#ngrid tr[data-i="{j}"]', target_position={"x": 300, "y": box["height"] - 3 if below else 3})
+            p.wait_for_timeout(250)
+        p.evaluate("() => { localStorage.setItem('kos_poslock_nar','0'); localStorage.setItem('kos_poslock','1') }")
+        nav(f"#/narocilo/{N4['id']}")
+        ok("order: hand handles on lines, none on the empty last line", p.locator("#ngrid [data-drag]").count() == 6)
+        ok("order: own lock, off while the artikel lock is on", "on" not in (p.get_attribute("#nl_lock", "class") or ""))
+        ndrag(0, 2, True)
+        ok("order unlocked: line 1 below line 3 -> numbers go along", P() == ["2", "3", "1", "4", "5", "6"] and Q() == [2, 3, 1, 4, 5, 6], NL())
+        p.click("#nl_lock")
+        ndrag(5, 0, False)
+        ok("order locked: line 6 to the top -> numbers stay", P() == ["2", "3", "1", "4", "5", "6"] and Q() == [6, 2, 3, 1, 4, 5], NL())
+        p.reload(); p.wait_for_timeout(1100)
+        ok("order: unsaved moves dropped on reload, lock remembered", Q() == [1, 2, 3, 4, 5, 6] and "on" in p.get_attribute("#nl_lock", "class"))
+        # ticked lines together (locked)
+        p.check('#ngrid [data-chk="1"]'); p.check('#ngrid [data-chk="3"]')
+        ndrag(1, 5, True)
+        ok("order locked: ticked lines 2 and 4 to the end together", Q() == [1, 3, 5, 6, 2, 4] and P() == ["1", "2", "3", "4", "5", "6"], NL())
+        p.reload(); p.wait_for_timeout(1100)
+        # filtered to sklop A: B lines don't move and keep their numbers
+        p.select_option("#nl_skf", "a"); p.wait_for_timeout(300)
+        ok("order filtered: 3 lines shown", p.locator("#ngrid [data-drag]").count() == 3)
+        ndrag(4, 0, False)   # A lines are 0,2,4 -> move line 5 (qty 5) above line 1
+        full = NL()
+        ok("order filtered + locked: A lines reorder, A numbers stay in A slots, B lines untouched",
+           [x[1] for x in full] == [5, 2, 1, 4, 3, 6] and [x[0] for x in full] == ["1", "2", "3", "4", "5", "6"], full)
+        p.reload(); p.wait_for_timeout(1100)
+        p.click("#nl_lock")   # unlocked
+        p.select_option("#nl_skf", "a"); p.wait_for_timeout(300)
+        ndrag(4, 0, False)
+        full = NL()
+        ok("order filtered + unlocked: A lines reorder with their numbers, B untouched", [x[:2] for x in full] ==
+           [["5", 5], ["2", 2], ["1", 1], ["4", 4], ["3", 3], ["6", 6]], full)
+        p.reload(); p.wait_for_timeout(1100)
+        # grouped by sklop: inside a group yes, across groups no
+        p.click("#nl_view"); p.wait_for_timeout(300)
+        ndrag(4, 0, False)
+        ok("order grouped: move inside sklop A works", Q() == [5, 2, 1, 4, 3, 6], NL())
+        before = NL()
+        ndrag(1, 0, False)   # B line onto an A line
+        ok("order grouped: moving into another sklop is refused (message)", NL() == before and "znotraj sklopa" in (p.text_content("#toast") or ""))
+        p.click("#nl_view"); p.wait_for_timeout(200)
+        p.reload(); p.wait_for_timeout(1100)
+        # below the empty last line, Alt+arrows, save
+        ndrag(0, 6, True)
+        ok("order: dropped under the empty line goes last", Q() == [2, 3, 4, 5, 6, 1] and p.evaluate("() => Nar.isEmpty(Nar.lines[Nar.lines.length-1])"), NL())
+        p.click('#ngrid tr[data-i="0"] input[data-f="qty"]'); p.keyboard.press("Alt+ArrowUp"); p.wait_for_timeout(150)
+        ok("order: Alt+↑ on the first line does nothing", Q()[0] == 2)
+        p.keyboard.press("Alt+ArrowDown"); p.wait_for_timeout(200)
+        ok("order: Alt+↓ moves the line down, focus follows", Q()[:2] == [3, 2] and p.evaluate("() => document.activeElement.closest('tr').dataset.i") == "1"
+           and p.evaluate("() => document.activeElement.dataset.f") == "qty", NL())
+        want = NL()
+        p.keyboard.press("Control+s"); p.wait_for_timeout(1200)
+        _, n4 = a.get(f"/api/narocila/{N4['id']}")
+        ok("order: moved lines saved in the new order", [[l["pos"], l["qty"], l["sklop"]] for l in n4["lines"]] == want, (want, n4["lines"]))
+        # confirmed order: nothing to drag
+        nav(f"#/narocilo/{N3['id']}")
+        ok("confirmed order: no hand handles and no lock", p.locator("#ngrid [data-drag]").count() == 0 and p.locator("#nl_lock").count() == 0)
+        nav(f"#/artikel/{DST['id']}")
+        ok("artikel lock unaffected by the order lock", "on" in p.get_attribute("#g_lock", "class"))
         p.evaluate("() => document.documentElement.dataset.theme = 'dark'")
         p.hover('#grid [data-drag="1"]')
         p.screenshot(path=str(OUT / "dark.png"), clip={"x": 0, "y": 160, "width": 1150, "height": 330})

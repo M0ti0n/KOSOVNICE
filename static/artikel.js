@@ -287,13 +287,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-const LOCK_SVG = (on) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="${on ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 7.5-1.9"}"/></svg>`;
-// the drag handle: an open hand with an up/down arrow
-const GRIP_SVG = '<svg width="20" height="15" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v18M1 6l3-3 3 3M1 18l3 3 3-3"/><g transform="translate(8 0)"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></g></svg>';
-const POSLOCK_TITLE = (on) => on
-  ? "Pozicije zaklenjene: z ročko premikaš vsebino vrstic, številke 1, 2, 3 … ostanejo na mestu (preštevilčenje). Klik = odkleni."
-  : "Pozicije odklenjene: z ročko premikaš celo vrstico skupaj s številko pozicije. Klik = zakleni številke na mestu.";
-
 // ---------------------------------------------------------------- grid
 function rowHtml(ln, i) {
   const c = calcOfLine(ln), isSub = ln.kind === "sub", ring = !!ln.d_out;
@@ -391,44 +384,14 @@ function moveLines(from, to, focusF) {
   return at;
 }
 function bindDrag(tb) {
-  let from = null;
-  const clear = () => $$("tr.drop-above, tr.drop-below", tb).forEach((t) => t.classList.remove("drop-above", "drop-below"));
-  $$("[data-drag]", tb).forEach((g) => {
-    g.ondragstart = (e) => {
-      const i = Number(g.dataset.drag);
-      from = ED.sel.has(ED.lines[i]) && ED.sel.size > 1 ? ED.lines.map((l, k) => (ED.sel.has(l) ? k : -1)).filter((k) => k >= 0) : [i];
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", "kos-row");
-      const tr = g.closest("tr");
-      if (e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(tr, 20, 14);
-      tr.classList.add("dragging");
-    };
-    g.ondragend = () => { clear(); $$("tr.dragging", tb).forEach((t) => t.classList.remove("dragging")); from = null; };
+  bindRowDrag(tb, {
+    from: (i) => (ED.sel.has(ED.lines[i]) && ED.sel.size > 1 ? ED.lines.map((l, k) => (ED.sel.has(l) ? k : -1)).filter((k) => k >= 0) : [i]),
+    drop: (f, t, below) => {
+      const to = t + (below ? 1 : 0);
+      if (f.length === 1 && (to === f[0] || to === f[0] + 1)) return;   // dropped where it was
+      moveLines(f, to);
+    },
   });
-  const target = (e) => {
-    const tr = e.target.closest && e.target.closest("tr[data-i]");
-    if (!tr) return null;
-    const r = tr.getBoundingClientRect(), below = e.clientY > r.top + r.height / 2;
-    return { tr, to: Number(tr.dataset.i) + (below ? 1 : 0), below };
-  };
-  tb.ondragover = (e) => {
-    if (!from) return;
-    const t = target(e);
-    if (!t) return;
-    e.preventDefault();
-    clear();
-    t.tr.classList.add(t.below ? "drop-below" : "drop-above");
-  };
-  tb.ondragleave = (e) => { if (!tb.contains(e.relatedTarget)) clear(); };
-  tb.ondrop = (e) => {
-    if (!from) return;
-    e.preventDefault();
-    const t = target(e), f = from;
-    clear();
-    from = null;
-    if (!t || (f.length === 1 && (t.to === f[0] || t.to === f[0] + 1))) return;   // dropped where it was
-    moveLines(f, t.to);
-  };
 }
 
 function drawRows(focus) {

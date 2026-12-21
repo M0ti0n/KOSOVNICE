@@ -282,6 +282,11 @@ označene vrstice s kljukico in primeš eno od njih, se premaknejo vse. Ključav
 številkami: **odklenjeno** – vrstica gre skupaj s svojo številko pozicije; **zaklenjeno** (zelena) – številke 1, 2, 3 …
 ostanejo na mestu, premakne se samo vsebina (preštevilčenje). Nastavitev si zapomni brskalnik.
 
+Enako deluje v **naročilu** (ročka na koncu polja Naziv, ključavnica pri Poz. – naročilo ima svojo, neodvisno od
+artikla). Če je seznam filtriran na en sklop, se premikajo samo prikazane postavke, ostale ostanejo na mestu in obdržijo
+številke. V pogledu »Razvrsti po sklopih« se postavke premikajo znotraj svojega sklopa (sklop zamenjaš v stolpcu Sklop).
+Potrjenega naročila ni mogoče preurejati.
+
 **Dopolnjevanje kosovnice:** če artikel že ima vrstice (npr. iz DXF za laser) in nato uvoziš risbo s kosovnico, je privzeto
 »Dopolni po pozicijah«: obstoječe pozicije ostanejo z izračunanimi merami, dodajo se manjkajoče (cevi, profili …), vrsticam brez
 materiala se material dopolni. Če se pozicija ne ujema (npr. v kosovnici PL 5 iz DXF, na risbi PL 8 – napačno ime DXF), ali

@@ -100,10 +100,11 @@ py tools/test/rows_test.py test_screens
   screenshots – **look at them**.
 * `api_test.py` also checks **MCP** (`/mcp`): off by default, admin-only keys, 401/403/405, initialize, the 8
   read-only tools, odd arguments, revoked key and switched off.
-* `rows_test.py` – ~50 checks of **Kopiraj / Prilepi** (between app tabs and browser windows, renumbering,
+* `rows_test.py` – ~70 checks of **Kopiraj / Prilepi** (between app tabs and browser windows, renumbering,
   values saved exactly, sub-assemblies, a sub-assembly into itself, orders with sklopi by name, confirmed orders,
   a filtered order) and **moving rows** (hand handle, position lock on/off, ticked rows together, below the empty
-  row, onto its own place, Alt+↑/↓, saved order after reload, red cells keep their text).
+  row, onto its own place, Alt+↑/↓, saved order after reload, red cells keep their text) – in artikel and order
+  (also an order filtered to one sklop or grouped by sklopi, and a confirmed order).
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed
