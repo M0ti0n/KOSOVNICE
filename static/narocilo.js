@@ -326,6 +326,8 @@ const Nar = {
   moveRows(from, t, below, focusF) {
     const L = Nar.lines, tail = L.length - 1;
     if (Nar.frozen()) return;
+    acClose();
+    leaveCell("#ngrid");
     if (t === tail && Nar.isEmpty(L[tail])) { t = Nar.shown().slice(-1)[0]; below = true; }   // under the empty row = last
     if (t == null || from.includes(t)) return;
     let D = Nar.shown();
@@ -674,7 +676,11 @@ const Nar = {
       if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {   // move the line one place up / down
         e.preventDefault();
         const D = Nar.shown(), p = D.indexOf(k), n = D[p + (e.key === "ArrowUp" ? -1 : 1)];
-        if (p >= 0 && n != null) Nar.moveRows([k], n, e.key === "ArrowDown", f);
+        if (p < 0 || n == null) return;
+        acClose();
+        const l = Nar.lines[k], v = inp.value.trim();   // a drawing number typed but not chosen is kept (as when leaving the cell)
+        if (f === "drawing_no" && v !== l.drawing_no) { Object.assign(l, { drawing_no: v, artikel_id: null, state: "" }); if (!l.pos) l.pos = Nar.nextPos(); Nar.setDirty(); }
+        Nar.moveRows([k], n, e.key === "ArrowDown", f);
         return;
       }
       // Tab from the last cell goes to the next row, not over to the right panel

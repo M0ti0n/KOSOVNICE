@@ -377,6 +377,21 @@ function pasteRows() {
 }
 // drag by the hand handle (or Alt+↑/↓): the row – or all ticked rows, when the dragged one is ticked – goes to the new place
 function moveLines(from, to, focusF) {
+  // a material name typed (list open, nothing chosen) in another row when the drag started: recognise it first, as
+  // when leaving the cell, then move the same rows
+  const pend = AC.input && AC.input.isConnected && AC.input.dataset.f === "naziv" && AC.input.closest("#grid tr[data-i]");
+  if (pend) {
+    const k = Number(pend.dataset.i), ln = ED.lines[k];
+    if (ln && AC.input.value.trim() !== labelOf(ln).trim()) {
+      const objs = from.map((i) => ED.lines[i]), toObj = ED.lines[to];
+      acClose();
+      resolveTyped(k).then(() => moveLines(objs.map((o) => ED.lines.indexOf(o)).filter((i) => i >= 0),
+        toObj ? ED.lines.indexOf(toObj) : ED.lines.length, focusF));
+      return;
+    }
+  }
+  acClose();
+  leaveCell("#grid");
   const at = moveRows(ED.lines, from, to, posLocked(), isEmptyLine(ED.lines[ED.lines.length - 1]));
   dirty();
   drawRows([at, focusF || "naziv"]);
@@ -387,6 +402,7 @@ function bindDrag(tb) {
   bindRowDrag(tb, {
     from: (i) => (ED.sel.has(ED.lines[i]) && ED.sel.size > 1 ? ED.lines.map((l, k) => (ED.sel.has(l) ? k : -1)).filter((k) => k >= 0) : [i]),
     drop: (f, t, below) => {
+      if (f.length > 1 && f.includes(t)) return;   // ticked rows dropped onto one of themselves
       const to = t + (below ? 1 : 0);
       if (f.length === 1 && (to === f[0] || to === f[0] + 1)) return;   // dropped where it was
       moveLines(f, to);
@@ -599,7 +615,11 @@ function cellKey(e, inp) {
     e.preventDefault();
     const last = isEmptyLine(ED.lines[ED.lines.length - 1]) ? ED.lines.length - 2 : ED.lines.length - 1;
     if (k > last || (e.key === "ArrowUp" ? k === 0 : k === last)) return;
-    moveLines([k], e.key === "ArrowUp" ? k - 1 : k + 2, f);
+    const up = e.key === "ArrowUp", ln = ED.lines[k];
+    acClose();
+    // a name typed but not yet chosen is recognised first (as when leaving the cell), then the row moves
+    const go = () => { const at = ED.lines.indexOf(ln); if (at >= 0) moveLines([at], up ? at - 1 : at + 2, f); };
+    if (f === "naziv" && inp.value.trim() !== labelOf(ln).trim()) resolveTyped(k).then(go); else go();
     return;
   }
   if (e.altKey || ctrl) return;

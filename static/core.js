@@ -541,11 +541,20 @@ function wholeSheetGross(ln, m, grossPiece, netPiece = 0) {
 // ------------------------------------------------------------ autocomplete
 const AC = { input: null, items: [], sel: 0, seq: 0, opts: null, timer: null };
 function hideAC() { const a = $("#ac"); if (a) a.hidden = true; AC.items = []; AC.input = null; }
+// before rows are moved or redrawn: no list left open over the old row and no search still on its way
+function acClose() { clearTimeout(AC.timer); AC.seq++; hideAC(); }
+// before a grid is redrawn with its rows in a new order: let the cell being edited finish (its blur/change handlers
+// still see the old row numbers), so nothing typed lands on the wrong row
+function leaveCell(grid) {
+  const a = document.activeElement;
+  if (a && a.closest && a.closest(grid)) a.blur();
+}
 function acAttach(input, opts) {
   input.setAttribute("autocomplete", "off");
   input.addEventListener("input", () => acQuery(input, opts));
   input.addEventListener("keydown", (e) => {
     if ($("#ac").hidden || AC.input !== input) return;
+    if (e.altKey) return;   // Alt+↑/↓ moves the row (the grid closes the list and keeps what was typed)
     if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); acMove(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); acMove(-1); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); hideAC(); opts.onCancel && opts.onCancel("esc"); }
