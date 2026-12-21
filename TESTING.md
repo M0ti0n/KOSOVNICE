@@ -83,6 +83,7 @@ Run them from the app folder:
 py tools/test/api_test.py --samples <folder with sample files>
 py tools/test/api_test.py --no-signin
 py tools/test/ui_test.py --shots test_screens
+py tools/test/rows_test.py test_screens
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -97,6 +98,10 @@ py tools/test/ui_test.py --shots test_screens
   a non-admin user, sign-out, dark theme, invalid grid cells (`1.250`, broken formula, `x` pieces), an ended
   session on the home screen and sign-in with the server down. Fails on any JS error or 5xx. Saves 18
   screenshots – **look at them**.
+* `rows_test.py` – ~50 checks of **Kopiraj / Prilepi** (between app tabs and browser windows, renumbering,
+  values saved exactly, sub-assemblies, a sub-assembly into itself, orders with sklopi by name, confirmed orders,
+  a filtered order) and **moving rows** (hand handle, position lock on/off, ticked rows together, below the empty
+  row, onto its own place, Alt+↑/↓, saved order after reload, red cells keep their text).
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

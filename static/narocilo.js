@@ -545,9 +545,12 @@ const Nar = {
     Nar.ensureTail();
     const L = Nar.lines, at = L.length && Nar.isEmpty(L[L.length - 1]) ? L.length - 1 : L.length;
     L.splice(at, 0, ...rows);
+    // a list filtered to one sklop would hide pasted rows of another sklop: show all
+    const hidden = Nar.skFilter && rows.some((r) => (r.sklop || "-") !== Nar.skFilter);
+    if (hidden) Nar.skFilter = "";
     Nar.setDirty();
     Nar.render();
-    toast(`Prilepljeno: ${nn(rows.length, "postavk")} (poz. ${rows[0].pos}–${rows[rows.length - 1].pos}).`);
+    toast(`Prilepljeno: ${nn(rows.length, "postavk")} (poz. ${rows[0].pos}–${rows[rows.length - 1].pos})${hidden ? " – prikazani so vsi sklopi" : ""}.`);
   },
   selChanged() {
     const n = Nar.sel.size, del = $("#nl_del"), all = $("#nl_all");
