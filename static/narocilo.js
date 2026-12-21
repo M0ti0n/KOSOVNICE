@@ -153,14 +153,16 @@ const Nar = {
           <h2>Postavke</h2><span class="small muted">${nn(real.length, "artiklov")}</span>
           ${Nar.skToolbar()}
           <span class="sp"></span>
-          ${fr ? "" : `<button class="btn sm" id="nl_add">+ postavka</button>
+          <button class="btn sm" id="nl_copy" disabled title="kopiraj postavke, označene s kljukico – prilepiš jih v to ali drugo naročilo">Kopiraj</button>
+          ${fr ? "" : `<button class="btn sm" id="nl_paste" disabled>Prilepi</button>
+          <button class="btn sm" id="nl_add">+ postavka</button>
           <button class="btn sm danger" id="nl_del" disabled title="izbriši postavke, označene s kljukico (Ctrl+Del)">Izbriši postavke</button>
           <button class="btn sm" id="nl_print" disabled title="natisni risbe označenih postavk (Inventor A4/A3 – Nastavitve → Tiskanje → Risbe)">Tiskaj risbe</button>
           ${Importer.html("n_imp", "narocilo", `<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" data-opt="link_existing" checked> Pri stari KOSOVNICI: obstoječe risbe samo poveži (ne prepiši)</label>`)}`}
         </div>
         <div class="gridwrap">
           <table class="g" id="ngrid">
-            <thead><tr><th style="width:24px">${fr ? "" : `<input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane">`}</th><th style="width:8px"></th><th style="width:52px">Poz.</th><th style="width:200px">Številka risbe</th><th>Naziv</th>
+            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px">Poz.</th><th style="width:200px">Številka risbe</th><th>Naziv</th>
               <th style="width:140px">Sklop</th><th style="width:86px">Artikel</th><th style="width:70px" class="num">Kos</th><th style="width:130px">Stanje</th></tr></thead>
             <tbody></tbody>
           </table>
@@ -195,6 +197,8 @@ const Nar = {
     };
     if ($("#nl_view")) $("#nl_view").onclick = () => { Nar.view = Nar.view === "sklop" ? "" : "sklop"; lsSet("kos_nar_view", Nar.view); Nar.render(); };
     if ($("#nl_del")) $("#nl_del").onclick = () => Nar.delSelected();
+    if ($("#nl_copy")) $("#nl_copy").onclick = () => Nar.copyRows();
+    if ($("#nl_paste")) $("#nl_paste").onclick = () => Nar.pasteRows();
     if ($("#nl_print")) $("#nl_print").onclick = () => Nar.printDrawings(Nar.lines.filter((l) => Nar.sel.has(l)), `${Nar.sel.size} izbranih postavk`);
     if ($("#nl_all")) $("#nl_all").onchange = (e) => {
       $$("#ngrid [data-chk]").forEach((c) => {
@@ -485,7 +489,7 @@ const Nar = {
   rowHtml(l, i) {
     const fr = Nar.frozen();
     return `<tr data-i="${i}" class="${l.state === "nov" || l.state === "manjka" ? "bad" : l.state === "preveri" || l.changed_after ? "flag" : ""}">
-      <td>${fr ? "" : `<input type="checkbox" class="rowchk" data-chk="${i}" ${Nar.sel.has(l) ? "checked" : ""} tabindex="-1" aria-label="Izberi postavko">`}</td>
+      <td>${fr && Nar.isEmpty(l) ? "" : `<input type="checkbox" class="rowchk" data-chk="${i}" ${Nar.sel.has(l) ? "checked" : ""} tabindex="-1" aria-label="Izberi postavko">`}</td>
       <td class="stripe"><span style="background:${Nar.skColor(l) || (l.artikel_id ? "var(--navy-2)" : "transparent")}"></span></td>
       <td><input class="c" data-f="pos" value="${esc(l.pos)}" ${fr ? "disabled" : ""}></td>
       <td><input class="c nm mono" data-f="drawing_no" value="${esc(l.drawing_no)}" ${fr ? "disabled" : ""} placeholder="risba ali artikel"></td>
@@ -521,8 +525,36 @@ const Nar = {
       Nar.selChanged();
     }));
   },
+  // ---- copy / paste of order lines (also into another order, in another tab)
+  copyRows() {
+    const rows = Nar.lines.filter((l) => Nar.sel.has(l) && !Nar.isEmpty(l));
+    if (!rows.length) return;
+    RowClip.put("narocilo", Nar.n.number || "novega naročila", rows.map((l) => ({
+      pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty,
+      note: l.note, state: l.state === "potrjeno" ? "ok" : l.state, net: l.net, sklop_name: (Nar.skById(l.sklop) || {}).name || "" })));
+    toast(`Kopirano: ${nn(rows.length, "postavk")} – v tem ali drugem naročilu klikni Prilepi.`);
+  },
+  pasteRows() {
+    const clip = RowClip.get("narocilo");
+    if (!clip || Nar.frozen()) return;
+    const rows = RowClip.renumber(JSON.parse(JSON.stringify(clip.rows)), Nar.lines.map((l) => l.pos)).map((r) => {
+      const k = r.sklop_name ? Nar.skAdd(r.sklop_name, Nar.n) : null;   // the same sklop by name; made if this order has none
+      delete r.sklop_name;
+      return Object.assign(Nar.empty(), r, { sklop: k ? k.id : "" });
+    });
+    Nar.ensureTail();
+    const L = Nar.lines, at = L.length && Nar.isEmpty(L[L.length - 1]) ? L.length - 1 : L.length;
+    L.splice(at, 0, ...rows);
+    Nar.setDirty();
+    Nar.render();
+    toast(`Prilepljeno: ${nn(rows.length, "postavk")} (poz. ${rows[0].pos}–${rows[rows.length - 1].pos}).`);
+  },
   selChanged() {
     const n = Nar.sel.size, del = $("#nl_del"), all = $("#nl_all");
+    const cp = $("#nl_copy"), ps = $("#nl_paste"), clip = RowClip.get("narocilo");
+    if (cp) { cp.disabled = !n; cp.textContent = `Kopiraj${n ? ` (${n})` : ""}`; }
+    if (ps) { ps.disabled = !clip; ps.textContent = `Prilepi${clip ? ` (${clip.rows.length})` : ""}`;
+      ps.title = clip ? `prilepi na konec ${nn(clip.rows.length, "postavk")} iz naročila ${clip.from}` : "najprej označi postavke in klikni Kopiraj (lahko v drugem naročilu)"; }
     if (del) { del.disabled = !n; del.textContent = `Izbriši postavke${n ? ` (${n})` : ""}`; }
     const pr = $("#nl_print");
     if (pr) { pr.disabled = !n; pr.textContent = `Tiskaj risbe${n ? ` (${n})` : ""}`; }

@@ -59,6 +59,55 @@ function whoInfo(o, long = false) {
 }
 function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
+
+// ---------------------------------------------------------------- row clipboard
+// "Kopiraj" in one artikel (or order) and "Prilepi" in another: the rows wait in the browser's storage, so
+// they can be pasted in another tab of Kosovnice too (also in another browser window on the same PC)
+const RowClip = {
+  put(kind, from, rows) {
+    lsSet("kos_clip", JSON.stringify({ kind, from, rows, at: Date.now() }));
+    RowClip.changed();
+  },
+  get(kind) {
+    try {
+      const c = JSON.parse(lsGet("kos_clip", "null"));
+      return c && c.kind === kind && Array.isArray(c.rows) && c.rows.length ? c : null;
+    } catch { return null; }
+  },
+  // the pasted rows get the next free positions after what is there; "2a"/"2b" stay a pair (→ "16a"/"16b")
+  renumber(rows, existing) {
+    let next = Math.max(0, ...existing.map((p) => parseInt(p, 10)).filter((x) => !isNaN(x))) + 1;
+    const map = new Map();
+    rows.forEach((r) => {
+      const m = String(r.pos || "").trim().match(/^(\d+)(.*)$/);
+      const base = m ? m[1] : "#" + Math.random(), rest = m ? m[2] : "";
+      if (!map.has(base)) map.set(base, next++);
+      r.pos = map.get(base) + rest;
+    });
+    return rows;
+  },
+  changed() {
+    if (typeof selChanged === "function" && $("#grid")) selChanged();
+    if (typeof Nar !== "undefined" && $("#ngrid")) Nar.selChanged();
+  },
+};
+window.addEventListener("storage", (e) => { if (e.key === "kos_clip") RowClip.changed(); });
+
+// a row's place in a list moves from one index to another: either the whole row with its position number
+// (posLocked false) or only its content, while the numbers 1, 2, 3 … stay where they are (posLocked true)
+// lines: the list (changed in place) · from: indexes of the rows that move (in order) · to: index to put them before
+function moveRows(lines, from, to, posLocked, keepLast) {
+  const end = keepLast ? lines.length - 1 : lines.length;   // the empty row at the bottom stays at the bottom
+  const pos = lines.slice(0, end).map((l) => l.pos);
+  const moving = from.map((i) => lines[i]);
+  const before = from.filter((i) => i < to).length;
+  for (let k = from.length - 1; k >= 0; k--) lines.splice(from[k], 1);
+  const at = Math.max(0, Math.min(to - before, end - from.length));
+  lines.splice(at, 0, ...moving);
+  if (posLocked) pos.forEach((p, k) => (lines[k].pos = p));
+  return at;
+}
+const posLocked = () => lsGet("kos_poslock", "0") === "1";
 // ------------------------------------------------------------ personal preferences (this computer only)
 const PREFS = {
   get() {

@@ -246,6 +246,16 @@ artikel je »preveri« in je pod Opozorila, dokler jih ne izpolniš. Uvoz risbe 
 **Brisanje vrstic** (artikel in naročilo): označi vrstice s kljukico na levi (glava stolpca = vse) in klikni **Izbriši vrstice**
 nad tabelo (ali Ctrl+Del). Brez izbire je gumb neaktiven.
 
+**Kopiranje vrstic** (artikel in naročilo): označi vrstice s kljukico in klikni **Kopiraj**, nato v istem ali drugem artiklu
+(naročilu) klikni **Prilepi** – vrstice se dodajo na konec in dobijo naslednje proste pozicije (par 3/3a ostane par, npr.
+16/16a). Deluje med zavihki Kosovnic in tudi v drugem oknu brskalnika na istem računalniku. Pri naročilu gre sklop zraven
+po imenu (če ga v naročilu ni, se ustvari). Iz potrjenega naročila lahko kopiraš, prilepiš pa ne.
+
+**Premikanje vrstic** (artikel): primi ročko **⋮⋮** na koncu polja Naziv in vrstico povleci gor ali dol (ali Alt+↑/↓). Če so
+označene vrstice s kljukico in primeš eno od njih, se premaknejo vse. Ključavnica pri **Poz.** določa, kaj se zgodi s
+številkami: **odklenjeno** – vrstica gre skupaj s svojo številko pozicije; **zaklenjeno** (zelena) – številke 1, 2, 3 …
+ostanejo na mestu, premakne se samo vsebina (preštevilčenje). Nastavitev si zapomni brskalnik.
+
 **Dopolnjevanje kosovnice:** če artikel že ima vrstice (npr. iz DXF za laser) in nato uvoziš risbo s kosovnico, je privzeto
 »Dopolni po pozicijah«: obstoječe pozicije ostanejo z izračunanimi merami, dodajo se manjkajoče (cevi, profili …), vrsticam brez
 materiala se material dopolni. Če se pozicija ne ujema (npr. v kosovnici PL 5 iz DXF, na risbi PL 8 – napačno ime DXF), ali

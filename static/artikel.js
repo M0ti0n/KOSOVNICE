@@ -209,6 +209,8 @@ function renderArtikel() {
         <span class="sp"></span>
         <button class="btn sm" id="g_add">+ vrstica</button>
         <button class="btn sm danger" id="g_del" ${ED.sel.size ? "" : "disabled"} title="izbriši vrstice, označene s kljukico (Ctrl+Del)">Izbriši vrstice${ED.sel.size ? ` (${ED.sel.size})` : ""}</button>
+        <button class="btn sm" id="g_copy" disabled title="kopiraj vrstice, označene s kljukico – prilepiš jih v ta ali drug artikel">Kopiraj</button>
+        <button class="btn sm" id="g_paste" disabled>Prilepi</button>
         <button class="btn sm" id="g_fromsel" ${ED.sel.size && a.id ? "" : "hidden"}>Nov artikel iz izbranih pozicij (${ED.sel.size})</button>
         <button class="btn sm" id="g_ident" aria-pressed="${identOn}">IDENT: ${identOn ? "prikazan" : "skrit"}</button>
         ${Importer.html("a_imp", "artikel", `
@@ -223,7 +225,7 @@ function renderArtikel() {
         <table class="g" id="grid">
           <thead><tr>
             <th style="width:24px"><input type="checkbox" id="g_all" class="rowchk" tabindex="-1" aria-label="Izberi vse vrstice" title="izberi vse"></th><th style="width:8px"></th>
-            <th style="width:46px">Poz.</th><th>Naziv / risba</th><th style="width:76px">Mat.</th><th class="c-ident" style="width:62px">IDENT</th>
+            <th style="width:46px;white-space:nowrap">Poz.<button class="poslock ${posLocked() ? "on" : ""}" id="g_lock" tabindex="-1" aria-pressed="${posLocked()}" title="${POSLOCK_TITLE(posLocked())}">${LOCK_SVG(posLocked())}</button></th><th>Naziv / risba</th><th style="width:76px">Mat.</th><th class="c-ident" style="width:62px">IDENT</th>
             <th style="width:56px" class="num">Kos</th><th style="width:84px" class="num" title="Dolžina · rondela: D380 · obroč (rondela z luknjo): D320/D100">Dolž. / ØD</th>
             <th style="width:72px" class="num" title="Širina; pri rondeli notranji premer d">Šir. / d</th>
             <th style="width:96px" class="num" title="A: mm od dolžine · B: mm² od površine · formula npr. =(600x25)+(600*850)">Korekcija</th>
@@ -235,7 +237,7 @@ function renderArtikel() {
       <div class="pfoot">
         <span class="tot">Masa kosa: neto <b id="t_net"></b> kg · bruto <b id="t_gross"></b> kg</span>
         <span style="flex:1"></span>
-        <span class="keys">Enter naprej · ↑↓←→ med celicami (kot v Excelu; F2 ali klik = popravljanje besedila) · Esc razveljavi celico · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Ctrl+S shrani</span>
+        <span class="keys">Enter naprej · ↑↓←→ med celicami (kot v Excelu; F2 ali klik = popravljanje besedila) · Esc razveljavi celico · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Alt+↑↓ ali ⋮⋮ premakni vrstico · Ctrl+S shrani</span>
       </div>
     </section>
     <aside class="pane-r" aria-label="Orodja artikla">
@@ -261,6 +263,11 @@ function renderArtikel() {
   $("#g_add").onclick = () => { ensureTail(); drawRows([ED.lines.length - 1, "naziv"]); };   // the empty bottom row
   $("#g_ident").onclick = () => { lsSet("kos_ident", identOn ? "0" : "1"); renderArtikel(); };
   $("#g_fromsel").onclick = fromPositions;
+  $("#g_copy").onclick = copyRows;
+  $("#g_paste").onclick = pasteRows;
+  $("#g_lock").onclick = () => { lsSet("kos_poslock", posLocked() ? "0" : "1"); const b = $("#g_lock"), on = posLocked();
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = POSLOCK_TITLE(on); b.innerHTML = LOCK_SVG(on); drawRows();
+    toast(on ? "Pozicije zaklenjene – premik vrstice zamenja samo vsebino, številke ostanejo." : "Pozicije odklenjene – vrstica se premakne skupaj s številko."); };
   $("#g_del").onclick = delSelected;
   $("#g_all").onchange = (e) => {
     ED.sel = new Set(e.target.checked ? ED.lines.filter((l) => !isEmptyLine(l)) : []);
@@ -279,6 +286,11 @@ document.addEventListener("keydown", (e) => {
     else if ($("#n_save")) { e.preventDefault(); Nar.save(); }
   }
 });
+
+const LOCK_SVG = (on) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="${on ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 7.5-1.9"}"/></svg>`;
+const POSLOCK_TITLE = (on) => on
+  ? "Pozicije zaklenjene: z ročko ⋮⋮ premikaš vsebino vrstic, številke 1, 2, 3 … ostanejo na mestu (preštevilčenje). Klik = odkleni."
+  : "Pozicije odklenjene: z ročko ⋮⋮ premikaš celo vrstico skupaj s številko pozicije. Klik = zakleni številke na mestu.";
 
 // ---------------------------------------------------------------- grid
 function rowHtml(ln, i) {
@@ -302,7 +314,7 @@ function rowHtml(ln, i) {
     <td><input type="checkbox" class="rowchk" data-chk="${i}" ${ED.sel.has(ln) ? "checked" : ""} tabindex="-1" aria-label="Izberi vrstico"></td>
     <td class="stripe"><span style="background:${color || "transparent"}"></span></td>
     <td><input class="c" data-f="pos" value="${esc(ln.pos)}"></td>
-    <td><div style="display:flex;align-items:center"><input class="c nm" data-f="naziv" value="${esc(label)}" placeholder="Išči: pl 5, ipe 180, cev p 80x40… ali risbo">${tag}</div></td>
+    <td><div style="display:flex;align-items:center"><input class="c nm" data-f="naziv" value="${esc(label)}" placeholder="Išči: pl 5, ipe 180, cev p 80x40… ali risbo">${tag}${i === ED.lines.length - 1 && isEmptyLine(ln) ? "" : `<span class="grip" draggable="true" data-drag="${i}" title="Povleci gor ali dol (Alt+↑/↓) · ${posLocked() ? "številke pozicij ostanejo na mestu" : "vrstica gre skupaj s številko pozicije"}">⋮⋮</span>`}</div></td>
     <td><input class="c" data-f="mat" value="${esc(matTxt)}" style="${matSt}" ${isSub ? "disabled" : ""}></td>
     <td class="c-ident"><span class="ident">${isSub ? esc((ln.child || {}).artikel_no || "") : m ? (m.ident ? esc(m.ident) : '<span class="badge warn">ni IDENT</span>') : ""}</span></td>
     <td><input class="c n${cellErr(ln, "qty")}" data-f="qty" value="${esc(cellVal(ln, "qty", fmtIn(ln.qty)))}"></td>
@@ -327,6 +339,10 @@ function selChanged() {
   const n = ED.sel.size, btn = $("#g_fromsel"), del = $("#g_del"), all = $("#g_all");
   if (btn) { btn.hidden = !(n && ED.a.id); btn.textContent = `Nov artikel iz izbranih pozicij (${n})`; }
   if (del) { del.disabled = !n; del.textContent = `Izbriši vrstice${n ? ` (${n})` : ""}`; }
+  const cp = $("#g_copy"), ps = $("#g_paste"), clip = RowClip.get("artikel");
+  if (cp) { cp.disabled = !n; cp.textContent = `Kopiraj${n ? ` (${n})` : ""}`; }
+  if (ps) { ps.disabled = !clip; ps.textContent = `Prilepi${clip ? ` (${clip.rows.length})` : ""}`;
+    ps.title = clip ? `prilepi na konec kosovnice ${nn(clip.rows.length, "vrstic")} iz ${clip.from}` : "najprej označi vrstice in klikni Kopiraj (lahko v drugem artiklu)"; }
   const rows = ED.lines.filter((l) => !isEmptyLine(l)).length;
   if (all) { all.checked = !!n && n >= rows; all.indeterminate = !!n && n < rows; }
 }
@@ -339,6 +355,80 @@ function delSelected() {
   dirty();
   drawRows([Math.min(first, ED.lines.length - 1), "naziv"]);
 }
+// ---------------------------------------------------------------- copy / paste / move rows
+function copyRows() {
+  const rows = ED.lines.filter((l) => ED.sel.has(l) && !isEmptyLine(l));
+  if (!rows.length) return;
+  const from = [ED.a.drawing_no, ED.a.drawing_name].filter(Boolean).join(" ") || "novega artikla";
+  RowClip.put("artikel", from, JSON.parse(JSON.stringify(rows)).map((l) => { delete l.id; return l; }));
+  toast(`Kopirano: ${nn(rows.length, "vrstic")} – v tem ali drugem artiklu klikni Prilepi.`);
+}
+function pasteRows() {
+  const clip = RowClip.get("artikel");
+  if (!clip) return;
+  let rows = JSON.parse(JSON.stringify(clip.rows));
+  const self = rows.filter((l) => l.kind === "sub" && l.child && ED.a.id && l.child.id === ED.a.id);
+  rows = rows.filter((l) => !self.includes(l));
+  if (self.length) toast("Vrstica s tem artiklom samim je izpuščena – artikel ne more vsebovati sebe.", true);
+  if (!rows.length) return;
+  RowClip.renumber(rows, ED.lines.map((l) => l.pos));
+  ensureTail();
+  const at = ED.lines.length - 1;            // before the empty row at the bottom
+  ED.lines.splice(at, 0, ...rows);
+  dirty();
+  drawRows([at, "naziv"]);
+  updateTotals();
+  toast(`Prilepljeno: ${nn(rows.length, "vrstic")} (pozicije ${rows[0].pos}–${rows[rows.length - 1].pos}).`);
+}
+// drag by ⋮⋮ (or Alt+↑/↓): the row – or all ticked rows, when the dragged one is ticked – goes to the new place
+function moveLines(from, to, focusF) {
+  const at = moveRows(ED.lines, from, to, posLocked(), isEmptyLine(ED.lines[ED.lines.length - 1]));
+  dirty();
+  drawRows([at, focusF || "naziv"]);
+  updateTotals();
+  return at;
+}
+function bindDrag(tb) {
+  let from = null;
+  const clear = () => $$("tr.drop-above, tr.drop-below", tb).forEach((t) => t.classList.remove("drop-above", "drop-below"));
+  $$("[data-drag]", tb).forEach((g) => {
+    g.ondragstart = (e) => {
+      const i = Number(g.dataset.drag);
+      from = ED.sel.has(ED.lines[i]) && ED.sel.size > 1 ? ED.lines.map((l, k) => (ED.sel.has(l) ? k : -1)).filter((k) => k >= 0) : [i];
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", "kos-row");
+      const tr = g.closest("tr");
+      if (e.dataTransfer.setDragImage) e.dataTransfer.setDragImage(tr, 20, 14);
+      tr.classList.add("dragging");
+    };
+    g.ondragend = () => { clear(); $$("tr.dragging", tb).forEach((t) => t.classList.remove("dragging")); from = null; };
+  });
+  const target = (e) => {
+    const tr = e.target.closest && e.target.closest("tr[data-i]");
+    if (!tr) return null;
+    const r = tr.getBoundingClientRect(), below = e.clientY > r.top + r.height / 2;
+    return { tr, to: Number(tr.dataset.i) + (below ? 1 : 0), below };
+  };
+  tb.ondragover = (e) => {
+    if (!from) return;
+    const t = target(e);
+    if (!t) return;
+    e.preventDefault();
+    clear();
+    t.tr.classList.add(t.below ? "drop-below" : "drop-above");
+  };
+  tb.ondragleave = (e) => { if (!tb.contains(e.relatedTarget)) clear(); };
+  tb.ondrop = (e) => {
+    if (!from) return;
+    e.preventDefault();
+    const t = target(e), f = from;
+    clear();
+    from = null;
+    if (!t || (f.length === 1 && (t.to === f[0] || t.to === f[0] + 1))) return;   // dropped where it was
+    moveLines(f, t.to);
+  };
+}
+
 function drawRows(focus) {
   ensureTail();
   const tb = $("#grid tbody");
@@ -346,6 +436,7 @@ function drawRows(focus) {
   tb.innerHTML = ED.lines.map(rowHtml).join("");
   $$("input.c", tb).forEach(bindCell);
   bindRowButtons(tb);
+  bindDrag(tb);
   selChanged();
   $$("[data-fix]", tb).forEach((b) => (b.onclick = () => {
     const i = Number(b.dataset.fix), inp = $(`tr[data-i="${i}"] input[data-f="naziv"]`);
@@ -537,6 +628,13 @@ function cellKey(e, inp) {
     e.preventDefault();
     growTail(k);
     if (k + 1 < ED.lines.length) focusCell(k + 1, "naziv");
+    return;
+  }
+  if (e.altKey && !ctrl && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    e.preventDefault();
+    const last = isEmptyLine(ED.lines[ED.lines.length - 1]) ? ED.lines.length - 2 : ED.lines.length - 1;
+    if (k > last || (e.key === "ArrowUp" ? k === 0 : k === last)) return;
+    moveLines([k], e.key === "ArrowUp" ? k - 1 : k + 2, f);
     return;
   }
   if (e.altKey || ctrl) return;
