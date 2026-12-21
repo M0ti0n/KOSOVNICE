@@ -121,7 +121,7 @@ function printShop(rep, n, src) {
 function printUse(rep, n) {
   const d = kgDec(), C = pcols(), buy = C.has("buy") && rep.materials.some(purchaseRound);
   const cols = [["Naziv", null], C.has("mat") && ["Mat.", "mat"], C.has("ident") && ["IDENT", "ident"], C.has("net") && ["Neto kg", "net", 1],
-    C.has("gross") && ["Bruto kg", "gross", 1], C.has("qty") && ["Za nabavo", "qty", 1], buy && ["Kupiti", "buy", 1], C.has("stock") && ["Zaloga", "stock", 1]].filter(Boolean);
+    C.has("gross") && ["Bruto kg", "gross", 1], C.has("qty") && ["Za nabavo", "qty", 1], buy && ["Kupiti", "buy", 1], C.has("stock") && [rep.stock && rep.stock.subtract_other ? "Prosto" : "Zaloga", "stock", 1]].filter(Boolean);
   const cell = (m, k) => {
     const mm = { ...m, gross_qty: m.gross_qty * n };
     switch (k) {
@@ -131,7 +131,8 @@ function printUse(rep, n) {
       case "gross": return fmt(m.gross * n, d);
       case "qty": return `<b>${fmt(m.gross_qty * n, m.unit === "m²" ? 3 : 2)} ${m.unit}</b>`;
       case "buy": return esc(purchaseRound(mm));
-      case "stock": return m.stock != null ? fmt(m.stock, 2) : "";
+      case "stock": { const v = rep.stock && rep.stock.subtract_other && m.stock_free != null ? m.stock_free : m.stock;
+        return v != null ? fmt(v, m.unit === "kos" ? 0 : m.unit === "m²" ? 3 : 2) : ""; }
     }
     return "";
   };

@@ -243,6 +243,8 @@ class Repo:
         logo = new["print"].get("logo") or ""
         if logo and (not logo.startswith("data:image/") or len(logo) > 1_500_000):
             raise AppError("Logotip mora biti slika (PNG/JPG/SVG), največ ~1 MB.")
+        from .stock import clean_settings   # (here: kos.stock imports this module)
+        new["stock"] = clean_settings(new.get("stock"))
         dr = new["drawings"] if isinstance(new.get("drawings"), dict) else dict(COMPANY_DEFAULT["drawings"])
         new["drawings"] = {"root": clean_text(dr.get("root"), 400),
                            **{k: bool(dr.get(k, COMPANY_DEFAULT["drawings"][k])) for k in ("inventor_only", "a4", "a3", "other", "subs", "mirror")},

@@ -207,7 +207,21 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
     prepoznati, ostane oranžna »preveri« namesto tiho navadno jeklo.
 * **Ključavnica:** Izračun, Posebna pravila ter masa, izračun in izmet obstoječih materialov so zaklenjeni. Odklene jih namerno dejanje
   (preprost seštevek + Potrdi), ker vplivajo na vse kosovnice. Dodajanje novih materialov ostane prosto.
-* **Zaloga SAOP**: pripravljeno za kasneje.
+* **Zaloga SAOP** (skrbnik): Kosovnice preberejo zalogo iz datoteke, ki jo SAOP redno izvaža (CSV ali Excel), in jo
+  pokažejo v Poraba materiala (stolpec **Zaloga**, v enoti materiala: m, m² ali kos; rdeče, če je manj, kot je treba –
+  namig pove, koliko manjka in kaj je v datoteki). V SAOP Kosovnice ne pišejo.
+  1. **Datoteka ali mapa:** pot, kot jo vidi strežnik (npr. `\\streznik\SAOP\zaloga.csv`). Pri mapi se uporabi
+     najnovejša datoteka, ki ustreza imenu (npr. `zaloga*.csv`). Račun, pod katerim tečejo Kosovnice, mora imeti dostop.
+  2. **Preberi glavo datoteke** pokaže prvih nekaj vrstic in sam izbere stolpce po imenih (Šifra, Zaloga, EM, Skladišče …).
+     Preveri jih; obvezna sta **IDENT** in **Količina**. Ločilo, kodiranje in vrstico z naslovi najde sam.
+  3. **Enote:** katera imena v datoteki pomenijo kg, m, m², kos. Zaloga v kg se pretvori v m / m² / kos z maso materiala.
+  4. **Skladišča:** označi, katera štejejo (nič označeno = vsa).
+  5. **Shrani skupne nastavitve**, nato **Preberi zalogo zdaj**. Okvir na vrhu pokaže, iz katere datoteke je zaloga, koliko
+     šifer je prebranih in najdenih v bazi materialov, katerih šifer ni v bazi, neznane enote in napake.
+  Strežnik datoteko pregleda na **Preveri vsakih** N minut in jo prebere, ko se spremeni (datoteke, ki se še piše, počaka).
+  Pokvarjena ali prazna datoteka ne izbriše zaloge – ostane zadnja dobra, z opozorilom. Če je datoteka starejša od
+  nastavljene meje, je v glavi stolpca oznaka **stara**. **Odštej potrebe drugih potrjenih naročil** (potrjenih v zadnjih
+  N dneh) stolpec preimenuje v **Prosto**: zaloga minus bruto potrebe drugih potrjenih naročil (namig jih našteje).
 * **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), profili uvoza, varnostna kopija.
 
 ### Premikanje po kosovnici s tipkovnico (kot v Excelu)
@@ -323,7 +337,7 @@ py -3 tools\bulk_import.py "\\STREŽNIK\Kosovnice" --write    (uvoz)
 
 * Izvoz kosovnice v SAOP (XML). Potrebujemo vzorčno XML datoteko iz SAOP.
 * AI: predlogi pri uvozu (vrstice »preveri« / »ni v bazi«), ki jih potrdi uporabnik.
-* Pregled zaloge iz SAOP (okvirno) in seznam »za naročit«.
+* Seznam »za naročit« iz zaloge SAOP (vsa odprta naročila skupaj).
 * Predogled DWG/DXF risbe v zavihku Risba.
 * Uvoz STEP.
 

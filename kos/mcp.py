@@ -98,7 +98,8 @@ TOOLS = [
     {"name": "material_usage",
      "title": "Material usage (what to buy)",
      "description": "Materials needed for an artikel or an order, summed over all BOM levels: net and gross mass in "
-                    "kg and the quantity in the material's unit (m for bars, m² for sheets, pieces). `count` = how "
+                    "kg and the quantity in the material's unit (m for bars, m² for sheets, pieces), and the stock from "
+                    "the SAOP export file when that is set up (stock; stock_free = minus other confirmed orders). `count` = how "
                     "many pieces of the artikel / sets of the order (default 1). For an order, `sklopi` can limit "
                     "it to some sklopi by name. Give artikel (id, drawing number or artikel number) or order (id or "
                     "number).",
@@ -378,10 +379,15 @@ class Mcp:
         else:
             raise ToolError("Give artikel or order.")
         unit = {"A": "m", "B": "m²", "C": "kos"}
+        self.app.stock.annotate(rep, exclude_order=nid if p.get("order") not in (None, "") else None)
+        st = rep.get("stock")
         return dict(what, count=count, net_kg=rep["net"], gross_kg=rep["gross"], issues=rep["issues"][:30],
+                    stock_file_time=(st or {}).get("file_time"), stock_is_old=(st or {}).get("stale"),
+                    stock_minus_other_confirmed_orders=(st or {}).get("subtract_other"),
                     materials=[{"name": m["name"], "mat": m.get("mat"), "ident": m.get("ident"), "net_kg": m["net"],
                                 "gross_kg": m["gross"], "net_qty": m.get("net_qty"), "gross_qty": m.get("gross_qty"),
-                                "unit": unit.get(m.get("calc"), m.get("unit"))} for m in rep["materials"]])
+                                "unit": unit.get(m.get("calc"), m.get("unit")), "stock": m.get("stock"),
+                                "stock_free": m.get("stock_free"), "stock_note": m.get("stock_note")} for m in rep["materials"]])
 
     def t_search_materials(self, p):
         q = _str(p, "query")

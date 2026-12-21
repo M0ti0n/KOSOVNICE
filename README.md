@@ -7,7 +7,7 @@ is used from any browser.
 
 The user interface is in **Slovenian**. The full user manual (Slovenian) is in [NAVODILA.md](NAVODILA.md).
 
-**Version 2.10.4** · 2026-12-21
+**Version 2.11** · 2026-12-21
 
 ## Download
 
@@ -71,6 +71,13 @@ Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quic
 - Settings for rounding, scrap, special rules (e.g. a woven-mesh piece over 60 % of a sheet counts as a whole
   sheet), print layout and file names.
 
+**Stock from SAOP**
+- Reads a stock file that SAOP exports on a schedule (CSV or Excel; a file or the newest file in a folder),
+  every N minutes and when it changes, and shows stock next to the material use (in m / m² / pieces, converted
+  from kg with the unit mass; red when short; optionally minus other confirmed orders' needs).
+- Columns, units, warehouses and format are set in Nastavitve → Zaloga SAOP (with column suggestions from the
+  file's header); a broken file keeps the last good stock; an old file is flagged. Nothing is written to SAOP.
+
 **AI access (MCP)**
 - Kosovnice is an MCP server (Model Context Protocol, Streamable HTTP at `/mcp`), so an AI agent – a web model
   such as Claude Desktop or a local model – can answer questions about artikli, orders and material use.
@@ -131,6 +138,7 @@ kos/                 business logic
   auth.py            users, passwords and sign-in
   mapa.py            folder-cover template
   mcp.py             MCP server for AI agents (read-only tools, access keys)
+  stock.py           stock from the SAOP export file (reader, background check, report annotation)
   xlsx.py            .xlsx export with formulas
 static/              the web app (plain JavaScript, no build step), fonts in static/fonts
 tools/               bulk import of old Excel BOMs, material-base converter, mcp_bridge.py (stdio ↔ /mcp)

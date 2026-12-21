@@ -584,3 +584,13 @@ table.stab th.sel-c, table.stab td.sel-c { width: 30px; padding-left: 10px; padd
 table.stab tr.picked td { background: var(--sel-bg, rgba(43, 108, 176, .10)); }
 #sr_ah #sr_adel { margin-left: auto; }
 #sr_ah #sr_adel + .colpick { margin-left: 8px; }
+
+/* Nastavitve → Zaloga SAOP */
+.ns-h3 { font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); margin: 22px 0 4px; }
+.zs-st { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.zs-st.ok { border-color: var(--ok); background: var(--ok-bg); }
+.zs-st.warn { border-color: var(--warn, #b7791f); background: var(--warn-bg, #fffaf0); }
+.zs-st.bad { border-color: var(--bad, #c53030); background: var(--bad-bg, #fff5f5); }
+.zs-probe { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; margin: 4px 0 8px; font-size: 13px; }
+.zs-wh { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.stock-short { color: var(--bad, #c53030); font-weight: 600; }

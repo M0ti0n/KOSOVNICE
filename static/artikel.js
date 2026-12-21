@@ -846,7 +846,7 @@ function porabaHtml(r, label, extra = "") {
   const head = [C.has("mat") && "<th>Mat.</th>", C.has("ident") && "<th>IDENT</th>", C.has("net") && '<th class="num">Neto kg</th>',
     C.has("gross") && '<th class="num">Bruto kg</th>', C.has("qty") && '<th class="num" title="bruto v enotah nabave">Za nabavo</th>',
     buy && '<th class="num" title="zaokroženo na cele palice / table (Nastavitve → Izračun)">Kupiti</th>',
-    C.has("stock") && '<th class="num" title="zaloga iz SAOP – pride s povezavo">Zaloga</th>'].filter(Boolean).join("");
+    C.has("stock") && `<th class="num" title="${r.stock ? `zaloga iz SAOP, datoteka ${esc(fmtWhen(r.stock.file_time))}${r.stock.subtract_other ? " – brez potreb drugih potrjenih naročil" : ""}` : "zaloga iz SAOP (Nastavitve → Zaloga SAOP)"}">${r.stock && r.stock.subtract_other ? "Prosto" : "Zaloga"}${r.stock && r.stock.stale ? ' <span class="badge warn" title="datoteka z zalogo je stara">stara</span>' : ""}</th>`].filter(Boolean).join("");
   return `
     <div class="stats">
       <label class="fl lc">${label}<input class="f num" id="p_n" value="${fmtIn(r.count)}" style="width:80px"></label>
@@ -862,7 +862,7 @@ function porabaHtml(r, label, extra = "") {
         ${C.has("mat") ? `<td>${matChip(m.mat, m.color)}</td>` : ""}${C.has("ident") ? `<td class="mono">${m.ident ? esc(m.ident) : '<span class="badge warn">—</span>'}</td>` : ""}
         ${C.has("net") ? `<td class="num">${fmt(m.net, d)}</td>` : ""}${C.has("gross") ? `<td class="num">${fmt(m.gross, d)}</td>` : ""}
         ${C.has("qty") ? `<td class="num"><b>${fmt(m.gross_qty, m.unit === "m²" ? 3 : 2)} ${m.unit}</b></td>` : ""}
-        ${buy ? `<td class="num small">${esc(purchaseRound(m))}</td>` : ""}${C.has("stock") ? `<td class="num">${stockCell(m)}</td>` : ""}</tr>`).join("")}
+        ${buy ? `<td class="num small">${esc(purchaseRound(m))}</td>` : ""}${C.has("stock") ? `<td class="num">${stockCell(m, r.stock)}</td>` : ""}</tr>`).join("")}
     </table></div>
     <div class="small" style="border-top:1px solid var(--line-2);margin-top:10px;padding-top:10px;color:var(--ink-2)">
       Cena zvarjenca: vari <input class="f num" id="w_p" value="${fmtIn(App.company ? App.company.calc.weld_pct : 1.5)}" style="width:50px;padding:2px 6px"> % ·

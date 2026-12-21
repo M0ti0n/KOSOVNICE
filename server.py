@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, risbe, xlsx  # noqa: F401  (kos.mcp)
+from kos.stock import Stock, clean_settings as stock_clean
 from kos.db import Database
 from kos.migrate import MigrationError
 from kos.match import Matcher
@@ -48,6 +49,7 @@ MAX_UPLOAD = 60 * 1024 * 1024
 class App:
     def __init__(self, cfg, migrate=False):
         mssql = cfg.get("db", "mssql", fallback="").strip()
+        self.data_dir = ROOT / "data"
         if mssql:
             self.db = Database(mssql_conn=mssql, allow_migrate=migrate)
         else:
@@ -55,12 +57,14 @@ class App:
             if not data_dir.is_absolute():
                 data_dir = ROOT / data_dir
             data_dir.mkdir(parents=True, exist_ok=True)
+            self.data_dir = data_dir
             self.db = Database(sqlite_path=data_dir / "kosovnice.sqlite")
         self.repo = Repo(self.db, ROOT / "data" / "materials_seed.csv")
         # sign-in (KOSOVNICE → Administracija): on unless config.ini says [server] prijava = ne
         self.signin = cfg.get("server", "prijava", fallback="da").strip().lower() not in ("ne", "no", "0", "false", "off")
         self.users = Users(self.db, self.repo)
         self.mcp = kos.mcp.Mcp(self)
+        self.stock = Stock(self, self.data_dir)
         if self.signin:
             self.users.ensure_admin()
         conv = cfg.get("dwg", "converter", fallback="").strip()
@@ -347,6 +351,7 @@ class Handler(BaseHTTPRequestHandler):
     def company_put(self, qs):
         self.require_admin()
         self.ok(self.repo.save_company(self.js(), self.user, self.admin_pw, self.unlocked))
+        self.app.stock._next = 0   # stock settings may have changed: look at the file on the next round
 
     # ---------------------------------------------------------------- printing an order's drawings
     def _risbe_dir(self, number):
@@ -822,7 +827,7 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"id": self.repo.artikel_from_positions(aid, self.js().get("positions", []), self.user)})
 
     def artikel_report(self, qs, aid):
-        self.ok(self.repo.report_artikel(aid, fnum(qs.get("n")) or 1))
+        self.ok(self.app.stock.annotate(self.repo.report_artikel(aid, fnum(qs.get("n")) or 1)))
 
     def _export(self, qs, rep, title, subtitle, kind, fname, head=None):
         """Export as the user set it in Nastavitve → Osebno → Izvoz (sent as query parameters)."""
@@ -1044,7 +1049,21 @@ class Handler(BaseHTTPRequestHandler):
         return [x for x in str(qs.get("sk") or "").split(",") if x]
 
     def narocilo_report(self, qs, nid):
-        self.ok(self.repo.report_narocilo(nid, fnum(qs.get("n")) or 1, self._sk(qs)))
+        self.ok(self.app.stock.annotate(self.repo.report_narocilo(nid, fnum(qs.get("n")) or 1, self._sk(qs)), exclude_order=nid))
+
+    # ------------------------------------------------------------ stock from SAOP (kos/stock.py)
+    def stock_get(self, qs):
+        admin = bool(self.me and self.me["is_admin"]) if self.app.signin else True
+        self.ok({"cfg": self.app.stock.cfg(), "status": self.app.stock.get_status(), "admin": admin})
+
+    def stock_probe(self, qs):
+        self.require_admin()
+        self.ok(self.app.stock.probe(stock_clean(self.js())))
+
+    def stock_read(self, qs):
+        self.require_admin()
+        self.app.stock.check(force=True)
+        self.stock_get(qs)
 
     def narocilo_sklopi(self, qs, nid):
         d = self.js()
@@ -1143,6 +1162,9 @@ ROUTES = [
     (r"/api/shapes", "PUT", H.shapes_put),
     (r"/api/shapes/reset", "POST", H.shapes_reset),
     (r"/api/settings", "PUT", H.settings_put),
+    (r"/api/stock", "GET", H.stock_get),
+    (r"/api/stock/probe", "POST", H.stock_probe),
+    (r"/api/stock/read", "POST", H.stock_read),
     (r"/api/company", "GET", H.company_get),
     (r"/api/company", "PUT", H.company_put),
     (r"/api/mapa/template", "GET", H.mapa_get),
@@ -1274,6 +1296,7 @@ def main():
         return
     Handler.app = app
     srv = ThreadingHTTPServer((host, port), Handler)
+    app.stock.start()   # looks at the SAOP stock file in the background (Nastavitve → Zaloga SAOP)
     print(f"Kosovnice teče: http://{'localhost' if host == '0.0.0.0' else host}:{port}  (baza: {Handler.app.db.dialect})")
     try:
         srv.serve_forever()

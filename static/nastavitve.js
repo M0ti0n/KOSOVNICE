@@ -7,7 +7,7 @@ const NS_SECTIONS = [
   ["tisk", "Tiskanje in imena datotek", "skupno"],
   ["izracun", "Izračun", "skupno"],
   ["pravila", "Posebna pravila", "skupno"],
-  ["zaloga", "Zaloga SAOP", "skupno · kasneje"],
+  ["zaloga", "Zaloga SAOP", "skupno · branje datoteke"],
   ["sistem", "Sistem", "skupno"],
 ];
 
@@ -16,6 +16,7 @@ App.route(/^\/nastavitve$/, async () => {
   NS.c = JSON.parse(JSON.stringify(App.company));
   NS.dirty = false;
   NS.calcOpen = false;  // Izračun is locked every time the page is opened
+  ZS.loaded = false; ZS.probe = null;
   App.leaveGuard = (silent) => !NS.dirty || (!silent && confirm("Neshranjene skupne nastavitve bodo izgubljene. Nadaljujem?"));
   nsRender();
 });
@@ -336,15 +337,126 @@ function bindPravila() {
   RULES.forEach((d) => d.bind && d.bind(R[d.key]));
 }
 
-// ================================================================ Zaloga
+// ================================================================ Zaloga SAOP (kos/stock.py)
+const ZS = { st: null, probe: null, loaded: false };
+const ZCOLS = [["ident", "IDENT", "šifra materiala v SAOP – obvezno"], ["qty", "Količina", "zaloga – obvezno"],
+  ["unit", "Enota mere", "KG, M, M2, KOS … – če stolpca ni, velja »enota brez stolpca«"], ["warehouse", "Skladišče", "če jih je več"],
+  ["name", "Naziv", "za prikaz neprepoznanih šifer"], ["available", "Razpoložljivo", "če SAOP posebej pove prosto količino"]];
 function nsZaloga() {
-  const s = NS.c.stock;
+  const s = NS.c.stock, ro = Auth.required && !Auth.isAdmin() ? "disabled" : "";
+  if (!ZS.loaded) return `<h2>Zaloga SAOP</h2><div class="muted">Nalagam…</div>`;
+  const heads = ZS.probe ? ZS.probe.headers : [];
+  const colSel = (k) => {
+    const v = s.cols[k] || "", opts = [...new Set([...heads, v].filter(Boolean))];
+    return `<select class="f" data-zcol="${k}" ${ro} style="min-width:220px"><option value="">—</option>${opts.map((h) => `<option ${h === v ? "selected" : ""}>${esc(h)}</option>`).join("")}</select>`
+      + (ZS.probe && ZS.probe.suggest[k] && ZS.probe.suggest[k] !== v ? ` <button type="button" class="btn sm" data-zsug="${k}" ${ro}>predlog: ${esc(ZS.probe.suggest[k])}</button>` : "");
+  };
+  const whs = [...new Set([...(ZS.probe ? ZS.probe.warehouses : []), ...s.warehouses])];
   return `<h2>Zaloga SAOP</h2>
-    <div class="warnbox" style="margin-bottom:12px">Povezava z zalogo SAOP še ni narejena – nastavitev se bo upoštevala, ko bo.</div>
+    <p class="muted small" style="margin-top:-6px">SAOP naj zalogo redno izvaža v datoteko CSV (ali Excel). Kosovnice jo preberejo in pokažejo zalogo
+      v Poraba materiala (stolpec Zaloga). V SAOP Kosovnice ne pišejo. Datoteko bere <b>strežnik</b> – račun, pod katerim tečejo Kosovnice,
+      mora imeti dostop do mape.</p>
+    <div id="zs_status">${zsStatusHtml()}</div>
+    <h3 class="ns-h3">Datoteka</h3>
+    ${row("Branje zaloge", seg("z_on", s.enabled ? "1" : "0", [["1", "Vklopljeno"], ["0", "Izklopljeno"]]), "izklopljeno = stolpec Zaloga je prazen")}
+    ${row("Datoteka ali mapa", `<input class="f mono" data-zs="path" ${ro} value="${esc(s.path)}" style="width:100%" placeholder="npr. \\\\streznik\\SAOP\\zaloga.csv ali \\\\streznik\\SAOP\\izvoz">`,
+      "pot, kot jo vidi strežnik; pri mapi se uporabi najnovejša datoteka, ki ustreza imenu spodaj")}
+    ${row("Ime datoteke v mapi", `<input class="f mono" data-zs="pattern" ${ro} value="${esc(s.pattern)}" style="width:200px" placeholder="*.csv">`, "npr. zaloga*.csv (* = karkoli)")}
+    ${row("Preveri vsakih", `<input class="f num" data-zs="interval_min" data-num ${ro} value="${s.interval_min}" style="width:70px"> min`, "nova ali spremenjena datoteka se prebere; ista se ne bere znova")}
+    ${row("Opozori, če je starejša od", `<input class="f num" data-zs="max_age_h" data-num ${ro} value="${s.max_age_h}" style="width:70px"> ur`, "zaloga se še vedno pokaže, a z opozorilom")}
+    <div class="ns-row"><div class="ns-l"></div><div class="ns-c" style="gap:8px;display:flex;flex-wrap:wrap">
+      <button type="button" class="btn" id="zs_probe" ${ro}>Preberi glavo datoteke</button>
+      <button type="button" class="btn" id="zs_read" ${ro} title="prebere zalogo s shranjenimi nastavitvami">Preberi zalogo zdaj</button></div></div>
+    ${ZS.probe ? `<div class="zs-probe"><b>${esc(ZS.probe.file)}</b> <span class="muted">· ${esc(fmtWhen(ZS.probe.modified))} · ${nn(ZS.probe.rows, "vrstic")} · glava v vrstici ${ZS.probe.header_row}</span>
+      <div style="overflow-x:auto;margin-top:6px"><table class="t small"><tr>${ZS.probe.headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
+      ${ZS.probe.sample.map((r) => `<tr>${ZS.probe.headers.map((_, i) => `<td>${esc(r[i] || "")}</td>`).join("")}</tr>`).join("")}</table></div></div>` : ""}
+    <h3 class="ns-h3">Oblika datoteke</h3>
+    ${row("Ločilo", seg("z_sep", s.sep, [["auto", "Samodejno"], [";", ";"], [",", ","], ["tab", "Tab"], ["|", "|"]]))}
+    ${row("Kodiranje", seg("z_enc", s.encoding, [["auto", "Samodejno"], ["utf-8", "UTF-8"], ["cp1250", "Windows (cp1250)"], ["latin-1", "Latin-1"]]), "pri samodejnem se šumniki prepoznajo sami")}
+    ${row("Vrstica z naslovi stolpcev", `<input class="f num" data-zs="header_row" data-num ${ro} value="${s.header_row || ""}" placeholder="samodejno" style="width:100px">`, "prazno = poišče samo")}
+    <h3 class="ns-h3">Stolpci</h3>
+    ${ZS.probe ? "" : `<p class="small muted">Klikni <b>Preberi glavo datoteke</b>, da se pokažejo stolpci iz datoteke.</p>`}
+    ${ZCOLS.map(([k, l, h]) => row(l, colSel(k), h)).join("")}
+    ${row("Šteje", seg("z_av", s.use_available ? "1" : "0", [["0", "Količina"], ["1", "Razpoložljivo"]]), "katera številka je zaloga")}
+    ${row("IDENT 00034 = 34", seg("z_zero", s.ident_zeros ? "1" : "0", [["1", "Da"], ["0", "Ne"]]), "vodilne ničle se ne upoštevajo (Excel jih rad pobriše)")}
+    <h3 class="ns-h3">Enote</h3>
+    ${[["kg", "kg"], ["m", "m (palice, profili)"], ["m2", "m² (pločevina)"], ["kos", "kos"]].map(([k, l]) =>
+      row(l, `<input class="f mono" data-zu="${k}" ${ro} value="${esc(s.units[k])}" style="width:260px">`, k === "kg" ? "imena enot v datoteki, ločena z vejico" : "")).join("")}
+    ${row("Enota brez stolpca", seg("z_du", s.default_unit, [["own", "Enota materiala (m / m² / kos)"], ["kg", "kg"]]), "če datoteka nima stolpca z enoto")}
+    <p class="small muted">Zaloga v kg se pretvori v m, m² ali kos z maso materiala na enoto (in obratno).</p>
+    <h3 class="ns-h3">Skladišča</h3>
+    ${whs.length ? row("Upoštevaj", `<div class="zs-wh">${whs.map((w) => `<label class="chk"><input type="checkbox" data-zwh="${esc(w)}" ${ro} ${s.warehouses.includes(w) ? "checked" : ""}> ${esc(w)}</label>`).join("")}</div>`,
+      "nič označeno = vsa skladišča") : `<p class="small muted">${s.cols.warehouse ? "Klikni Preberi glavo datoteke za seznam skladišč." : "Stolpec za skladišče ni izbran – štejejo vsa."}</p>`}
+    <h3 class="ns-h3">Rezervacije</h3>
     ${row("Odštej potrebe drugih potrjenih naročil", seg("subtract", s.subtract_other ? "1" : "0", [["1", "Da"], ["0", "Ne"]]),
-      "SAOP pokaže material šele, ko je izdan; z »Da« ena tabla ne šteje dvakrat za dve naročili")}`;
+      "SAOP pokaže material šele, ko je izdan; z »Da« ena tabla ne šteje dvakrat za dve naročili")}
+    ${row("… potrjenih v zadnjih", `<input class="f num" data-zs="reserve_days" data-num ${ro} value="${s.reserve_days}" style="width:70px"> dneh`, "starejša naročila so verjetno že izdana")}`;
 }
-function bindZaloga() { bindSeg("subtract", (v) => { NS.c.stock.subtract_other = v === "1"; nsTouch(); }); }
+function zsStatusHtml() {
+  const t = ZS.st;
+  if (!t) return "";
+  const when = (x) => (x ? esc(fmtWhen(x)) : "—");
+  if (t.state === "off" && !t.file) return `<div class="zs-st muted">Branje zaloge je izklopljeno.</div>`;
+  return `<div class="zs-st ${t.state === "error" ? "bad" : t.stale ? "warn" : "ok"}">
+    ${t.error ? `<div><b>${t.state === "error" ? "Napaka" : "Opomba"}:</b> ${esc(t.error)}</div>` : ""}
+    ${t.file ? `<div><b>Zaloga iz</b> <span class="mono">${esc(t.file)}</span> · datoteka ${when(t.file_time)}${t.stale ? ` <span class="badge warn">starejša od ${NS.c.stock.max_age_h} ur</span>` : ""} · prebrano ${when(t.read_at)}</div>
+      <div>${nn(t.rows, "vrstic")} · ${t.items} šifer · ${t.matched} najdenih v bazi materialov · zaloga znana za ${t.materials_found} od ${t.materials_with_ident} materialov z IDENT
+        ${t.bad_rows ? ` · <span class="badge warn">${t.bad_rows} vrstic brez prebrane količine</span>` : ""}</div>
+      ${t.units_unknown && t.units_unknown.length ? `<div>Neznane enote: <b>${esc(t.units_unknown.join(", "))}</b> – dodaj jih pod Enote.</div>` : ""}
+      ${t.unmatched && t.unmatched.length ? `<details><summary>Šifre, ki jih ni v bazi materialov (${t.items - t.matched})</summary><div class="mono small">${t.unmatched.map(esc).join(", ")}${t.items - t.matched > t.unmatched.length ? " …" : ""}</div></details>` : ""}
+      ${t.settings_changed ? `<div class="small">Nastavitve so se spremenile – klikni <b>Preberi zalogo zdaj</b> (po shranjevanju).</div>` : ""}`
+      : "<div>Zaloga še ni prebrana.</div>"}
+    <div class="small muted">Zadnji pregled: ${when(t.last_check)}</div></div>`;
+}
+async function zsLoad() {
+  const r = await App.api("GET", "/api/stock");
+  ZS.st = r.status;
+  if (!ZS.loaded) {   // missing settings get their defaults (an older settings record)
+    NS.c.stock = Object.assign({}, r.cfg, NS.c.stock || {});
+    NS.c.stock.cols = Object.assign({}, r.cfg.cols, (NS.c.stock || {}).cols || {});
+    NS.c.stock.units = Object.assign({}, r.cfg.units, (NS.c.stock || {}).units || {});
+    if (!Array.isArray(NS.c.stock.warehouses)) NS.c.stock.warehouses = [];
+    ZS.loaded = true;
+    if (NS.sec === "zaloga") nsRender();
+  } else if ($("#zs_status")) $("#zs_status").innerHTML = zsStatusHtml();
+}
+function bindZaloga() {
+  if (!ZS.loaded) { zsLoad(); return; }
+  const s = NS.c.stock;
+  bindSeg("subtract", (v) => { s.subtract_other = v === "1"; nsTouch(); });
+  bindSeg("z_on", (v) => { s.enabled = v === "1"; nsTouch(); });
+  bindSeg("z_sep", (v) => { s.sep = v; nsTouch(); });
+  bindSeg("z_enc", (v) => { s.encoding = v; nsTouch(); });
+  bindSeg("z_av", (v) => { s.use_available = v === "1"; nsTouch(); });
+  bindSeg("z_zero", (v) => { s.ident_zeros = v === "1"; nsTouch(); });
+  bindSeg("z_du", (v) => { s.default_unit = v; nsTouch(); });
+  $$("[data-zs]").forEach((i) => (i.oninput = () => { s[i.dataset.zs] = i.dataset.num !== undefined ? (num(i.value) || 0) : i.value; nsTouch(); }));
+  $$("[data-zu]").forEach((i) => (i.oninput = () => { s.units[i.dataset.zu] = i.value; nsTouch(); }));
+  $$("[data-zcol]").forEach((i) => (i.onchange = () => { s.cols[i.dataset.zcol] = i.value; nsTouch(); }));
+  $$("[data-zsug]").forEach((b) => (b.onclick = () => { s.cols[b.dataset.zsug] = ZS.probe.suggest[b.dataset.zsug]; nsTouch(); nsRender(); }));
+  $$("[data-zwh]").forEach((c) => (c.onchange = () => {
+    s.warehouses = $$("[data-zwh]").filter((x) => x.checked).map((x) => x.dataset.zwh); nsTouch();
+  }));
+  if ($("#zs_probe")) $("#zs_probe").onclick = async () => {
+    const b = $("#zs_probe"); b.disabled = true;
+    try {
+      ZS.probe = await App.api("POST", "/api/stock/probe", s);
+      let auto = 0;
+      for (const [k, v] of Object.entries(ZS.probe.suggest)) if (v && !s.cols[k]) { s.cols[k] = v; auto++; }
+      if (auto) { nsTouch(); toast(`Stolpci izbrani po imenih (${auto}) – preveri in shrani.`); }
+      nsRender();
+    } finally { if ($("#zs_probe")) $("#zs_probe").disabled = false; }
+  };
+  if ($("#zs_read")) $("#zs_read").onclick = async () => {
+    if (NS.dirty) { toast("Najprej shrani skupne nastavitve, nato preberi zalogo.", true); return; }
+    const r = await App.api("POST", "/api/stock/read");
+    ZS.st = r.status;
+    $("#zs_status").innerHTML = zsStatusHtml();
+    toast(ZS.st.state === "error" ? "Zaloge ni bilo mogoče prebrati – glej napako zgoraj." : "Zaloga prebrana.", ZS.st.state === "error");
+  };
+  clearInterval(ZS.timer);
+  ZS.timer = setInterval(() => { if (NS.sec === "zaloga" && $("#zs_status")) zsLoad(); else clearInterval(ZS.timer); }, 15000);
+}
 
 // ================================================================ Sistem
 function nsSistem() {

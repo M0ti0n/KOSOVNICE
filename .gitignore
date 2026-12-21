@@ -3,3 +3,5 @@ __pycache__/
 data/*.sqlite*
 data/cache/
 config.ini
+data/backup/
+data/zaloga/

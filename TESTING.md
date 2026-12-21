@@ -87,6 +87,7 @@ py tools/test/rows_test.py test_screens
 py tools/test/rows_edge_test.py
 py tools/test/order_link_test.py
 py tools/test/search_delete_test.py
+py tools/test/stock_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -113,6 +114,9 @@ py tools/test/search_delete_test.py
   a move, switching app tabs, filter "brez sklopa", confirmed and unlocked orders, paste + move + copy.
 * `order_link_test.py` – an artikel number typed in an order reaches the artikel ("uredi →" saves the order
   first), an artikel with its own number keeps it, a number of another artikel is refused.
+* `stock_test.py` – stock from a SAOP export file: a made-up export (Windows encoding, title row, `;`, decimal
+  comma, leading zeros, kg / m, two warehouses), newest file in a folder, column suggestions, unit conversion,
+  warehouses, "available", other confirmed orders, broken / old file, missing folder, admin-only, background reader.
 * `search_delete_test.py` – ticking artikli on the search screen and deleting them (a sub-assembly after its
   parent, one used in an order stays with the reason, open tabs of deleted artikli close).
 

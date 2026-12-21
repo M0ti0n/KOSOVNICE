@@ -176,7 +176,17 @@ try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () =
 // columns of the "Poraba materiala" table (screen and print) – Nastavitve → Osebno
 const PCOLS = [["mat", "Mat."], ["ident", "IDENT"], ["net", "Neto kg"], ["gross", "Bruto kg"], ["qty", "Za nabavo (m / m² / kos)"], ["buy", "Kupiti (cele palice / table)"], ["stock", "Zaloga (SAOP)"]];
 const pcols = () => new Set(lsGet("kos_pcols", "mat,ident,net,gross,qty,buy,stock").split(",").filter(Boolean));
-const stockCell = (m) => (m.stock != null ? fmt(m.stock, 2) : `<span class="muted" title="Zaloga iz SAOP – prikaže se, ko bo povezava s SAOP narejena">—</span>`);
+// Zaloga column: stock from the SAOP file in the material's unit; red when it is less than needed
+const stockCell = (m, st) => {
+  if (m.stock == null) return `<span class="muted" title="${st ? "material nima IDENT" : "Zaloga SAOP: branje datoteke ni vklopljeno (Nastavitve → Zaloga SAOP)"}">—</span>`;
+  const u = m.unit === "m²" ? "m²" : m.unit, d = m.unit === "kos" ? 0 : m.unit === "m²" ? 3 : 2;
+  const have = st && st.subtract_other && m.stock_free != null ? m.stock_free : m.stock;
+  const short = have + 1e-9 < (m.gross_qty || 0);
+  const tip = [m.stock_note, m.stock_raw && `v datoteki: ${m.stock_raw}`, st && st.subtract_other && m.stock_reserved
+    ? `zaloga ${fmt(m.stock, d)} ${u} − ${fmt(m.stock_reserved, d)} ${u} za naročila ${(m.stock_reserved_by || []).join(", ")}` : "",
+    short ? `manjka ${fmt((m.gross_qty || 0) - have, d)} ${u}` : ""].filter(Boolean).join(" · ");
+  return `<span class="${short ? "stock-short" : "stock-ok"}" title="${esc(tip)}">${fmt(have, d)} ${u}</span>`;
+};
 const isDark = () => document.documentElement.dataset.theme === "dark";
 
 // material colour chips: pale background + dark text (light theme), dark background + light text (dark theme)
