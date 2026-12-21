@@ -251,7 +251,7 @@ nad tabelo (ali Ctrl+Del). Brez izbire je gumb neaktiven.
 16/16a). Deluje med zavihki Kosovnic in tudi v drugem oknu brskalnika na istem računalniku. Pri naročilu gre sklop zraven
 po imenu (če ga v naročilu ni, se ustvari). Iz potrjenega naročila lahko kopiraš, prilepiš pa ne.
 
-**Premikanje vrstic** (artikel): primi ročko **⋮⋮** na koncu polja Naziv in vrstico povleci gor ali dol (ali Alt+↑/↓). Če so
+**Premikanje vrstic** (artikel): primi ročko (dlan s puščico ↕) na koncu polja Naziv in vrstico povleci gor ali dol (ali Alt+↑/↓). Če so
 označene vrstice s kljukico in primeš eno od njih, se premaknejo vse. Ključavnica pri **Poz.** določa, kaj se zgodi s
 številkami: **odklenjeno** – vrstica gre skupaj s svojo številko pozicije; **zaklenjeno** (zelena) – številke 1, 2, 3 …
 ostanejo na mestu, premakne se samo vsebina (preštevilčenje). Nastavitev si zapomni brskalnik.

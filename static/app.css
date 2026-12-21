@@ -561,8 +561,9 @@ table.admt th { cursor: default; }
 .admadd .chk { display: flex; align-items: center; gap: 6px; }
 .admhelp { color: var(--ink-3); font-size: 13px; margin: 14px 0 0; max-width: 900px; }
 
-/* BOM grid: ⋮⋮ handle to drag a row; lock at POZ. (numbers stay in place while rows move) */
-table.g .grip { flex: none; cursor: grab; color: var(--ink-3, #8a94a6); font-size: 13px; letter-spacing: -2px; padding: 0 5px 0 4px; user-select: none; opacity: .45; line-height: 1; }
+/* BOM grid: hand handle to drag a row; lock at POZ. (numbers stay in place while rows move) */
+table.g .grip { flex: none; display: inline-flex; align-items: center; cursor: grab; color: var(--ink-3, #8a94a6); padding: 2px 5px 2px 4px; user-select: none; opacity: .6; line-height: 1; }
+table.g .grip svg { pointer-events: none; }
 table.g tr:hover .grip, table.g .grip:focus { opacity: 1; color: var(--navy); }
 table.g .grip:active { cursor: grabbing; }
 table.g tr.dragging td { opacity: .45; }

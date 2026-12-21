@@ -237,7 +237,7 @@ function renderArtikel() {
       <div class="pfoot">
         <span class="tot">Masa kosa: neto <b id="t_net"></b> kg · bruto <b id="t_gross"></b> kg</span>
         <span style="flex:1"></span>
-        <span class="keys">Enter naprej · ↑↓←→ med celicami (kot v Excelu; F2 ali klik = popravljanje besedila) · Esc razveljavi celico · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Alt+↑↓ ali ⋮⋮ premakni vrstico · Ctrl+S shrani</span>
+        <span class="keys">Enter naprej · ↑↓←→ med celicami (kot v Excelu; F2 ali klik = popravljanje besedila) · Esc razveljavi celico · Ctrl+D podvoji · Ctrl+Del briši označene · Ctrl+I vstavi nad · Ctrl+Shift+I vstavi pod · Alt+↑↓ ali ročka premakne vrstico · Ctrl+S shrani</span>
       </div>
     </section>
     <aside class="pane-r" aria-label="Orodja artikla">
@@ -288,9 +288,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 const LOCK_SVG = (on) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="11" width="15" height="10" rx="2"/><path d="${on ? "M8 11V7a4 4 0 0 1 8 0v4" : "M8 11V7a4 4 0 0 1 7.5-1.9"}"/></svg>`;
+// the drag handle: an open hand with an up/down arrow
+const GRIP_SVG = '<svg width="20" height="15" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3v18M1 6l3-3 3 3M1 18l3 3 3-3"/><g transform="translate(8 0)"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></g></svg>';
 const POSLOCK_TITLE = (on) => on
-  ? "Pozicije zaklenjene: z ročko ⋮⋮ premikaš vsebino vrstic, številke 1, 2, 3 … ostanejo na mestu (preštevilčenje). Klik = odkleni."
-  : "Pozicije odklenjene: z ročko ⋮⋮ premikaš celo vrstico skupaj s številko pozicije. Klik = zakleni številke na mestu.";
+  ? "Pozicije zaklenjene: z ročko premikaš vsebino vrstic, številke 1, 2, 3 … ostanejo na mestu (preštevilčenje). Klik = odkleni."
+  : "Pozicije odklenjene: z ročko premikaš celo vrstico skupaj s številko pozicije. Klik = zakleni številke na mestu.";
 
 // ---------------------------------------------------------------- grid
 function rowHtml(ln, i) {
@@ -314,7 +316,7 @@ function rowHtml(ln, i) {
     <td><input type="checkbox" class="rowchk" data-chk="${i}" ${ED.sel.has(ln) ? "checked" : ""} tabindex="-1" aria-label="Izberi vrstico"></td>
     <td class="stripe"><span style="background:${color || "transparent"}"></span></td>
     <td><input class="c" data-f="pos" value="${esc(ln.pos)}"></td>
-    <td><div style="display:flex;align-items:center"><input class="c nm" data-f="naziv" value="${esc(label)}" placeholder="Išči: pl 5, ipe 180, cev p 80x40… ali risbo">${tag}${i === ED.lines.length - 1 && isEmptyLine(ln) ? "" : `<span class="grip" draggable="true" data-drag="${i}" title="Povleci gor ali dol (Alt+↑/↓) · ${posLocked() ? "številke pozicij ostanejo na mestu" : "vrstica gre skupaj s številko pozicije"}">⋮⋮</span>`}</div></td>
+    <td><div style="display:flex;align-items:center"><input class="c nm" data-f="naziv" value="${esc(label)}" placeholder="Išči: pl 5, ipe 180, cev p 80x40… ali risbo">${tag}${i === ED.lines.length - 1 && isEmptyLine(ln) ? "" : `<span class="grip" draggable="true" data-drag="${i}" title="Povleci gor ali dol (Alt+↑/↓) · ${posLocked() ? "številke pozicij ostanejo na mestu" : "vrstica gre skupaj s številko pozicije"}">${GRIP_SVG}</span>`}</div></td>
     <td><input class="c" data-f="mat" value="${esc(matTxt)}" style="${matSt}" ${isSub ? "disabled" : ""}></td>
     <td class="c-ident"><span class="ident">${isSub ? esc((ln.child || {}).artikel_no || "") : m ? (m.ident ? esc(m.ident) : '<span class="badge warn">ni IDENT</span>') : ""}</span></td>
     <td><input class="c n${cellErr(ln, "qty")}" data-f="qty" value="${esc(cellVal(ln, "qty", fmtIn(ln.qty)))}"></td>
@@ -380,7 +382,7 @@ function pasteRows() {
   updateTotals();
   toast(`Prilepljeno: ${nn(rows.length, "vrstic")} (pozicije ${rows[0].pos}–${rows[rows.length - 1].pos}).`);
 }
-// drag by ⋮⋮ (or Alt+↑/↓): the row – or all ticked rows, when the dragged one is ticked – goes to the new place
+// drag by the hand handle (or Alt+↑/↓): the row – or all ticked rows, when the dragged one is ticked – goes to the new place
 function moveLines(from, to, focusF) {
   const at = moveRows(ED.lines, from, to, posLocked(), isEmptyLine(ED.lines[ED.lines.length - 1]));
   dirty();
