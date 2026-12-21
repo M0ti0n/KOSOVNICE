@@ -3,7 +3,7 @@
    order filter narrows the artikli (artikli in those orders). */
 "use strict";
 
-const SR = { f: null, seq: 0, last: null };
+const SR = { f: null, seq: 0, last: null, asel: new Set() };   // asel: ids of ticked artikli
 const SR_EMPTY = { artikel_no: "", drawing: "", name: "", order: "", material: "",
   created_on: false, created_date: "", created_op: "on", updated_on: false, updated_date: "", updated_op: "on",
   cby_on: false, created_by: "", uby_on: false, updated_by: "" };
@@ -38,13 +38,13 @@ function sortTable(el, key, cols, rows, opts = {}) {
       <tbody>${list.length ? list.map((r) => `<tr data-href="${esc(opts.href(r))}" class="${opts.rowCls ? opts.rowCls(r) : ""}">${cols.map((c) => `<td class="${c.cls || ""}">${c.html ? c.html(r) : esc(r[c.k] ?? "")}</td>`).join("")}</tr>`).join("")
         : `<tr class="none"><td colspan="${cols.length}">${opts.empty || "Ni zadetkov."}</td></tr>`}</tbody></table>`;
     $$("th[data-k]", el).forEach((th) => (th.onclick = () => {
-      if (th.dataset.k === "pin") return;
+      if (th.dataset.k === "pin" || th.dataset.k === "sel") return;
       if (sk === th.dataset.k) sd = sd === "asc" ? "desc" : "asc"; else { sk = th.dataset.k; sd = th.dataset.k.match(/^(created|updated|n_)/) ? "desc" : "asc"; }
       lsSet("kos_sort_" + key, `${sk}:${sd}`);
       draw();
     }));
     $$("tbody tr[data-href]", el).forEach((tr) => (tr.onclick = (e) => {
-      if (e.target.closest("[data-pin]")) return;
+      if (e.target.closest("[data-pin], [data-nonav]")) return;
       location.hash = tr.dataset.href;
     }));
     if (opts.after) opts.after(el, draw);
@@ -143,7 +143,7 @@ function colChooser(head, key, cols) {
   const wrap = document.createElement("span");
   wrap.className = "colpick";
   wrap.innerHTML = `<button type="button" class="btn sm" aria-haspopup="true" title="Izberi stolpce">Stolpci ▾</button>
-    <div class="colmenu" hidden>${cols.filter((c) => c.label).map((c) => `<label class="${c.fixed ? "dis" : ""}">
+    <div class="colmenu" hidden>${cols.filter((c) => c.label && !c.nomenu).map((c) => `<label class="${c.fixed ? "dis" : ""}">
       <input type="checkbox" data-col="${c.k}" ${hidden.has(c.k) && !c.fixed ? "" : "checked"} ${c.fixed ? "disabled" : ""}> ${c.label}</label>`).join("")}
       <button type="button" class="btn sm" data-all>Pokaži vse</button></div>`;
   head.appendChild(wrap);
@@ -164,13 +164,33 @@ function colChooser(head, key, cols) {
 }
 document.addEventListener("click", () => $$(".colmenu").forEach((m) => (m.hidden = true)));
 
+async function srDeleteArtikli(list) {
+  if (!list.length) return;
+  const names = list.slice(0, 12).map((a) => `  ${a.drawing_no}${a.drawing_name ? " – " + a.drawing_name : ""}`).join("\n") + (list.length > 12 ? `\n  … in še ${list.length - 12}` : "");
+  if (!confirm(`Izbrišem ${nn(list.length, "artiklov")} s kosovnicami?\n\n${names}\n\nArtikli, ki so uporabljeni v naročilu ali v drugem artiklu, ostanejo. Brisanja ni mogoče razveljaviti.`)) return;
+  const r = await App.api("POST", "/api/artikli/delete", { ids: list.map((a) => a.id) });
+  r.deleted.forEach((d) => { SR.asel.delete(d.id); const k = Docs.key("artikel", d.id); if (Docs.find(k)) Docs.close(k, true); });
+  const msg = r.deleted.length ? `Izbrisano: ${nn(r.deleted.length, "artiklov")}.` : "Nič ni izbrisano.";
+  if (r.refused.length) {
+    toast(`${msg} Ostalo: ${nn(r.refused.length, "artiklov")} – ${r.refused.slice(0, 3).map((x) => `${x.drawing_no}: ${x.reason}`).join(" · ")}${r.refused.length > 3 ? " …" : ""}`, true);
+    r.refused.forEach((x) => SR.asel.add(x.id));
+  } else toast(msg);
+  srSearch();
+}
+
 function srRender(openMenu) {
   if (!SR.last || !$("#sr_a")) return;
   const { r, artF, hasMat } = SR.last;
   const visible = (key, cols) => { const h = srHidden(key); return cols.filter((c) => c.fixed || !h.has(c.k)); };
 
   // ---- artikli
+  const shownIds = new Set(r.artikli.map((a) => a.id));
+  for (const id of [...SR.asel]) if (!shownIds.has(id)) SR.asel.delete(id);   // only what is on screen stays ticked
+  const allOn = r.artikli.length > 0 && r.artikli.every((a) => SR.asel.has(a.id));
   const acols = [
+    { k: "sel", fixed: true, nomenu: true, cls: "sel-c", title: "označi vse prikazane", sort: (a) => (SR.asel.has(a.id) ? 0 : 1),
+      label: `<input type="checkbox" class="rowchk" id="sr_aall" data-nonav ${allOn ? "checked" : ""} aria-label="Označi vse prikazane artikle">`,
+      html: (a) => `<input type="checkbox" class="rowchk" data-asel="${a.id}" data-nonav ${SR.asel.has(a.id) ? "checked" : ""} aria-label="Označi artikel ${esc(a.drawing_no)}">` },
     { k: "artikel_no", label: "Artikel", cls: "mono", html: (a) => esc(a.artikel_no || "—") },
     { k: "drawing_no", label: "Št. risbe", cls: "mono b", fixed: true },
     { k: "drawing_name", label: "Naziv" },
@@ -184,9 +204,32 @@ function srRender(openMenu) {
     { k: "n_orders", label: "Naročil", cls: "num", title: "v koliko naročilih je (tudi kot del večjega artikla)" },
     whoCol("created_by", "Ustvaril"), dateCol("created", "Ustvarjeno"), whoCol("author", "Spremenil"), dateCol("updated", "Spremenjeno"),
   ];
-  $("#sr_ah").innerHTML = `<span><b>ARTIKLI</b> <span class="muted">(${r.n_artikli > r.artikli.length ? `prikazanih ${r.artikli.length} od ${r.n_artikli}` : r.n_artikli})</span></span>`;
+  $("#sr_ah").innerHTML = `<span><b>ARTIKLI</b> <span class="muted">(${r.n_artikli > r.artikli.length ? `prikazanih ${r.artikli.length} od ${r.n_artikli}` : r.n_artikli})</span></span>
+    <button type="button" class="btn sm danger" id="sr_adel" disabled>Izbriši izbrane</button>`;
   colChooser($("#sr_ah"), "art", acols);
-  sortTable($("#sr_a"), "art", visible("art", acols), r.artikli, { def: "updated:desc", href: (a) => `#/artikel/${a.id}`, empty: "Ni artiklov za te pogoje." });
+  const selUi = () => {
+    const n = SR.asel.size, b = $("#sr_adel"), all = $("#sr_aall");
+    if (b) { b.disabled = !n; b.textContent = `Izbriši izbrane${n ? ` (${n})` : ""}`; }
+    if (all) { all.checked = n > 0 && r.artikli.every((a) => SR.asel.has(a.id)); all.indeterminate = n > 0 && !all.checked; }
+  };
+  sortTable($("#sr_a"), "art", visible("art", acols), r.artikli, { def: "updated:desc", href: (a) => `#/artikel/${a.id}`, empty: "Ni artiklov za te pogoje.",
+    rowCls: (a) => (SR.asel.has(a.id) ? "picked" : ""),
+    after: (el) => {
+      $$("[data-asel]", el).forEach((c) => (c.onchange = () => {
+        const id = Number(c.dataset.asel);
+        c.checked ? SR.asel.add(id) : SR.asel.delete(id);
+        c.closest("tr").classList.toggle("picked", c.checked);
+        selUi();
+      }));
+      const all = $("#sr_aall", el);
+      if (all) all.onchange = () => {
+        r.artikli.forEach((a) => (all.checked ? SR.asel.add(a.id) : SR.asel.delete(a.id)));
+        $$("[data-asel]", el).forEach((c) => { c.checked = all.checked; c.closest("tr").classList.toggle("picked", all.checked); });
+        selUi();
+      };
+      selUi();
+    } });
+  $("#sr_adel").onclick = () => srDeleteArtikli(r.artikli.filter((a) => SR.asel.has(a.id)));
 
   // ---- orders
   const pins = NarPins.get();

@@ -86,6 +86,7 @@ py tools/test/ui_test.py --shots test_screens
 py tools/test/rows_test.py test_screens
 py tools/test/rows_edge_test.py
 py tools/test/order_link_test.py
+py tools/test/search_delete_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -112,6 +113,8 @@ py tools/test/order_link_test.py
   a move, switching app tabs, filter "brez sklopa", confirmed and unlocked orders, paste + move + copy.
 * `order_link_test.py` – an artikel number typed in an order reaches the artikel ("uredi →" saves the order
   first), an artikel with its own number keeps it, a number of another artikel is refused.
+* `search_delete_test.py` – ticking artikli on the search screen and deleting them (a sub-assembly after its
+  parent, one used in an order stays with the reason, open tabs of deleted artikli close).
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

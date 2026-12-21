@@ -807,6 +807,14 @@ class Handler(BaseHTTPRequestHandler):
         self.repo.delete_artikel(aid, self.user)
         self.ok({"ok": True})
 
+    def artikli_delete(self, qs):
+        ids = self.js().get("ids")
+        if not isinstance(ids, list) or not ids:
+            raise AppError("Ni izbranih artiklov.")
+        if len(ids) > 1000:
+            raise AppError("Naenkrat lahko izbrišeš največ 1000 artiklov.")
+        self.ok(self.repo.delete_artikli(ids, self.user))
+
     def artikel_copy(self, qs, aid):
         self.ok({"id": self.repo.copy_artikel(aid, self.js().get("drawing_no", ""), self.user)})
 
@@ -1171,6 +1179,7 @@ ROUTES = [
     (r"/api/artikli", "POST", H.artikel_save),
     (r"/api/artikli/(\d+)", "GET", H.artikel_get),
     (r"/api/artikli/(\d+)", "PUT", H.artikel_save),
+    (r"/api/artikli/delete", "POST", H.artikli_delete),
     (r"/api/artikli/(\d+)", "DELETE", H.artikel_delete),
     (r"/api/artikli/(\d+)/copy", "POST", H.artikel_copy),
     (r"/api/artikli/(\d+)/from-positions", "POST", H.artikel_from_positions),

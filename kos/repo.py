@@ -1123,6 +1123,36 @@ class Repo:
             self.log("artikel", aid, who, f"izbrisan {a['drawing_no']}")
         self._aidx_put(aid, None)
 
+    def delete_artikli(self, ids, who=""):
+        """Several artikli at once (search screen). One used in another selected artikel goes after that one;
+        one used elsewhere (another artikel, an order) stays, with the reason."""
+        left, done = [], []
+        for i in ids:
+            if isinstance(i, bool) or not isinstance(i, int) or not 0 < i < 2 ** 53:
+                raise AppError("Neveljaven seznam artiklov.")
+            if i not in left:
+                left.append(i)
+        why = {}
+        while left:
+            nxt = []
+            for aid in left:
+                try:
+                    a = self.artikel(aid, with_lines=False)
+                    self.delete_artikel(aid, who)
+                    done.append({"id": aid, "drawing_no": a["drawing_no"]})
+                except NotFound:
+                    why[aid] = ("", "ne obstaja več")
+                except AppError as e:
+                    a = self.artikel(aid, with_lines=False) or {}
+                    why[aid] = (a.get("drawing_no", ""), str(e))
+                    nxt.append(aid)
+            if len(nxt) == len(left):
+                break
+            left = nxt
+            for aid in nxt:
+                why.pop(aid, None)
+        return {"deleted": done, "refused": [{"id": i, "drawing_no": d, "reason": r} for i, (d, r) in why.items()]}
+
     def artikel_from_positions(self, aid, positions, who=""):
         a = self.artikel(aid)
         want = [str(p).strip() for p in positions if str(p).strip()]

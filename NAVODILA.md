@@ -19,6 +19,9 @@ odprejo v brskalniku, brez nameščanja.
   po materialu stolpec Material pokaže pozicije ali »prek …«, če je material v podsestavu.
   Klik na naslov stolpca razvrsti tabelo (ponovni klik obrne vrstni red); naročila po številki se razvrstijo po
   letu in nato številki. Klik na vrstico odpre artikel ali naročilo. Pripeta naročila so vedno na vrhu.
+  **Brisanje artiklov:** v tabeli artiklov jih označi s kljukico (kljukica v glavi = vsi prikazani) in klikni
+  **Izbriši izbrane**. Artikel, ki je uporabljen v naročilu ali v artiklu, ki ni izbran, ostane – sporočilo pove,
+  kje je uporabljen. Podsestav, ki je izbran skupaj s svojim artiklom, se izbriše.
   Z gumbom **Stolpci ▾** desno nad tabelo izbereš, kateri stolpci so vidni (številka risbe / naročila ostane
   vedno); izbira se zapomni na tem računalniku.
 * **Meni KOSOVNICE** (klik na logotip): Artikli in naročila (iskanje), Materiali (številka = opozorila v bazi
