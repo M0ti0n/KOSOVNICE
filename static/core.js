@@ -354,7 +354,7 @@ const Auth = {
       let el = $("#signin");
       if (!el) { el = document.createElement("div"); el.id = "signin"; document.body.appendChild(el); }
       el.innerHTML = `<form class="si-card" autocomplete="on">
-        <div class="si-brand"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"></rect><path d="M7 8h10M7 12h10M7 16h6"></path></svg>KOSOVNICE</div>
+        <div class="si-brand"><img class="brand-ic" src="/static/icon.svg" width="34" height="34" alt="" aria-hidden="true">KOSOVNICE</div>
         <h1>Prijava</h1>
         ${reason && Auth.user ? `<p class="si-note">${esc(reason)}</p>` : ""}
         <label class="fl">Ime<input class="f" id="si_name" name="username" autocomplete="username" value="${esc((Auth.user && Auth.user.name) || lsGet("kos_last_user", ""))}" required></label>
