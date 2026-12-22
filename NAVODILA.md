@@ -323,6 +323,9 @@ drugi klik Z→A (▼), tretji vrne vrstni red, kot je bil pred prvim klikom (�
 pozicije velja ista ključavnica pri **Poz.**: zaklenjeno – številke 1, 2, 3 … ostanejo na mestu; odklenjeno – vsaka
 postavka obdrži svojo. Če je seznam filtriran na sklop, se razvrstijo samo njegove postavke. Postavke brez številke
 risbe gredo na konec. Potrjenega naročila ni mogoče razvrščati.
+Enako deluje klik na **Poz.** (razvrsti po številki pozicije: 1, 2, 10 …). Tu vsaka postavka vedno obdrži svojo
+številko pozicije, ne glede na ključavnico. Tretji klik vrne vrstni red izpred prvega razvrščanja, tudi če si vmes
+razvrščal po drugem stolpcu.
 Potrjenega naročila ni mogoče preurejati.
 
 **Dopolnjevanje kosovnice:** če artikel že ima vrstice (npr. iz DXF za laser) in nato uvoziš risbo s kosovnico, je privzeto

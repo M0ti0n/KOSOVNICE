@@ -112,7 +112,7 @@ const Nar = {
     Nar.n = n;
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     if (!Nar.lines.length && !Nar.frozen()) Nar.lines.push(Nar.empty());
-    Nar.dirty = false; Nar.imp = null; Nar.impOpts = {}; Nar.dsort = ""; Nar.dsortBase = null;
+    Nar.dirty = false; Nar.imp = null; Nar.impOpts = {}; Nar.dsort = ""; Nar.dsortCol = ""; Nar.dsortBase = null;
     if (!Array.isArray(Nar.n.sklopi)) Nar.n.sklopi = [];
     Nar.view = st ? st.view : lsGet("kos_nar_view", ""); Nar.skFilter = st ? st.skFilter : ""; Nar.pSel = st ? st.pSel : []; Nar.mapSel = st && st.mapSel ? st.mapSel : [];
     Nar.tab = st ? st.tab : Nar.n.id ? "struktura" : "uvoz";
@@ -162,7 +162,7 @@ const Nar = {
         </div>
         <div class="gridwrap">
           <table class="g" id="ngrid">
-            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px;white-space:nowrap">Poz.${Nar.frozen() ? "" : `<button class="poslock ${posLocked(NAR_LOCK) ? "on" : ""}" id="nl_lock" tabindex="-1" aria-pressed="${posLocked(NAR_LOCK)}" title="${POSLOCK_TITLE(posLocked(NAR_LOCK))}">${LOCK_SVG(posLocked(NAR_LOCK))}</button>`}</th><th style="width:200px" class="${Nar.dsort ? "on" : ""}">${Nar.frozen() ? "Številka risbe" : `<button type="button" class="thsort" id="nl_dsort" tabindex="-1" title="${esc(Nar.dsortTitle())}">Številka risbe<span class="sarr" aria-hidden="true">${Nar.dsort === "asc" ? "▲" : Nar.dsort === "desc" ? "▼" : "⇅"}</span></button>`}</th><th>Naziv</th>
+            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:68px;white-space:nowrap" class="${Nar.dsort && Nar.dsortCol === "pos" ? "on" : ""}">${Nar.frozen() ? "Poz." : Nar.sortHead("pos", "Poz.")}${Nar.frozen() ? "" : `<button class="poslock ${posLocked(NAR_LOCK) ? "on" : ""}" id="nl_lock" tabindex="-1" aria-pressed="${posLocked(NAR_LOCK)}" title="${POSLOCK_TITLE(posLocked(NAR_LOCK))}">${LOCK_SVG(posLocked(NAR_LOCK))}</button>`}</th><th style="width:200px" class="${Nar.dsort && Nar.dsortCol === "drawing_no" ? "on" : ""}">${Nar.frozen() ? "Številka risbe" : Nar.sortHead("drawing_no", "Številka risbe")}</th><th>Naziv</th>
               <th style="width:140px">Sklop</th><th style="width:86px">Artikel</th><th style="width:70px" class="num">Kos</th><th style="width:130px">Stanje</th></tr></thead>
             <tbody></tbody>
           </table>
@@ -199,11 +199,12 @@ const Nar = {
     if ($("#nl_del")) $("#nl_del").onclick = () => Nar.delSelected();
     if ($("#nl_copy")) $("#nl_copy").onclick = () => Nar.copyRows();
     if ($("#nl_paste")) $("#nl_paste").onclick = () => Nar.pasteRows();
-    if ($("#nl_dsort")) $("#nl_dsort").onclick = () => Nar.sortDrawings();
+    $$("[data-sortcol]").forEach((b) => (b.onclick = () => Nar.sortBy(b.dataset.sortcol)));
     if ($("#nl_lock")) $("#nl_lock").onclick = () => {
       lsSet(NAR_LOCK, posLocked(NAR_LOCK) ? "0" : "1");
       const b = $("#nl_lock"), on = posLocked(NAR_LOCK);
       b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.title = POSLOCK_TITLE(on); b.innerHTML = LOCK_SVG(on);
+      $$("[data-sortcol]").forEach((h) => (h.title = Nar.sortTitle(h.dataset.sortcol)));
       Nar.drawRows();
       toast(on ? "Pozicije zaklenjene – premik postavke zamenja samo vsebino, številke ostanejo." : "Pozicije odklenjene – postavka se premakne skupaj s številko.");
     };
@@ -351,23 +352,36 @@ const Nar = {
     if (posLocked(NAR_LOCK)) order.forEach((l, k) => (l.pos = pos[k]));
     if (before.every((l, k) => l === L[slots[k]])) return;
     Nar.setDirty();
-    if (Nar.dsort) { Nar.dsort = ""; Nar.dsortBase = null; const h = $("#nl_dsort"); if (h) { $(".sarr", h).textContent = "⇅"; h.title = Nar.dsortTitle(); h.parentElement.classList.remove("on"); } }
+    if (Nar.dsort) Nar.sortClear();
     Nar.drawRows([L.indexOf(moving[0]), focusF || "drawing_no"]);
   },
-  // ---- sorting by drawing number: a click on the column heading – A→Z (▲), Z→A (▼), back to the order before
-  // the first click. The lines really move (saved, printed and exported in that order), like dragging them:
-  // with Poz. locked the numbers stay in place (1, 2, 3 … in the new order), unlocked every line keeps its own.
-  // Only the lines on screen are sorted (one sklop when filtered); lines without a drawing number go last.
-  dsortTitle() {
-    const lock = posLocked(NAR_LOCK) ? "Poz. je zaklenjena – številke pozicij ostanejo na mestu" : "Poz. ni zaklenjena – vsaka postavka obdrži svojo pozicijo";
-    return (Nar.dsort === "asc" ? "Razvrščeno A→Z. Klik: Z→A" : Nar.dsort === "desc" ? "Razvrščeno Z→A. Klik: vrni vrstni red pred razvrščanjem"
-      : "Razvrsti po številki risbe (klik: A→Z, še klik: Z→A, tretji: nazaj)") + `\n${lock}.`;
+  // ---- sorting from the column heading (Številka risbe, Poz.): A→Z (▲), Z→A (▼), back to the order before the
+  // first click (⇅). The lines really move (saved, printed and exported in that order), like dragging them.
+  // By drawing number the Poz. lock decides the numbers: locked = 1, 2, 3 … stay in place, unlocked = each line
+  // keeps its own. By Poz. every line always keeps its own number (that is what is sorted).
+  // Only the lines on screen are sorted (one sklop when filtered); lines without a value go last.
+  SORT_COLS: { drawing_no: "številki risbe", pos: "poziciji" },
+  sortHead(col, label) {
+    const on = Nar.dsort && Nar.dsortCol === col;
+    return `<button type="button" class="thsort" data-sortcol="${col}" id="nl_sort_${col}" tabindex="-1" title="${esc(Nar.sortTitle(col))}">${label}<span class="sarr" aria-hidden="true">${on ? (Nar.dsort === "asc" ? "▲" : "▼") : "⇅"}</span></button>`;
   },
-  sortDrawings() {
-    if (Nar.frozen()) return;
+  sortTitle(col) {
+    const on = Nar.dsort && Nar.dsortCol === col;
+    const lock = col === "pos" ? "Vsaka postavka obdrži svojo pozicijo."
+      : posLocked(NAR_LOCK) ? "Poz. je zaklenjena – številke pozicij ostanejo na mestu." : "Poz. ni zaklenjena – vsaka postavka obdrži svojo pozicijo.";
+    return (on && Nar.dsort === "asc" ? "Razvrščeno naraščajoče. Klik: padajoče" : on ? "Razvrščeno padajoče. Klik: vrni vrstni red pred razvrščanjem"
+      : `Razvrsti po ${Nar.SORT_COLS[col]} (klik: naraščajoče, še klik: padajoče, tretji: nazaj)`) + "\n" + lock;
+  },
+  sortClear() {
+    Nar.dsort = ""; Nar.dsortCol = ""; Nar.dsortBase = null;
+    $$("[data-sortcol]").forEach((h) => { $(".sarr", h).textContent = "⇅"; h.title = Nar.sortTitle(h.dataset.sortcol); h.parentElement.classList.remove("on"); });
+  },
+  sortBy(col) {
+    if (Nar.frozen() || !Nar.SORT_COLS[col]) return;
     acClose();
     leaveCell("#ngrid");
-    const L = Nar.lines, next = Nar.dsort === "" ? "asc" : Nar.dsort === "asc" ? "desc" : "";
+    const L = Nar.lines, same = Nar.dsort && Nar.dsortCol === col;
+    const next = !same ? "asc" : Nar.dsort === "asc" ? "desc" : "";
     const real = (l) => !Nar.isEmpty(l);
     if (!next) {   // third click: the order (and positions) from before the first click, if the lines are still the same
       const b = Nar.dsortBase, now = L.filter(real);
@@ -377,24 +391,26 @@ const Nar = {
         Nar.lines = [...b.map((x) => x.l), ...tail];
         Nar.setDirty();
       }
-      Nar.dsort = ""; Nar.dsortBase = null;
+      Nar.dsort = ""; Nar.dsortCol = ""; Nar.dsortBase = null;
       Nar.render();
       return;
     }
-    if (!Nar.dsort) Nar.dsortBase = L.filter(real).map((l) => ({ l, pos: l.pos }));
+    if (!Nar.dsort || !Nar.dsortBase) Nar.dsortBase = L.filter(real).map((l) => ({ l, pos: l.pos }));   // kept across columns
     const D = Nar.shown(), slots = [...D].sort((a, b) => a - b), pos = slots.map((s) => L[s].pos);
     const dir = next === "asc" ? 1 : -1;
-    const key = (l) => String(l.drawing_no || "").trim();
+    const key = (l) => String(l[col] || "").trim();
     const order = slots.map((s) => L[s]).sort((x, y) => {
       const a = key(x), b = key(y);
-      if (!a || !b) return (!a) - (!b) || L.indexOf(x) - L.indexOf(y);      // no drawing number: last
+      if (!a || !b) return (!a) - (!b) || L.indexOf(x) - L.indexOf(y);      // no value: last
       return dir * a.localeCompare(b, "sl", { numeric: true, sensitivity: "base" }) || L.indexOf(x) - L.indexOf(y);
     });
     const before = slots.map((s) => L[s]);
     order.forEach((l, k) => (L[slots[k]] = l));
-    if (posLocked(NAR_LOCK)) order.forEach((l, k) => (l.pos = pos[k]));
-    Nar.dsort = next;
-    if (!before.every((l, k) => l === L[slots[k]]) || posLocked(NAR_LOCK) && order.some((l, k) => l.pos !== pos[k])) Nar.setDirty();
+    const renumber = col !== "pos" && posLocked(NAR_LOCK);
+    const posBefore = order.map((l) => l.pos);
+    if (renumber) order.forEach((l, k) => (l.pos = pos[k]));
+    Nar.dsort = next; Nar.dsortCol = col;
+    if (!before.every((l, k) => l === L[slots[k]]) || order.some((l, k) => l.pos !== posBefore[k])) Nar.setDirty();
     Nar.render();
   },
   nextRowInput(k) {
@@ -1247,7 +1263,7 @@ const Nar = {
 };
 
 const NAR_LOCK = "kos_poslock_nar";   // the order grid's lock at POZ. (the artikel grid has its own)
-const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel", "dsort", "dsortBase"];
+const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel", "dsort", "dsortCol", "dsortBase"];
 Docs.hooks.narocilo = {
   stash() { const st = {}; NAR_KEYS.forEach((k) => (st[k] = Nar[k])); return st; },
   info: () => ({ label: (Nar.n && Nar.n.number) || "", title: (Nar.n && Nar.n.name) || "", dirty: !!Nar.dirty }),

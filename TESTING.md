@@ -133,8 +133,9 @@ py tools/test/sort_test.py
   overwritten, new drawings are added; on screen unsaved typed lines are saved first.
 * `rename_test.py` – an artikel renamed in its own screen: unconfirmed orders (saved, or a tab with unsaved
   changes) show the new drawing number / name / artikel number, a confirmed order keeps its own.
-* `sort_test.py` – order list sorted by drawing number from the column heading (A→Z, Z→A, back), natural number
-  order, Poz. lock, sklop filter, saved order, moving by hand clears the arrow, confirmed order can't be sorted.
+* `sort_test.py` – order list sorted by drawing number and by Poz. from the column headings (A→Z, Z→A, back),
+  natural number order, Poz. lock (by Poz. every line keeps its number), sklop filter, saved order, switching
+  columns, moving by hand clears the arrow, confirmed order can't be sorted.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed
