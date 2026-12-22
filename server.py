@@ -931,7 +931,7 @@ class Handler(BaseHTTPRequestHandler):
         d = self.js()
         prev, existing = d["preview"], d.get("existing", "link")
         lines = []
-        created = []
+        created, filled, linked, notes = [], [], [], []
         # check the order first, so nothing is written when the order can't take the import
         nid = int(d.get("narocilo_id") or 0) or None
         if nid:
@@ -965,11 +965,20 @@ class Handler(BaseHTTPRequestHandler):
                 out.append(row)
             return out
         # check every artikel and the order's quantities before anything is written
+        def plan(dr):
+            """-> (existing artikel or None, what to do: new / fill / link / overwrite)"""
+            ex = self.repo.artikel_by_drawing(dr["drawing_no"])
+            if not ex:
+                return None, "new"
+            if self.repo.empty_artikel_for(dr["drawing_no"]):
+                return ex, "fill"       # e.g. typed into the order first: the file brings its kosovnica
+            return ex, "link" if existing == "link" else "overwrite"
+
         for dr in prev["drawings"]:
             if (fnum(dr.get("qty")) or 0) <= 0:
                 raise AppError(f"Risba {dr.get('drawing_no')}: kos mora biti večji od 0.")
-            ex = self.repo.artikel_by_drawing(dr["drawing_no"])
-            if not (ex and existing == "link"):
+            ex, what = plan(dr)
+            if what != "link":
                 self.repo.check_artikel({"drawing_no": dr["drawing_no"], "drawing_name": dr["name"],
                                          "lines": art_lines(dr["lines"])}, ex["id"] if ex else None)
         if prev.get("machine_lines"):
@@ -977,14 +986,22 @@ class Handler(BaseHTTPRequestHandler):
                                      "lines": art_lines(prev["machine_lines"])},
                                     (self.repo.artikel_by_drawing(f"{d.get('number')}-SKUPNO") or {}).get("id"))
         for dr in prev["drawings"]:
-            ex = self.repo.artikel_by_drawing(dr["drawing_no"])
-            if ex and existing == "link":
+            ex, what = plan(dr)
+            if what == "link":
                 aid = ex["id"]
+                linked.append(ex["drawing_no"])
             else:
-                aid = self.repo.save_artikel({"drawing_no": dr["drawing_no"], "drawing_name": dr["name"],
-                                              "lines": art_lines(dr["lines"]), "_log": "uvoženo iz stare kosovnice"},
-                                             ex["id"] if ex else None, self.user)
-                created.append(dr["drawing_no"])
+                data = {"drawing_no": dr["drawing_no"], "drawing_name": dr["name"], "lines": art_lines(dr["lines"]),
+                        "_log": "kosovnica uvožena iz stare kosovnice" if ex else "uvoženo iz stare kosovnice"}
+                if ex:   # the artikel number (and a name the file lacks) stay as they were
+                    data["drawing_no"] = ex["drawing_no"]
+                    data["artikel_no"] = ex.get("artikel_no") or ""
+                    data["drawing_name"] = dr["name"] or ex.get("drawing_name") or ""
+                    if what == "fill":
+                        data["base_updated"] = ex.get("updated")
+                aid = self.repo.save_artikel(data, ex["id"] if ex else None, self.user,
+                                             base_updated=data.pop("base_updated", None))
+                (created if what == "new" else filled).append(ex["drawing_no"] if ex else dr["drawing_no"])
             lines.append({"artikel_id": aid, "drawing_no": dr["drawing_no"], "name": dr["name"], "qty": dr["qty"],
                           "pos": str(len(lines) + 1)})
         if prev.get("machine_lines"):
@@ -995,6 +1012,11 @@ class Handler(BaseHTTPRequestHandler):
             lines.insert(0, {"artikel_id": aid, "drawing_no": dn, "name": "pozicije brez risbe", "qty": 1, "pos": "0"})
         if nid:  # append to an existing order
             have = {l["artikel_id"] for l in cur["lines"]}
+            filecnt = {l["artikel_id"]: l for l in lines}
+            for l in cur["lines"]:   # the order already has this drawing: its quantity stays, a different one is reported
+                f = filecnt.get(l["artikel_id"])
+                if f and abs((fnum(l.get("qty")) or 0) - (fnum(f["qty"]) or 0)) > 1e-9:
+                    notes.append(f"{l['drawing_no']}: v naročilu ostane {fnum(l['qty']):g} kos (v datoteki {fnum(f['qty']):g}).")
             lines = [{k: l.get(k) for k in ("pos", "drawing_no", "name", "artikel_no", "artikel_id", "qty", "note", "sklop")}
                      for l in cur["lines"]] + [l for l in lines if l["artikel_id"] not in have]
             nid, _ = self.repo.save_narocilo({"number": cur["number"], "name": cur["name"] or prev.get("machine_name", ""),
@@ -1003,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             nid, _ = self.repo.save_narocilo({"number": d["number"], "name": d.get("name") or prev.get("machine_name", ""),
                                               "customer": d.get("customer", ""), "lines": lines}, None, self.user)
-        self.ok({"id": nid, "created": created})
+        self.ok({"id": nid, "created": created, "filled": filled, "linked": linked, "notes": notes})
 
     # ------------------------------------------------------------ naročila
     def narocila_list(self, qs):

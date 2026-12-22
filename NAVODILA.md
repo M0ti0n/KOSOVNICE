@@ -42,6 +42,10 @@ odprejo v brskalniku, brez nameščanja.
   zamrzne vse kosovnice. **Številka artikla** (SAOP), vpisana v naročilu, se ob shranjevanju vpiše tudi v artikel,
   če ta še nima številke. Če jo že ima, ostane njegova (sporočilo pove, katera); številke, ki jo ima drug artikel,
   naročilo ne sprejme. »uredi →« pri neshranjenem naročilu najprej shrani, nato odpre artikel.
+  **Stara KOSOVNICA cele naprave v naročilo** (Uvoz ▾): risbe, ki so v naročilu že vpisane brez kosovnice, dobijo
+  kosovnico iz datoteke (številka artikla in količina v naročilu ostaneta; drugačna količina v datoteki se izpiše).
+  Risbe, ki jih v naročilu še ni, se dodajo. Artikli, ki že imajo kosovnico, se samo povežejo – razen če pri uvozu
+  izklopiš »obstoječe risbe samo poveži«, takrat se njihova kosovnica zamenja. Neshranjen seznam se pred uvozom shrani.
 * **MATERIALI** (meni KOSOVNICE → Materiali): ima tri dele.
   * Baza materialov.
   * Prepoznavanje: oblike (pločevina, jeklo okroglo, lama … → PL, D, _) in material (besede z risb → pripona IN/H/MN/-BRON in barva).

@@ -447,12 +447,12 @@ function userMenu() {
 }
 
 let toastT;
-function toast(msg, err = false) {
+function toast(msg, err = false, ms = 0) {
   const t = $("#toast");
   t.textContent = msg;
   t.className = "on" + (err ? " err" : "");
   clearTimeout(toastT);
-  toastT = setTimeout(() => (t.className = ""), err ? 6000 : 2400);
+  toastT = setTimeout(() => (t.className = ""), ms || (err ? 6000 : 2400));
 }
 
 // A question in the app's own dialog, above everything (also above an open modal). The browser's confirm() looks

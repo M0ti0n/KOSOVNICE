@@ -90,6 +90,7 @@ py tools/test/search_delete_test.py
 py tools/test/stock_test.py
 py tools/test/confirm_test.py
 py tools/test/hover_test.py
+py tools/test/legacy_order_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -125,6 +126,9 @@ py tools/test/hover_test.py
   dialog (never the browser's): Esc and Prekliči keep the record, the red button deletes it.
 * `hover_test.py` – »Uvoz ▾« opens after resting the mouse on it for 2 s, an unused hover-opened menu closes when
   the mouse leaves, a used one stays, clicking works as before (artikel and naročilo).
+* `legacy_order_test.py` – an order typed first, then the old KOSOVNICA of the whole machine imported into it: the
+  empty artikli get their kosovnice, artikel numbers and order quantities stay, full artikli are linked or
+  overwritten, new drawings are added; on screen unsaved typed lines are saved first.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

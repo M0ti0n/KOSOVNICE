@@ -1055,7 +1055,19 @@ const Nar = {
     };
   },
   renderLegacy(box, p) {
-    const nNew = p.drawings.filter((d) => !d.exists_id).length;
+    // drawings already typed into this order (saved or not) get the kosovnica from the file, no second line
+    const dk = (s) => String(s || "").toUpperCase().replace(/[\s\-_]+/g, "");
+    const typed = new Set(Nar.lines.filter((l) => l.drawing_no).map((l) => dk(l.drawing_no)));
+    const inOrder = (d) => typed.has(dk(d.drawing_no)) || Nar.lines.some((l) => l.artikel_id && l.artikel_id === d.exists_id);
+    const fills = (d) => (d.exists_id && d.exists_empty) || (!d.exists_id && inOrder(d));
+    const nFill = p.drawings.filter(fills).length, nNew = p.drawings.filter((d) => !d.exists_id && !fills(d)).length;
+    const over = Nar.impOpts && Nar.impOpts.link_existing === false, nFull = p.drawings.length - nNew - nFill;
+    const io = (d) => (inOrder(d) ? " · v naročilu" : "");
+    const badge = (d) => fills(d) ? `<span class="badge ok" title="Risba je vpisana brez kosovnice – kosovnica iz datoteke se vpiše vanjo, artikel ostane isti.">dopolni${io(d)}</span>`
+      : !d.exists_id ? '<span class="badge bad">nov</span>'
+      : `<span class="badge ${over ? "warn" : "ok"}" title="${over ? "Kosovnica artikla se zamenja s tisto iz datoteke." : "Artikel že ima kosovnico – samo se poveže, kosovnica ostane."}">${over ? "prepiše" : "obstaja"}${io(d)}</span>`;
+    const what = [nNew ? `ustvari ${nNew} novih artiklov s kosovnicami` : "", nFill ? `vpiše kosovnico v ${nFill} že vpisanih risb brez kosovnice` : "",
+      nFull ? (over ? `prepiše kosovnico ${nFull} obstoječih artiklov` : `${nFull} obstoječih artiklov s kosovnico samo poveže`) : ""].filter(Boolean).join(", ");
     box.innerHTML = `
       <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span>
         <span class="small muted">· stara KOSOVNICA ${esc(p.machine_name || "")} · ${nn(p.drawings.length, "risb")}</span></div>
@@ -1066,21 +1078,27 @@ const Nar = {
         ${p.drawings.map((d) => {
           const bad = d.lines.filter((l) => l.status !== "ok").length;
           return `<tr><td class="mono">${esc(d.drawing_no)}</td><td>${esc(d.name)}</td><td class="num">${fmtIn(d.qty)}</td><td class="num">${d.lines.length}${bad ? ` <span class="badge warn">${bad}</span>` : ""}</td>
-          <td>${d.exists_id ? '<span class="badge ok">obstaja</span>' : '<span class="badge bad">nov</span>'}</td></tr>`; }).join("")}
+          <td>${badge(d)}</td></tr>`; }).join("")}
       </table>
-      <p class="small muted">Ustvari ${nNew} novih artiklov s kosovnicami${Nar.impOpts && Nar.impOpts.link_existing === false ? " in prepiše obstoječe" : "; obstoječe samo poveže"}. Postavke z oranžno oznako preveri v artiklu.</p>
+      <p class="small muted">Uvoz ${esc(what)}. Risbe, ki so že v naročilu, ostanejo s svojo količino; ostale se dodajo. Postavke z oranžno oznako preveri v artiklu.</p>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         <button class="btn sm" id="ni_drop">Zavrzi</button><button class="btn primary sm" id="ni_ok">Ustvari artikle in ${Nar.n.id ? "dodaj v naročilo" : "naročilo"}</button>
       </div>`;
     $("#ni_drop", box).onclick = () => { Nar.imp = null; Nar.render(); };
     $("#ni_ok", box).onclick = async () => {
       if (!String(Nar.n.number || "").trim()) { toast("Najprej vpiši številko naročila.", true); $("#n_num").focus(); return; }
-      if (Nar.dirty && Nar.n.id) { toast("Najprej shrani spremembe naročila.", true); return; }
+      if (Nar.dirty || !Nar.n.id && Nar.lines.some((l) => l.drawing_no || l.artikel_no)) {
+        // the list typed so far is saved first (its drawing numbers become artikli), then the file fills them
+        await Nar.save();
+        if (Nar.dirty || !Nar.n.id) return;
+      }
       const r = await App.api("POST", "/api/import/legacy-order", { preview: p, number: Nar.n.number, name: Nar.n.name, customer: Nar.n.customer,
         narocilo_id: Nar.n.id, existing: Nar.impOpts && Nar.impOpts.link_existing === false ? "overwrite" : "link" });
       Nar.dirty = false;
       Nar.imp = null;
-      toast(`Uvoženo · novih artiklov: ${r.created.length}`);
+      toast([`Uvoženo · novih artiklov: ${r.created.length}`, (r.filled || []).length ? `dopolnjenih: ${r.filled.length}` : "",
+        (r.linked || []).length ? `samo povezanih: ${r.linked.length}` : ""].filter(Boolean).join(" · ")
+        + ((r.notes || []).length ? "\n" + r.notes.join("\n") : ""), false, (r.notes || []).length ? 9000 : 0);
       if (Nar.n.id === r.id) Nar.open(r.id);
       else { if (!Nar.n.id) Docs.rekey("narocilo", location.hash.split("/")[2], r.id); location.hash = "#/narocilo/" + r.id; }
       App.refreshMeta();

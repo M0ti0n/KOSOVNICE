@@ -839,6 +839,8 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             propose(d["lines"], matcher, repo.groups)
             ex = repo.artikel_by_drawing(d["drawing_no"])
             d["exists_id"] = ex["id"] if ex else None
+            # an artikel that exists only as a drawing number (typed into an order, no kosovnica yet) gets filled
+            d["exists_empty"] = bool(ex) and bool(repo.empty_artikel_for(d["drawing_no"]))
         return {"kind": "legacy_order", "machine_name": parsed["machine_name"], "drawings": parsed["drawings"],
                 "machine_lines": propose(parsed["machine_lines"], matcher, repo.groups), "warnings": parsed["warnings"]}
     sh = sheets[0]
