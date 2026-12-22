@@ -1051,7 +1051,7 @@ class Repo:
         lines = [l for l in lines if l["material_id"] or l["child_id"] or l["naziv"] or (l["kind"] == "mat" and l["pos"])]
         with self.db.transaction():
             if aid:
-                cur = self.db.one("SELECT updated FROM artikli WHERE id=?", (aid,))
+                cur = self.db.one("SELECT updated, drawing_no, drawing_name, artikel_no FROM artikli WHERE id=?", (aid,))
                 if not cur:
                     raise AppError("Artikel ne obstaja.")
                 if base_updated and cur["updated"] != base_updated:
@@ -1062,6 +1062,7 @@ class Repo:
                 head.update(updated=now(), author=who)
                 self.db.update("artikli", aid, head)
                 self.db.exec("DELETE FROM art_lines WHERE artikel_id=?", (aid,))
+                self._sync_order_lines(aid, cur, head, who)
             else:
                 t = now()
                 head.update(created=t, updated=t, author=who, created_by=who, parent_id=data.get("parent_id"),
@@ -1075,6 +1076,35 @@ class Repo:
             self.log("artikel", aid, who, data.get("_log") or f"shranjeno · {len(lines)} vrstic")
         self._aidx_put(aid, head)
         return aid
+
+    def _sync_order_lines(self, aid, old, new, who):
+        """An artikel renamed (drawing number, name, artikel number) in its own screen: the lines of orders that
+        are not confirmed yet show the new values too. A confirmed order keeps what it was confirmed with.
+        The line's own name / artikel number change only where they were the artikel's old one (or empty)."""
+        same = lambda a, b: str(a or "").strip() == str(b or "").strip()
+        if all(same(old.get(k), new.get(k, old.get(k))) for k in ("drawing_no", "drawing_name", "artikel_no")):
+            return
+        rows = self.db.q("""SELECT l.id, l.narocilo_id, l.drawing_no, l.name, l.artikel_no FROM nar_lines l
+                            JOIN narocila n ON n.id = l.narocilo_id
+                            WHERE l.artikel_id=? AND (n.status IS NULL OR n.status<>'potrjeno')""", (aid,))
+        logged = set()
+        for r in rows:
+            upd = {}
+            dn = new.get("drawing_no", old.get("drawing_no"))
+            if not same(r["drawing_no"], dn):
+                upd["drawing_no"] = dn
+            nm = new.get("drawing_name", old.get("drawing_name"))
+            if not same(r["name"], nm) and (not str(r["name"] or "").strip() or same(r["name"], old.get("drawing_name"))):
+                upd["name"] = nm
+            no = new.get("artikel_no", old.get("artikel_no"))
+            if not same(r["artikel_no"], no) and (not str(r["artikel_no"] or "").strip() or same(r["artikel_no"], old.get("artikel_no"))):
+                upd["artikel_no"] = no
+            if not upd:
+                continue
+            self.db.update("nar_lines", r["id"], upd)
+            if r["narocilo_id"] not in logged and "drawing_no" in upd:
+                logged.add(r["narocilo_id"])
+                self.log("narocilo", r["narocilo_id"], who, f"risba {r['drawing_no']} preimenovana v {dn} (v artiklu)")
 
     def check_artikel(self, data, aid=None):
         """Everything save_artikel would refuse, without writing (an import that makes many artikli checks
@@ -1227,9 +1257,11 @@ class Repo:
         when it is shown again, since its artikli may have been fixed in the meantime)."""
         out = {}
         for aid in {int(i) for i in ids or [] if str(i).isdigit()}:
-            if self.artikel(aid, with_lines=False):
+            a = self.artikel(aid, with_lines=False)
+            if a:
                 st, rep = self._art_state(aid)
-                out[str(aid)] = {"state": st, "net": rep["net"]}
+                out[str(aid)] = {"state": st, "net": rep["net"], "drawing_no": a["drawing_no"],
+                                 "drawing_name": a["drawing_name"] or "", "artikel_no": a["artikel_no"] or ""}
         return out
 
     def narocilo_full(self, nid):
@@ -1261,6 +1293,7 @@ class Repo:
             ln["net"] = rep["net"]
             ln["artikel"] = {"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"],
                              "artikel_no": a["artikel_no"]}
+            ln["drawing_no"] = a["drawing_no"]     # renamed in the artikel before 2.11.4 – the order shows the artikel's
             if st != "nov":
                 done += 1
         n["done"] = done

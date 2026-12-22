@@ -42,6 +42,9 @@ odprejo v brskalniku, brez nameščanja.
   zamrzne vse kosovnice. **Številka artikla** (SAOP), vpisana v naročilu, se ob shranjevanju vpiše tudi v artikel,
   če ta še nima številke. Če jo že ima, ostane njegova (sporočilo pove, katera); številke, ki jo ima drug artikel,
   naročilo ne sprejme. »uredi →« pri neshranjenem naročilu najprej shrani, nato odpre artikel.
+  Če v artiklu spremeniš **številko risbe**, naziv ali številko artikla, se sprememba pokaže tudi v vseh
+  nepotrjenih naročilih s tem artiklom (naziv ali številka, ki je v naročilu vpisana drugače, ostane). Potrjeno
+  naročilo ostane, kot je bilo potrjeno. Preimenovanje se zapiše v zgodovino naročila.
   **Stara KOSOVNICA cele naprave v naročilo** (Uvoz ▾): risbe, ki so v naročilu že vpisane brez kosovnice, dobijo
   kosovnico iz datoteke (številka artikla in količina v naročilu ostaneta; drugačna količina v datoteki se izpiše).
   Risbe, ki jih v naročilu še ni, se dodajo. Artikli, ki že imajo kosovnico, se samo povežejo – razen če pri uvozu

@@ -1159,7 +1159,15 @@ const Nar = {
     let changed = false;
     Nar.lines.forEach((l) => {
       const x = l.artikel_id && r[String(l.artikel_id)];
-      if (x && (x.state !== l.state || x.net !== l.net)) { l.state = x.state; l.net = x.net; changed = true; }
+      if (!x) return;
+      if (x.state !== l.state || x.net !== l.net) { l.state = x.state; l.net = x.net; changed = true; }
+      // the artikel was renamed in its own tab meanwhile: this (unsaved) order shows the new drawing number too;
+      // the line's own name / artikel number only where they were the artikel's (or empty)
+      const was = l.artikel || {};
+      if (x.drawing_no && x.drawing_no !== l.drawing_no) { l.drawing_no = x.drawing_no; changed = true; }
+      if (x.drawing_name !== (was.drawing_name || "") && (!l.name || l.name === was.drawing_name)) { l.name = x.drawing_name; changed = true; }
+      if (x.artikel_no !== (was.artikel_no || "") && (!l.artikel_no || l.artikel_no === was.artikel_no)) { l.artikel_no = x.artikel_no; changed = true; }
+      l.artikel = { ...was, id: l.artikel_id, drawing_no: x.drawing_no, drawing_name: x.drawing_name, artikel_no: x.artikel_no };
     });
     if (!changed) return;
     Nar.n.done = Nar.lines.filter((l) => l.artikel_id && l.state && l.state !== "nov").length;
