@@ -277,13 +277,13 @@ def read_pdf(data):
                     best, best_score, best_at = rows, sc, (pi, ti)
             for w in page.extract_words(keep_blank_chars=False, use_text_flow=False):
                 words_all.append({"x": w["x0"], "y": -w["top"] - page.page_number * 10000, "h": w["bottom"] - w["top"],
-                                  "text": w["text"]})
+                                  "text": w["text"], "page": page.page_number})
         if best and best_score >= 200:
             return _pdf_continued(best, best_at, tables)
         listed = read_pdf_list(pdf)
         if listed:
             return listed
-    rows = rows_from_positioned(words_all, merge_words=True)
+    rows = rows_from_positioned(words_all, merge_words=True, paged=True)
     return rows or (best or [])
 
 
@@ -522,9 +522,11 @@ def _align(cx, hx):
     return out
 
 
-def rows_from_positioned(items, merge_words=False):
+def rows_from_positioned(items, merge_words=False, paged=False):
     """Rebuild a table from positioned texts: find the header row, use its cells
-    as column anchors, read the rows next to it (above or below)."""
+    as column anchors, read the rows next to it (above or below).
+    paged (PDF, items carry 'page'): a list without table lines printed over several pages goes on at the top
+    of the next pages in the same columns – with or without the header printed again, under a page title."""
     items = [i for i in items if i["text"].strip()]
     if not items:
         return []
@@ -593,6 +595,34 @@ def rows_from_positioned(items, merge_words=False):
             k = col(c["x"])
             r[k] = (r[k] + " " + c["text"]).strip()
         return r
+
+    if paged and body is below and body and "page" in head[0]:
+        last_page = max(c.get("page", 0) for ln in body for c in ln)
+        pages = sorted({i["page"] for i in items if i.get("page", 0) > last_page})
+        widths = sorted(len({col_of(c["x"]) for c in ln}) for ln in body)
+        need = max(2, int(widths[len(widths) // 2] * 0.6 + 0.999))   # a data line fills most of the usual columns
+        for pg in pages:
+            if pg != last_page + 1:
+                break
+            plines = _group_lines([i for i in items if i.get("page") == pg and lo <= i["x"] <= hi], h, merge_words)
+            got, prev_y, gap = [], None, None
+            for ln in plines:
+                ncol = len({col_of(c["x"]) for c in ln})
+                big = max((c.get("h") or h) for c in ln) > 1.25 * h
+                if not got and (ncol < need or big or _header_score([c["text"] for c in ln])[0] >= 2):
+                    continue          # page title, the header printed again
+                y = ln[0]["y"]
+                if got:
+                    d = abs(prev_y - y)
+                    gap = gap or d
+                    if d > max(gap * 2.5, h * 4) or ncol < 2:
+                        break
+                got.append(ln)
+                prev_y = y
+            if not got:
+                break
+            body = body + got
+            last_page = pg
 
     return [[c["text"] for c in head]] + [to_row(ln) for ln in body]
 
@@ -716,7 +746,7 @@ def table_to_lines(rows, header_i, mapping):
         d = {}
         for k, f in mapping.items():
             if f and k < len(r):
-                d[f] = r[k]
+                d[f] = r[k] if isinstance(r[k], str) else cell(r[k])   # readers give text; numbers from elsewhere too
         if not any(str(v).strip() for v in d.values()):
             continue
         if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):

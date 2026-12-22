@@ -76,10 +76,45 @@ To start over, stop the server and delete `C:\kos-test\data`.
 
 ## 2. Automated tests (must pass first)
 
-Both scripts start their **own** server on a free port with a **temporary, empty** database, so they are safe.
-Run them from the app folder:
+Every suite starts its **own** server on a free port with a **temporary, empty** database, so they are safe.
+The quickest way – **one command runs them all** and writes a report:
 
 ```
+py tools/test/run_all.py
+```
+
+```
+py tools/test/run_all.py --quick
+```
+
+`--quick` leaves out the browser suites (no Playwright needed, ~3 minutes); `--only import,workflow` runs some;
+`--list` shows them. Report: `tools/test/results/RESULTS.md` (table of suites, every failed check), `results.json`,
+and each suite's full output in `results/<suite>.log`. Exit code 0 = everything passed.
+
+The harness suites (shared helpers in `tools/test/harness.py` – server, checks, file builders, an independent mass
+calculator written from the KOSOVNICA rules, not from the app's code):
+
+* `import_test.py` – import logic file by file: Excel header anywhere / German / English / missing, units
+  (`4 kos`, `1.250`, `12,5`, `1 250 mm`), unreadable and negative values marked »preveri«, dimensions (`500x400`,
+  `L=1250`, `Ø380/60`, `L=` in the name, sizes after the profile), CSV (`;` `,` tab, UTF-8, BOM, Windows-1250),
+  several sheets, re-mapping, remembered column profiles, PDF lists (with and without table lines, over several
+  pages, header repeated or not), DXF parts-list tables, old KOSOVNICA (one drawing, whole machine, per-piece
+  division, no duplicates on a second import), broken files, a 2000-line table, and the imported BOM's masses
+  plus an export → import round trip.
+* `workflow_test.py` – end to end: every calculation kind with KOREKCIJA formula, ring, sub-assemblies (loops
+  refused), copy, artikel from positions, an order from typed drawing numbers to confirmation (frozen BOMs,
+  changed artikel, refreshed line, unlock, sklopi reports, delete rules), two people saving the same artikel,
+  16 parallel saves, 6 people creating the same order number at once, search, Excel exports, a server restart,
+  the backup.
+* `fuzz_test.py` – random input with a fixed seed (`--seed N` for another run): numbers, dimensions, KOREKCIJA
+  formulas against ordinary arithmetic, random tables, damaged files, random uploads (never a server error).
+
+The suites one by one:
+
+```
+py tools/test/import_test.py
+py tools/test/workflow_test.py
+py tools/test/fuzz_test.py
 py tools/test/api_test.py --samples <folder with sample files>
 py tools/test/api_test.py --no-signin
 py tools/test/ui_test.py --shots test_screens
