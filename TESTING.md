@@ -92,6 +92,7 @@ py tools/test/confirm_test.py
 py tools/test/hover_test.py
 py tools/test/legacy_order_test.py
 py tools/test/rename_test.py
+py tools/test/sort_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -132,6 +133,8 @@ py tools/test/rename_test.py
   overwritten, new drawings are added; on screen unsaved typed lines are saved first.
 * `rename_test.py` – an artikel renamed in its own screen: unconfirmed orders (saved, or a tab with unsaved
   changes) show the new drawing number / name / artikel number, a confirmed order keeps its own.
+* `sort_test.py` – order list sorted by drawing number from the column heading (A→Z, Z→A, back), natural number
+  order, Poz. lock, sklop filter, saved order, moving by hand clears the arrow, confirmed order can't be sorted.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

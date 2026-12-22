@@ -112,7 +112,7 @@ const Nar = {
     Nar.n = n;
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     if (!Nar.lines.length && !Nar.frozen()) Nar.lines.push(Nar.empty());
-    Nar.dirty = false; Nar.imp = null; Nar.impOpts = {};
+    Nar.dirty = false; Nar.imp = null; Nar.impOpts = {}; Nar.dsort = ""; Nar.dsortBase = null;
     if (!Array.isArray(Nar.n.sklopi)) Nar.n.sklopi = [];
     Nar.view = st ? st.view : lsGet("kos_nar_view", ""); Nar.skFilter = st ? st.skFilter : ""; Nar.pSel = st ? st.pSel : []; Nar.mapSel = st && st.mapSel ? st.mapSel : [];
     Nar.tab = st ? st.tab : Nar.n.id ? "struktura" : "uvoz";
@@ -162,7 +162,7 @@ const Nar = {
         </div>
         <div class="gridwrap">
           <table class="g" id="ngrid">
-            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px;white-space:nowrap">Poz.${Nar.frozen() ? "" : `<button class="poslock ${posLocked(NAR_LOCK) ? "on" : ""}" id="nl_lock" tabindex="-1" aria-pressed="${posLocked(NAR_LOCK)}" title="${POSLOCK_TITLE(posLocked(NAR_LOCK))}">${LOCK_SVG(posLocked(NAR_LOCK))}</button>`}</th><th style="width:200px">Številka risbe</th><th>Naziv</th>
+            <thead><tr><th style="width:24px"><input type="checkbox" id="nl_all" class="rowchk" tabindex="-1" aria-label="Izberi vse postavke" title="izberi vse prikazane"></th><th style="width:8px"></th><th style="width:52px;white-space:nowrap">Poz.${Nar.frozen() ? "" : `<button class="poslock ${posLocked(NAR_LOCK) ? "on" : ""}" id="nl_lock" tabindex="-1" aria-pressed="${posLocked(NAR_LOCK)}" title="${POSLOCK_TITLE(posLocked(NAR_LOCK))}">${LOCK_SVG(posLocked(NAR_LOCK))}</button>`}</th><th style="width:200px" class="${Nar.dsort ? "on" : ""}">${Nar.frozen() ? "Številka risbe" : `<button type="button" class="thsort" id="nl_dsort" tabindex="-1" title="${esc(Nar.dsortTitle())}">Številka risbe<span class="sarr" aria-hidden="true">${Nar.dsort === "asc" ? "▲" : Nar.dsort === "desc" ? "▼" : "⇅"}</span></button>`}</th><th>Naziv</th>
               <th style="width:140px">Sklop</th><th style="width:86px">Artikel</th><th style="width:70px" class="num">Kos</th><th style="width:130px">Stanje</th></tr></thead>
             <tbody></tbody>
           </table>
@@ -199,6 +199,7 @@ const Nar = {
     if ($("#nl_del")) $("#nl_del").onclick = () => Nar.delSelected();
     if ($("#nl_copy")) $("#nl_copy").onclick = () => Nar.copyRows();
     if ($("#nl_paste")) $("#nl_paste").onclick = () => Nar.pasteRows();
+    if ($("#nl_dsort")) $("#nl_dsort").onclick = () => Nar.sortDrawings();
     if ($("#nl_lock")) $("#nl_lock").onclick = () => {
       lsSet(NAR_LOCK, posLocked(NAR_LOCK) ? "0" : "1");
       const b = $("#nl_lock"), on = posLocked(NAR_LOCK);
@@ -350,7 +351,51 @@ const Nar = {
     if (posLocked(NAR_LOCK)) order.forEach((l, k) => (l.pos = pos[k]));
     if (before.every((l, k) => l === L[slots[k]])) return;
     Nar.setDirty();
+    if (Nar.dsort) { Nar.dsort = ""; Nar.dsortBase = null; const h = $("#nl_dsort"); if (h) { $(".sarr", h).textContent = "⇅"; h.title = Nar.dsortTitle(); h.parentElement.classList.remove("on"); } }
     Nar.drawRows([L.indexOf(moving[0]), focusF || "drawing_no"]);
+  },
+  // ---- sorting by drawing number: a click on the column heading – A→Z (▲), Z→A (▼), back to the order before
+  // the first click. The lines really move (saved, printed and exported in that order), like dragging them:
+  // with Poz. locked the numbers stay in place (1, 2, 3 … in the new order), unlocked every line keeps its own.
+  // Only the lines on screen are sorted (one sklop when filtered); lines without a drawing number go last.
+  dsortTitle() {
+    const lock = posLocked(NAR_LOCK) ? "Poz. je zaklenjena – številke pozicij ostanejo na mestu" : "Poz. ni zaklenjena – vsaka postavka obdrži svojo pozicijo";
+    return (Nar.dsort === "asc" ? "Razvrščeno A→Z. Klik: Z→A" : Nar.dsort === "desc" ? "Razvrščeno Z→A. Klik: vrni vrstni red pred razvrščanjem"
+      : "Razvrsti po številki risbe (klik: A→Z, še klik: Z→A, tretji: nazaj)") + `\n${lock}.`;
+  },
+  sortDrawings() {
+    if (Nar.frozen()) return;
+    acClose();
+    leaveCell("#ngrid");
+    const L = Nar.lines, next = Nar.dsort === "" ? "asc" : Nar.dsort === "asc" ? "desc" : "";
+    const real = (l) => !Nar.isEmpty(l);
+    if (!next) {   // third click: the order (and positions) from before the first click, if the lines are still the same
+      const b = Nar.dsortBase, now = L.filter(real);
+      if (b && b.length === now.length && b.every((x) => now.includes(x.l))) {
+        const tail = L.filter((l) => !real(l));
+        b.forEach((x) => (x.l.pos = x.pos));
+        Nar.lines = [...b.map((x) => x.l), ...tail];
+        Nar.setDirty();
+      }
+      Nar.dsort = ""; Nar.dsortBase = null;
+      Nar.render();
+      return;
+    }
+    if (!Nar.dsort) Nar.dsortBase = L.filter(real).map((l) => ({ l, pos: l.pos }));
+    const D = Nar.shown(), slots = [...D].sort((a, b) => a - b), pos = slots.map((s) => L[s].pos);
+    const dir = next === "asc" ? 1 : -1;
+    const key = (l) => String(l.drawing_no || "").trim();
+    const order = slots.map((s) => L[s]).sort((x, y) => {
+      const a = key(x), b = key(y);
+      if (!a || !b) return (!a) - (!b) || L.indexOf(x) - L.indexOf(y);      // no drawing number: last
+      return dir * a.localeCompare(b, "sl", { numeric: true, sensitivity: "base" }) || L.indexOf(x) - L.indexOf(y);
+    });
+    const before = slots.map((s) => L[s]);
+    order.forEach((l, k) => (L[slots[k]] = l));
+    if (posLocked(NAR_LOCK)) order.forEach((l, k) => (l.pos = pos[k]));
+    Nar.dsort = next;
+    if (!before.every((l, k) => l === L[slots[k]]) || posLocked(NAR_LOCK) && order.some((l, k) => l.pos !== pos[k])) Nar.setDirty();
+    Nar.render();
   },
   nextRowInput(k) {
     // next row as shown on screen (the list can be grouped by sklop)
@@ -1202,7 +1247,7 @@ const Nar = {
 };
 
 const NAR_LOCK = "kos_poslock_nar";   // the order grid's lock at POZ. (the artikel grid has its own)
-const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel"];
+const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel", "dsort", "dsortBase"];
 Docs.hooks.narocilo = {
   stash() { const st = {}; NAR_KEYS.forEach((k) => (st[k] = Nar[k])); return st; },
   info: () => ({ label: (Nar.n && Nar.n.number) || "", title: (Nar.n && Nar.n.name) || "", dirty: !!Nar.dirty }),

@@ -316,6 +316,13 @@ ostanejo na mestu, premakne se samo vsebina (preštevilčenje). Nastavitev si za
 Enako deluje v **naročilu** (ročka na koncu polja Naziv, ključavnica pri Poz. – naročilo ima svojo, neodvisno od
 artikla). Če je seznam filtriran na en sklop, se premikajo samo prikazane postavke, ostale ostanejo na mestu in obdržijo
 številke. V pogledu »Razvrsti po sklopih« se postavke premikajo znotraj svojega sklopa (sklop zamenjaš v stolpcu Sklop).
+
+**Razvrščanje po številki risbe** (naročilo): klik na naslov stolpca **Številka risbe** razvrsti postavke A→Z (▲),
+drugi klik Z→A (▼), tretji vrne vrstni red, kot je bil pred prvim klikom (⇅). Številke se primerjajo kot številke
+(1561-03-2 pred 1561-03-10). Postavke se res premaknejo (shranjeno, natisnjeno in izvoženo v tem vrstnem redu), zato za
+pozicije velja ista ključavnica pri **Poz.**: zaklenjeno – številke 1, 2, 3 … ostanejo na mestu; odklenjeno – vsaka
+postavka obdrži svojo. Če je seznam filtriran na sklop, se razvrstijo samo njegove postavke. Postavke brez številke
+risbe gredo na konec. Potrjenega naročila ni mogoče razvrščati.
 Potrjenega naročila ni mogoče preurejati.
 
 **Dopolnjevanje kosovnice:** če artikel že ima vrstice (npr. iz DXF za laser) in nato uvoziš risbo s kosovnico, je privzeto
