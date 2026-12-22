@@ -393,7 +393,7 @@ const Auth = {
     return Auth.pending;
   },
   async signOut() {
-    if (Docs.anyDirty() && !confirm("Nekateri zavihki imajo neshranjene spremembe. Se vseeno odjavim?")) return;
+    if (Docs.anyDirty() && !(await ask("Nekateri zavihki imajo neshranjene spremembe – ob odjavi se izgubijo.", { title: "Se vseeno odjavim?", ok: "Odjava", danger: true }))) return;
     await fetch("/api/auth/signout", { method: "POST" });
     location.hash = "#/domov";
     location.reload();
@@ -421,7 +421,7 @@ const Auth = {
         if (a !== b) return toast("Gesli se ne ujemata.", true);
         send(a);
       };
-      if ($("#pw_rm", box)) $("#pw_rm", box).onclick = () => confirm("Odstranim tvoje geslo?") && send("");
+      if ($("#pw_rm", box)) $("#pw_rm", box).onclick = async () => (await ask("Prijavil se bo lahko vsak, ki pozna tvoje ime.", { title: "Odstranim tvoje geslo?", ok: "Odstrani geslo", danger: true })) && send("");
       $("#pw_out", box).onclick = () => { close(); Auth.signOut(); };
     });
   },
@@ -453,6 +453,41 @@ function toast(msg, err = false) {
   t.className = "on" + (err ? " err" : "");
   clearTimeout(toastT);
   toastT = setTimeout(() => (t.className = ""), err ? 6000 : 2400);
+}
+
+// A question in the app's own dialog, above everything (also above an open modal). The browser's confirm() looks
+// like a message from the browser itself – people take it for "leave this page?". Resolves true / false;
+// Esc, a click outside and Prekliči = false. o: { title, ok, cancel, danger }
+function ask(text, o = {}) {
+  return new Promise((resolve) => {
+    const prev = document.activeElement, el = document.createElement("div");
+    el.className = "askbox";
+    el.innerHTML = `<div class="askbox-in" role="alertdialog" aria-modal="true" aria-labelledby="ask_t" aria-describedby="ask_x">
+      <h2 id="ask_t">${o.danger ? '<span class="ask-ic" aria-hidden="true">!</span>' : ""}${esc(o.title || "Potrdi")}</h2>
+      <div id="ask_x" class="ask-x">${String(text).split("\n\n").map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("")}</div>
+      <div class="ask-b"><button type="button" class="btn" data-no>${esc(o.cancel || "Prekliči")}</button>
+        <button type="button" class="btn ${o.danger ? "danger-solid" : "primary"}" data-yes>${esc(o.ok || "V redu")}</button></div></div>`;
+    document.body.appendChild(el);
+    const done = (v) => {
+      document.removeEventListener("keydown", key, true);
+      el.remove();
+      if (prev && prev.isConnected && prev.focus) prev.focus({ preventScroll: true });
+      resolve(v);
+    };
+    const key = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+      else if (e.key === "Tab") {   // keep the focus inside the question
+        const b = $$("button", el), i = b.indexOf(document.activeElement);
+        e.preventDefault();
+        b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus();
+      }
+    };
+    document.addEventListener("keydown", key, true);
+    $("[data-yes]", el).onclick = () => done(true);
+    $("[data-no]", el).onclick = () => done(false);
+    el.onmousedown = (e) => { if (e.target === el) done(false); };
+    $(o.danger ? "[data-no]" : "[data-yes]", el).focus();   // Enter on a delete question = Prekliči (the safe answer)
+  });
 }
 
 function modal(html, onMount) {
@@ -863,11 +898,11 @@ const Docs = {
     Docs.save();
     return d;
   },
-  close(key, force) {
+  async close(key, force) {
     const d = Docs.find(key);
     if (!d) return;
     const live = Docs.active === key && Docs.hooks[d.kind] ? Docs.hooks[d.kind].info() : d;
-    if (!force && live.dirty && !confirm(`${live.label || "Dokument"} ima neshranjene spremembe. Zaprem zavihek in jih zavržem?`)) return;
+    if (!force && live.dirty && !(await ask("Neshranjene spremembe bodo zavržene.", { title: `Zaprem ${live.label || "zavihek"}?`, ok: "Zapri in zavrzi", danger: true }))) return;
     const i = Docs.list.indexOf(d);
     Docs.list.splice(i, 1);
     Docs.save();

@@ -594,3 +594,14 @@ table.stab tr.picked td { background: var(--sel-bg, rgba(43, 108, 176, .10)); }
 .zs-probe { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 10px; margin: 4px 0 8px; font-size: 13px; }
 .zs-wh { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .stock-short { color: var(--bad, #c53030); font-weight: 600; }
+
+/* the app's own question dialog (ask) – instead of the browser's confirm() */
+.askbox { position: fixed; inset: 0; z-index: 200; background: rgba(20, 30, 45, .45); display: flex; align-items: flex-start; justify-content: center; padding-top: 16vh; }
+.askbox-in { background: var(--card); color: var(--ink); border-radius: 12px; width: min(480px, 92vw); padding: 20px 22px 16px; box-shadow: 0 24px 70px rgba(0, 0, 0, .3); border: 1px solid var(--line); }
+.askbox-in h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 10px; }
+.ask-ic { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--bad); color: #fff; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.ask-x { font-size: 14px; color: var(--ink-2); max-height: 50vh; overflow: auto; }
+.ask-x p { margin: 0 0 8px; white-space: pre-line; }
+.ask-b { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn.danger-solid:hover { filter: brightness(1.08); }

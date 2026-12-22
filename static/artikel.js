@@ -1433,13 +1433,15 @@ function copyArtikel() {
 async function fromPositions() {
   if (ED.dirty) { toast("Najprej shrani spremembe.", true); return; }
   const pos = ED.lines.filter((l) => ED.sel.has(l)).map((l) => l.pos).filter(Boolean);
-  if (!confirm(`Ustvarim nov artikel ${ED.a.drawing_no}-POZ-${pos.join("-")} s pozicijami ${pos.join(", ")}?`)) return;
+  if (!(await ask(`Nov artikel ${ED.a.drawing_no}-POZ-${pos.join("-")} s pozicijami ${pos.join(", ")}.`, { title: "Nov artikel iz pozicij?", ok: "Ustvari artikel" }))) return;
   const r = await App.api("POST", `/api/artikli/${ED.a.id}/from-positions`, { positions: pos });
   toast("Nov artikel ustvarjen.");
   location.hash = "#/artikel/" + r.id;
 }
 async function deleteArtikel() {
-  if (!confirm(`Izbrišem artikel ${ED.a.drawing_no}?`)) return;
+  const a = ED.a, rows = ED.lines.filter((l) => !isEmptyLine(l)).length;
+  if (!(await ask(`Izbrisan bo artikel ${a.drawing_no}${a.drawing_name ? " – " + a.drawing_name : ""}${a.artikel_no ? ` (artikel ${a.artikel_no})` : ""} in njegova kosovnica (${nn(rows, "vrstic")}).\n\nArtikla, ki je uporabljen v naročilu ali v drugem artiklu, ni mogoče izbrisati. Brisanja ni mogoče razveljaviti.`,
+    { title: "Izbriši artikel?", ok: "Izbriši artikel", danger: true }))) return;
   await App.api("DELETE", `/api/artikli/${ED.a.id}`);
   ED.dirty = false;
   Docs.close(Docs.key("artikel", ED.a.id), true);

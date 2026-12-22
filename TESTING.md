@@ -88,6 +88,7 @@ py tools/test/rows_edge_test.py
 py tools/test/order_link_test.py
 py tools/test/search_delete_test.py
 py tools/test/stock_test.py
+py tools/test/confirm_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -119,6 +120,8 @@ py tools/test/stock_test.py
   warehouses, "available", other confirmed orders, broken / old file, missing folder, admin-only, background reader.
 * `search_delete_test.py` – ticking artikli on the search screen and deleting them (a sub-assembly after its
   parent, one used in an order stays with the reason, open tabs of deleted artikli close).
+* `confirm_test.py` – deleting a naročilo / artikel and closing a tab with unsaved changes ask in the app's own
+  dialog (never the browser's): Esc and Prekliči keep the record, the red button deletes it.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

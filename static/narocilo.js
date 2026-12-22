@@ -505,9 +505,9 @@ const Nar = {
     const mv = (i, d) => { if (i + d < 0 || i + d >= sk.length) return; const [k] = sk.splice(i, 1); sk.splice(i + d, 0, k); Nar.skChanged(); };
     $$("[data-sku]", box).forEach((b) => (b.onclick = () => mv(Number(b.dataset.sku), -1)));
     $$("[data-skd]", box).forEach((b) => (b.onclick = () => mv(Number(b.dataset.skd), 1)));
-    $$("[data-skx]", box).forEach((b) => (b.onclick = () => {
+    $$("[data-skx]", box).forEach((b) => (b.onclick = async () => {
       const k = sk[Number(b.dataset.skx)], n = cnt(k.id).length;
-      if (!confirm(`Izbrišem sklop ${k.name}?${n ? ` ${n} risb ostane brez sklopa.` : ""}`)) return;
+      if (!(await ask(`Sklop ${k.name} bo izbrisan.${n ? `\n\nPostavke v tem sklopu (${n}) ostanejo brez sklopa.` : ""}`, { title: "Izbriši sklop?", ok: "Izbriši sklop", danger: true }))) return;
       Nar.lines.forEach((l) => { if (l.sklop === k.id) l.sklop = ""; });
       sk.splice(sk.indexOf(k), 1);
       if (Nar.skFilter === k.id) Nar.skFilter = "";
@@ -1122,7 +1122,8 @@ const Nar = {
   async confirm() {
     if (Nar.dirty) { toast("Najprej shrani.", true); return; }
     const notDone = Nar.lines.filter((l) => l.state !== "ok").length;
-    if (!confirm(`Potrdim naročilo ${Nar.n.number}? Kosovnice vseh artiklov se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.` + (notDone ? `\n\nPozor: niso v stanju ✓ (nov / preveri): ${nn(notDone, "postavk")}.` : ""))) return;
+    if (!(await ask(`Kosovnice vseh artiklov naročila ${Nar.n.number} se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.` + (notDone ? `\n\nPozor: niso v stanju ✓ (nov / preveri): ${nn(notDone, "postavk")}.` : ""),
+      { title: "Potrdi naročilo?", ok: "Potrdi naročilo" }))) return;
     Nar.n = await App.api("POST", `/api/narocila/${Nar.n.id}/confirm`);
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     toast("Naročilo potrjeno.");
@@ -1149,7 +1150,8 @@ const Nar = {
 
   async refreshLine(lineId) {
     const l = Nar.lines.find((x) => x.id === lineId);
-    if (!confirm(`Prevzamem trenutno kosovnico ${l.drawing_no} v naročilo ${Nar.n.number}?\n\nSpremenjeno po potrditvi: ${(l.changed_items || []).join(", ")}\n\nZamenja se samo ta postavka (z vsemi podsestavi), ostale ostanejo zamrznjene. Sprememba se zapiše v zgodovino naročila.`)) return;
+    if (!(await ask(`Spremenjeno po potrditvi: ${(l.changed_items || []).join(", ")}\n\nZamenja se samo ta postavka (z vsemi podsestavi), ostale ostanejo zamrznjene. Sprememba se zapiše v zgodovino naročila.`,
+      { title: `Prevzamem trenutno kosovnico ${l.drawing_no}?`, ok: "Prevzemi" }))) return;
     Nar.n = await App.api("POST", `/api/narocila/${Nar.n.id}/refresh-line`, { line_id: lineId });
     Nar.lines = Nar.n.lines.map((x) => ({ ...x }));
     const h = (Nar.n.history || [])[0];
@@ -1157,14 +1159,16 @@ const Nar = {
     Nar.render();
   },
   async unlock() {
-    if (!confirm("Odklenem naročilo? Zamrznjene kosovnice se zavržejo – naročilo bo spet uporabljalo trenutne kosovnice artiklov.")) return;
+    if (!(await ask("Zamrznjene kosovnice se zavržejo – naročilo bo spet uporabljalo trenutne kosovnice artiklov.", { title: "Odklenem naročilo?", ok: "Odkleni", danger: true }))) return;
     Nar.n = await App.api("POST", `/api/narocila/${Nar.n.id}/unlock`);
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     if (!Nar.lines.length) Nar.lines.push(Nar.empty());
     Nar.render();
   },
   async del() {
-    if (!confirm(`Izbrišem naročilo ${Nar.n.number}? Artikli ostanejo.`)) return;
+    const n = Nar.n, what = [n.name, n.customer].filter(Boolean).join(" · ");
+    if (!(await ask(`Izbrisano bo naročilo ${n.number}${what ? ` (${what})` : ""}, ${nn(Nar.lines.filter((l) => !Nar.isEmpty(l)).length, "postavk")}.\n\nArtikli in njihove kosovnice ostanejo. Brisanja ni mogoče razveljaviti.`,
+      { title: "Izbriši naročilo?", ok: "Izbriši naročilo", danger: true }))) return;
     await App.api("DELETE", `/api/narocila/${Nar.n.id}`);
     Nar.dirty = false;
     Docs.close(Docs.key("narocilo", Nar.n.id), true);

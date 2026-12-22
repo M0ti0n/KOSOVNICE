@@ -22,6 +22,9 @@ odprejo v brskalniku, brez nameščanja.
   **Brisanje artiklov:** v tabeli artiklov jih označi s kljukico (kljukica v glavi = vsi prikazani) in klikni
   **Izbriši izbrane**. Artikel, ki je uporabljen v naročilu ali v artiklu, ki ni izbran, ostane – sporočilo pove,
   kje je uporabljen. Podsestav, ki je izbran skupaj s svojim artiklom, se izbriše.
+  **Potrditev brisanja:** pred vsakim brisanjem (naročila, artikla, izbranih artiklov, sklopa) program odpre svoje
+  okno z vprašanjem in pove, kaj bo izbrisano. Rdeči gumb izbriše; **Prekliči**, tipka Esc ali klik ob oknu
+  ne naredi ničesar. Enter v tem oknu pomeni Prekliči, da se nič ne izbriše po pomoti.
   Z gumbom **Stolpci ▾** desno nad tabelo izbereš, kateri stolpci so vidni (številka risbe / naročila ostane
   vedno); izbira se zapomni na tem računalniku.
 * **Meni KOSOVNICE** (klik na logotip): Artikli in naročila (iskanje), Materiali (številka = opozorila v bazi

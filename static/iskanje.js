@@ -167,7 +167,8 @@ document.addEventListener("click", () => $$(".colmenu").forEach((m) => (m.hidden
 async function srDeleteArtikli(list) {
   if (!list.length) return;
   const names = list.slice(0, 12).map((a) => `  ${a.drawing_no}${a.drawing_name ? " – " + a.drawing_name : ""}`).join("\n") + (list.length > 12 ? `\n  … in še ${list.length - 12}` : "");
-  if (!confirm(`Izbrišem ${nn(list.length, "artiklov")} s kosovnicami?\n\n${names}\n\nArtikli, ki so uporabljeni v naročilu ali v drugem artiklu, ostanejo. Brisanja ni mogoče razveljaviti.`)) return;
+  if (!(await ask(`${names}\n\nArtikli, ki so uporabljeni v naročilu ali v drugem artiklu, ostanejo. Brisanja ni mogoče razveljaviti.`,
+    { title: `Izbrišem izbrane artikle (${list.length})?`, ok: "Izbriši", danger: true }))) return;
   const r = await App.api("POST", "/api/artikli/delete", { ids: list.map((a) => a.id) });
   r.deleted.forEach((d) => { SR.asel.delete(d.id); const k = Docs.key("artikel", d.id); if (Docs.find(k)) Docs.close(k, true); });
   const msg = r.deleted.length ? `Izbrisano: ${nn(r.deleted.length, "artiklov")}.` : "Nič ni izbrisano.";

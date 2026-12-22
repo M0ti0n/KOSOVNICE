@@ -329,7 +329,7 @@ function bindShapes(touch) {
   const mv = (i, d) => { const [g] = PR.shapes.splice(i, 1); PR.shapes.splice(i + d, 0, g); touch(); prRender(); };
   $$("[data-up]", tab).forEach((b) => (b.onclick = () => mv(Number(b.dataset.up), -1)));
   $$("[data-dn]", tab).forEach((b) => (b.onclick = () => mv(Number(b.dataset.dn), 1)));
-  $$("[data-rm]", tab).forEach((b) => (b.onclick = () => { const r = PR.shapes[Number(b.dataset.rm)]; if (confirm(`Briši obliko ${r.name}?`)) { PR.shapes.splice(Number(b.dataset.rm), 1); touch(); prRender(); } }));
+  $$("[data-rm]", tab).forEach((b) => (b.onclick = async () => { const r = PR.shapes[Number(b.dataset.rm)]; if (await ask(`Oblika ${r.name} bo odstranjena iz prepoznavanja.`, { title: "Briši obliko?", ok: "Briši", danger: true })) { PR.shapes.splice(Number(b.dataset.rm), 1); touch(); prRender(); } }));
   $$("[data-rmw]", tab).forEach((b) => (b.onclick = () => { const [i, k] = b.dataset.rmw.split(":").map(Number); PR.shapes[i].words.splice(k, 1); touch(); prRender(); }));
   $$("[data-fam]", tab).forEach((c) => (c.onchange = () => { PR.shapes[Number(c.dataset.fam)].family = c.checked; touch(); }));
   $$("[data-rmm]", tab).forEach((b) => (b.onclick = () => { const [i, k] = b.dataset.rmm.split(":").map(Number); PR.shapes[i].marks.splice(k, 1); touch(); prRender(); }));
@@ -356,7 +356,7 @@ function bindShapes(touch) {
   adder("[data-addm]", (r) => (r.marks = r.marks || []), false);
   $("#pr_add").onclick = () => { PR.shapes.push({ name: "Nova oblika", words: [], template: "XX {1}", calc: "A", sort: false }); touch(); prRender(); };
   $("#sh_reset").onclick = async () => {
-    if (!confirm("Vrnem tabelo oblik na privzeto? Tvoje dodane besede se izgubijo.")) return;
+    if (!(await ask("Tvoje dodane besede se izgubijo.", { title: "Vrnem tabelo oblik na privzeto?", ok: "Vrni privzeto", danger: true }))) return;
     PR.shapes = (await App.api("POST", "/api/shapes/reset")).map((x) => ({ ...x, words: [...x.words], extra_words: [...(x.extra_words || [])], extra_off_words: [...(x.extra_off_words || [])], marks: [...(x.marks || [])] }));
     prRender();
   };
@@ -400,7 +400,7 @@ function bindGroups(touch) {
   const mv = (i, d) => { const [g] = PR.rows.splice(i, 1); PR.rows.splice(i + d, 0, g); touch(); prRender(); };
   $$("[data-up]", tab).forEach((b) => (b.onclick = () => mv(Number(b.dataset.up), -1)));
   $$("[data-dn]", tab).forEach((b) => (b.onclick = () => mv(Number(b.dataset.dn), 1)));
-  $$("[data-rm]", tab).forEach((b) => (b.onclick = () => { const g = PR.rows[Number(b.dataset.rm)]; if (confirm(`Briši skupino ${g.name}?`)) { PR.rows.splice(Number(b.dataset.rm), 1); touch(); prRender(); } }));
+  $$("[data-rm]", tab).forEach((b) => (b.onclick = async () => { const g = PR.rows[Number(b.dataset.rm)]; if (await ask(`Skupina ${g.name} bo odstranjena.`, { title: "Briši skupino?", ok: "Briši", danger: true })) { PR.rows.splice(Number(b.dataset.rm), 1); touch(); prRender(); } }));
   $$("[data-rmw]", tab).forEach((b) => (b.onclick = () => { const [i, k] = b.dataset.rmw.split(":").map(Number); PR.rows[i].words.splice(k, 1); touch(); prRender(); }));
   $$("[data-rmr]", tab).forEach((b) => (b.onclick = () => { const [i, k] = b.dataset.rmr.split(":").map(Number); PR.rows[i].rules.splice(k, 1); touch(); prRender(); }));
   $$("[data-addw]", tab).forEach((inp) => (inp.onkeydown = (e) => {

@@ -203,7 +203,7 @@ function bindTisk() {
     } catch { /* message shown */ }
   };
   $("#t_mapa_def").onclick = async () => {
-    if (!confirm("Vrnem privzeto predlogo mape?")) return;
+    if (!(await ask("Tvoja predloga mape se zamenja s privzeto.", { title: "Vrnem privzeto predlogo mape?", ok: "Vrni privzeto", danger: true }))) return;
     MAPA_T = await App.api("DELETE", "/api/mapa/template");
     mapaShow(MAPA_T);
   };
@@ -281,7 +281,7 @@ function bindIzracun() {
   $$("[data-scall]").forEach((b) => (b.onclick = async () => {
     const k = b.dataset.scall, inp = $(`[data-sc="${CSS.escape(k)}"]`), v = num(inp.value);
     if (v == null) { toast("Najprej vpiši izmet.", true); inp.focus(); return; }
-    if (!confirm(`Nastavim izmet ${fmtIn(v)} % vsem materialom v kategoriji »${k}«?`)) return;
+    if (!(await ask(`Izmet ${fmtIn(v)} % dobijo vsi materiali v kategoriji »${k}«.`, { title: "Nastavim izmet?", ok: "Nastavi" }))) return;
     const r = await App.api("POST", "/api/materials/apply-scrap", { category: k, scrap: v / 100 }, { unlock: true });
     toast(`Posodobljenih ${r.count} materialov.`);
     await App.refreshMeta();
@@ -484,7 +484,7 @@ async function bindSistem() {
     nsRender();
   };
   if ($("#s_pw_rm")) $("#s_pw_rm").onclick = async () => {
-    if (!confirm("Odstranim geslo? Skupne nastavitve bo lahko spreminjal vsak.")) return;
+    if (!(await ask("Skupne nastavitve bo lahko spreminjal vsak.", { title: "Odstranim geslo?", ok: "Odstrani geslo", danger: true }))) return;
     App.company = await App.api("PUT", "/api/company", { new_password: "" });
     toast("Geslo odstranjeno.");
     nsRender();

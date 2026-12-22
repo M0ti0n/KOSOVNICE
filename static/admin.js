@@ -84,12 +84,12 @@ async function admLoad() {
     on("[data-ren]", "onclick", () => { ADM.renameFor = u.id; ADM.pwFor = null; admLoad(); });
     on("[data-setpw]", "onclick", () => { ADM.pwFor = u.id; ADM.renameFor = null; admLoad(); });
     on("[data-cancel]", "onclick", () => { ADM.pwFor = ADM.renameFor = null; admLoad(); });
-    on("[data-clrpw]", "onclick", () => confirm(`Odstranim geslo uporabniku ${u.name}? Prijavi se lahko vsak, ki pozna ime.`) && patch(u, { clear_password: true }));
+    on("[data-clrpw]", "onclick", async () => (await ask(`Prijavi se lahko vsak, ki pozna ime ${u.name}.`, { title: "Odstranim geslo?", ok: "Odstrani geslo", danger: true })) && patch(u, { clear_password: true }));
     on("[data-adm]", "onchange", (e) => patch(u, { is_admin: e.target.checked }).catch(() => admLoad()));
     on("[data-rename]", "onsubmit", (e) => { e.preventDefault(); const v = $("input", e.target).value.trim(); if (v && v !== u.name) patch(u, { name: v }); });
     on("[data-pw]", "onsubmit", (e) => { e.preventDefault(); const v = $("input", e.target).value; if (v) patch(u, { password: v }).then(() => toast(`Geslo za ${u.name} je nastavljeno.`)); });
     on("[data-del]", "onclick", async () => {
-      if (!confirm(`Odstranim uporabnika ${u.name}? Odjavljen bo in se ne bo več mogel prijaviti. Artikli in naročila, ki jih je shranil, ostanejo.`)) return;
+      if (!(await ask(`${u.name} bo odjavljen in se ne bo več mogel prijaviti. Artikli in naročila, ki jih je shranil, ostanejo.`, { title: `Odstranim uporabnika ${u.name}?`, ok: "Odstrani", danger: true }))) return;
       await App.api("DELETE", `/api/users/${u.id}`);
       toast(`${u.name} je odstranjen.`);
       admLoad();
@@ -166,7 +166,7 @@ async function mcpLoad() {
   $$("#adm_mcp tr[data-tid]").forEach((tr) => {
     const t = st.tokens.find((x) => x.id === Number(tr.dataset.tid));
     $("[data-revoke]", tr).onclick = async () => {
-      if (!confirm(`Prekličem ključ »${t.name}«? Program, ki ga uporablja, se ne bo več mogel povezati.`)) return;
+      if (!(await ask("Program, ki ga uporablja, se ne bo več mogel povezati.", { title: `Prekličem ključ »${t.name}«?`, ok: "Prekliči ključ", cancel: "Ne", danger: true }))) return;
       await App.api("DELETE", `/api/mcp/tokens/${t.id}`);
       toast(`Ključ »${t.name}« je preklican.`);
       mcpLoad();
