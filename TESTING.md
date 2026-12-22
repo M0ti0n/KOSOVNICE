@@ -89,6 +89,7 @@ py tools/test/order_link_test.py
 py tools/test/search_delete_test.py
 py tools/test/stock_test.py
 py tools/test/confirm_test.py
+py tools/test/hover_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -122,6 +123,8 @@ py tools/test/confirm_test.py
   parent, one used in an order stays with the reason, open tabs of deleted artikli close).
 * `confirm_test.py` – deleting a naročilo / artikel and closing a tab with unsaved changes ask in the app's own
   dialog (never the browser's): Esc and Prekliči keep the record, the red button deletes it.
+* `hover_test.py` – »Uvoz ▾« opens after resting the mouse on it for 2 s, an unused hover-opened menu closes when
+  the mouse leaves, a used one stays, clicking works as before (artikel and naročilo).
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

@@ -239,7 +239,9 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
 
 ## 4. Uvoz risb – kako deluje
 
-1. **Uvoz ▾** → spustite datoteko (ali prilepite tabelo iz Excela).
+1. **Uvoz ▾** → spustite datoteko (ali prilepite tabelo iz Excela). Meni se odpre s klikom ali če miško
+   pridržite na gumbu 2 sekundi (črta na gumbu kaže čas); tak meni se zapre, ko miško umaknete, razen če ste ga
+   že uporabili. Če datoteko povlečete na gumb, se meni odpre takoj in datoteko spustite v polje.
 2. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
    določite sami. Nastavitev se zapomni za naslednjo risbo z enako glavo.
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.

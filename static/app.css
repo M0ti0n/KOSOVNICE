@@ -243,6 +243,10 @@ table.t tr.sel td { background: var(--sel); }
 
 /* ---------- dropdown (Uvoz) */
 .dd { position: relative; }
+/* resting the mouse on »Uvoz ▾«: a bar fills the button, then the menu opens */
+.dd [data-dd] { position: relative; overflow: hidden; }
+.dd [data-dd]::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: rgba(255,255,255,.75); transform: scaleX(0); transform-origin: left; pointer-events: none; }
+.dd [data-dd].dd-wait::after { transform: scaleX(1); transition: transform var(--dd-wait, 2s) linear; }
 .ddp { position: absolute; right: 0; top: 38px; z-index: 40; width: 440px; background: var(--card); border: 1px solid var(--bd); border-radius: 10px; box-shadow: 0 14px 40px var(--shadow); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
 .drop { border: 2px dashed var(--bd-2); border-radius: 10px; padding: 22px 14px; text-align: center; background: var(--head); }
 .drop.over { border-color: var(--navy-2); background: var(--navy-bg); }

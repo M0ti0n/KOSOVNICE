@@ -28,10 +28,45 @@ const Importer = {
       </div>
     </div>`;
   },
+  /* Mouse resting on »Uvoz ▾« for 2 s opens the menu (a bar fills the button meanwhile). A menu opened like that
+     closes again when the mouse leaves it, unless it was used (click, typing, choosing a file) – then it stays like
+     a clicked one. Dragging a file onto the button opens it at once, so the file can be dropped in the drop area. */
+  HOVER_MS: 2000,
+  hoverOpen(root, btn, panel) {
+    let wait = 0, leave = 0;
+    const stopWait = () => { clearTimeout(wait); wait = 0; btn.classList.remove("dd-wait"); };
+    const open = () => {
+      stopWait();
+      if (!panel.hidden || !root.isConnected) return;
+      closeDropdowns(panel); panel.hidden = false; panel.dataset.hover = "1";
+    };
+    btn.addEventListener("pointerenter", (e) => {
+      if (e.pointerType !== "mouse" || !panel.hidden || btn.disabled) return;
+      stopWait();
+      btn.style.setProperty("--dd-wait", Importer.HOVER_MS + "ms");
+      void btn.offsetWidth;   // restart the bar animation
+      btn.classList.add("dd-wait");
+      wait = setTimeout(open, Importer.HOVER_MS);
+    });
+    btn.addEventListener("pointerleave", stopWait);
+    btn.addEventListener("pointerdown", stopWait);
+    btn.addEventListener("dragenter", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) open(); });
+    root.addEventListener("pointerenter", () => clearTimeout(leave));
+    root.addEventListener("pointerleave", (e) => {
+      if (e.pointerType !== "mouse" || panel.hidden || !panel.dataset.hover) return;
+      leave = setTimeout(() => { if (panel.dataset.hover) { panel.hidden = true; delete panel.dataset.hover; } }, 600);
+    });
+    const keep = () => { clearTimeout(leave); delete panel.dataset.hover; };
+    ["pointerdown", "focusin", "input", "dragenter"].forEach((ev) => panel.addEventListener(ev, keep));
+  },
   isPart(name) { return /[\s_-](P|POZ|POS)\.?\s*\d+[A-Za-z]?([\s_-]+\d+\s*(KOS|KOSA|KOSI|KOM|PCS|X)?\.?)?(\s*\(\d+\))?\.(dxf|dwg)$/i.test(name); },
   bind(root, purpose, onPreview) {
     const btn = $("[data-dd]", root), panel = $(".ddp", root), drop = $(".drop", root);
-    btn.onclick = () => { closeDropdowns(panel); panel.hidden = !panel.hidden; };
+    btn.onclick = () => {
+      if (!panel.hidden && panel.dataset.hover) { delete panel.dataset.hover; return; }   // opened by hovering: a click keeps it open
+      closeDropdowns(panel); panel.hidden = !panel.hidden; delete panel.dataset.hover;
+    };
+    Importer.hoverOpen(root, btn, panel);
     const send = async (name, blob) => {
       panel.hidden = true;
       toast("Berem " + name + " …");
