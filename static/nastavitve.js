@@ -8,7 +8,7 @@ const NS_SECTIONS = [
   ["izracun", "Izračun", "skupno"],
   ["pravila", "Posebna pravila", "skupno"],
   ["zaloga", "Zaloga SAOP", "skupno · branje datoteke"],
-  ["uvoz", "Uvoz – profili podjetij", "skupno · oblike tabel"],
+  ["uvoz", "Profili podjetij", "skupno · uvoz, tiskanje risb"],
   ["sistem", "Sistem", "skupno"],
 ];
 
@@ -114,7 +114,8 @@ function nsTisk() {
     ${row("", `<button class="btn" id="t_try">Poskusni izpis…</button>`, "")}
     <h3>Risbe naročila</h3>
     <p class="small muted">NAROČILO → označi postavke ali sklope → <b>Tiskaj risbe</b>. Risbe se poiščejo v mapi naročila (ime se začne s številko naročila)
-      v podmapi RISBE; datoteka spada k risbi, če se njeno ime začne s številko risbe. Za zdaj samo risbe iz Inventorja.</p>
+      v podmapi RISBE; datoteka spada k risbi, če se njeno ime začne s številko risbe. Za zdaj samo risbe iz Inventorja.
+      Podjetje ima lahko svoje nastavitve (Profili podjetij) – veljajo za naročila z njegovim kupcem.</p>
     ${row("Mapa z naročili", `<input class="f mono" data-dr="root" value="${esc(NS.c.drawings.root)}" style="width:100%" placeholder="npr. \\\\streznik\\NAROCILA">`, "pot, kot jo vidi strežnik")}
     ${row("Kaj se natisne", `<div class="ns-cks">
         <label class="ns-ck"><input type="checkbox" data-drc="a4" ${NS.c.drawings.a4 ? "checked" : ""}> A4</label>
@@ -461,11 +462,14 @@ function bindZaloga() {
 
 // ================================================================ Uvoz – profili podjetij
 function nsUvoz() {
-  return `<h2>Uvoz – profili podjetij</h2>
-    <p class="small muted" style="margin-top:0">Podjetja, ki pošiljajo kosovnice ali sezname: kako jih Kosovnice prepozna in prebere.
+  return `<h2>Profili podjetij</h2>
+    <p class="small muted" style="margin-top:0">Podjetja, ki pošiljajo kosovnice, sezname in risbe: kako jih Kosovnice prepozna in prebere ter kako natisne njihove risbe.
       Pri uvozu se podjetje izbere samo – po glavi tabele (tudi če se je malo spremenila) ali po kupcu naročila – ali ga izbereš sam nad stolpci.
-      Spremembe se shranijo takoj in veljajo za vse.</p>
-    <div style="margin:10px 0"><button class="btn sm primary" id="u_new">+ Novo podjetje</button></div>
+      Pri tiskanju risb odloča kupec naročila. Spremembe se shranijo takoj in veljajo za vse.</p>
+    <div style="margin:10px 0;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm primary" id="u_new">+ Novo podjetje</button>
+      <span style="flex:1"></span>
+      <button class="btn sm" id="u_exp" title="vsa podjetja in vse oblike tabel v datoteko .json – za drugo Kosovnice ali za shranitev">Izvozi vse…</button>
+      <label class="btn sm" title="profile iz datoteke, ki jo je izvozila Kosovnice">Uvozi iz datoteke…<input type="file" hidden id="u_imp" accept=".json,application/json"></label></div>
     <div id="u_co" class="muted small">Nalagam…</div>
     <h3>Shranjene oblike tabel</h3>
     <p class="small muted">Nastanejo same, ko pri uvozu potrdiš stolpce. Če uvoz bere napačne stolpce, obliko izbriši – ali pri uvozu popravi stolpce in potrdi.</p>
@@ -477,10 +481,13 @@ async function bindUvoz() {
   const F = { pos: "Poz.", naziv: "Naziv", mat: "Material", qty: "Kos", length: "Dolžina", width: "Širina", dims: "Mere", corr: "Korekcija",
     drawing_no: "Št. risbe", artikel_no: "Artikel", note: "Opomba", mass: "Masa", thick: "Debelina" };
   const sum = (r) => [r.skip.length ? `preskoči: ${r.skip.join(", ")}` : "", r.stop.length ? `konec pri: ${r.stop.join(", ")}` : "",
-    r.replace.length ? `${nn(r.replace.length, "besed")} za materiale` : "", r.unit !== "mm" ? `mere v ${r.unit}` : ""].filter(Boolean).join(" · ");
+    r.replace.length ? `${nn(r.replace.length, "besed")} za materiale` : "", r.unit !== "mm" ? `mere v ${r.unit}` : "",
+    r.print && r.print.own ? `tisk: ${["a4", "a3", "other"].filter((k) => r.print[k]).map((k) => (k === "other" ? "večji" : k.toUpperCase())).join("/") || "nič"}${r.print.inventor_only ? "" : ", vse risbe"}${r.print.mirror ? ` · zrcaljeni ${r.print.mirror_suffix}` : ""}${r.print.copies > 1 ? ` · ${r.print.copies}×` : ""}` : ""]
+    .filter(Boolean).join(" · ");
   $("#u_co").innerHTML = cos.length ? `<table class="t"><tr><th>Podjetje</th><th>Kupec v naročilih</th><th>Pravila</th><th class="num">Oblik tabel</th><th></th></tr>
     ${cos.map((c, i) => `<tr><td><b>${esc(c.name)}</b></td><td class="small">${esc(c.customer || "—")}</td><td class="small">${esc(sum(c.rules) || "—")}</td>
-      <td class="num">${c.layouts}</td><td><button class="btn sm" data-cedit="${i}">Uredi</button></td></tr>`).join("")}</table>`
+      <td class="num">${c.layouts}</td><td style="white-space:nowrap"><button class="btn sm" data-cedit="${i}">Uredi</button>
+        <button class="btn sm" data-cexp="${c.id}" title="to podjetje in njegove oblike tabel v datoteko">Izvozi</button></td></tr>`).join("")}</table>`
     : `<p>Še ni nobenega podjetja. Dodaj ga tu ali pri uvozu (nad stolpci: Podjetje → + novo podjetje).</p>`;
   $("#u_lay").innerHTML = lays.length ? `<table class="t"><tr><th>Glava tabele</th><th>Stolpci</th><th>Podjetje</th><th>Zadnjič</th><th></th></tr>
     ${lays.map((p, i) => `<tr><td class="mono small" style="max-width:340px;white-space:normal">${esc(p.headers.filter(Boolean).join(" · ").slice(0, 120))}</td>
@@ -490,6 +497,28 @@ async function bindUvoz() {
       <td class="small muted">${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td>
       <td><button class="rowx" data-pdel="${i}" title="izbriši obliko tabele" aria-label="izbriši obliko tabele">✕</button></td></tr>`).join("")}</table>` : "Ni shranjenih oblik tabel.";
   $("#u_new").onclick = async () => { if (await Importer.editCompany(null)) bindUvoz(); };
+  $("#u_exp").onclick = () => download("/api/import/companies/export");
+  $$("[data-cexp]").forEach((b) => (b.onclick = () => download(`/api/import/companies/export?id=${b.dataset.cexp}`)));
+  $("#u_imp").onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    const body = await f.arrayBuffer();
+    const chk = await App.api("POST", "/api/import/companies/import?mode=check", body);
+    const nNew = chk.companies_new.length, nOld = chk.companies_existing.length, nL = chk.layouts_new + chk.layouts_changed;
+    if (!nNew && !nOld && !nL) { toast("V datoteki ni ničesar novega."); return; }
+    const what = [nNew ? `Nova podjetja (${nNew}): ${chk.companies_new.join(", ")}` : "",
+      nOld ? `Že obstajajo (${nOld}): ${chk.companies_existing.join(", ")}` : "",
+      nL ? `Oblike tabel: ${nL}` : ""].filter(Boolean).join("\n");
+    const a = nOld
+      ? await ask(`${what}\n\n»Zamenjaj obstoječe« prepiše pravila in stolpce obstoječih podjetij s tistimi iz datoteke. »Dodaj samo novo« jih pusti in doda, česar še ni.`,
+        { title: `Uvozim profile iz ${f.name}?`, ok: "Zamenjaj obstoječe", alt: "Dodaj samo novo" })
+      : await ask(what, { title: `Uvozim profile iz ${f.name}?`, ok: "Uvozi" });
+    if (!a) return;
+    const r = await App.api("POST", `/api/import/companies/import?mode=${a === true && nOld ? "replace" : "new"}`, body);
+    toast(`Uvoženo – nova podjetja: ${r.companies_new.length}, nove oblike tabel: ${r.layouts_new}${r.layouts_changed ? `, posodobljene: ${r.layouts_changed}` : ""}.`);
+    bindUvoz();
+  };
   $$("[data-cedit]").forEach((b) => (b.onclick = async () => { if (await Importer.editCompany(cos[Number(b.dataset.cedit)])) bindUvoz(); }));
   $$("[data-lco]").forEach((s) => (s.onchange = async () => {
     await App.api("POST", "/api/import/profiles/assign", { id: lays[Number(s.dataset.lco)].id, company_id: s.value ? Number(s.value) : null });

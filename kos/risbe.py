@@ -73,10 +73,14 @@ def _norm(s):
     return re.sub(r"[\s_\-.]+", "-", str(s or "").upper()).strip("-")
 
 
-def mirror_base(drawing_no):
-    """'1602-01-08ZR' -> '1602-01-08' (ZR = mirrored part, made from the same drawing); otherwise None."""
-    m = re.match(r"^(.*?\d[0-9A-Z]*?)[\s_\-]*ZR$", str(drawing_no or "").strip(), re.I)
-    return m.group(1).strip(" _-") if m else None
+def mirror_base(drawing_no, suffixes=("ZR",)):
+    """'1602-01-08ZR' -> '1602-01-08' (ZR = mirrored part, made from the same drawing); otherwise None.
+    suffixes: what a company writes for a mirrored part (its profile), ZR by default."""
+    for suf in suffixes or ("ZR",):
+        m = re.match(r"^(.*?\d[0-9A-Z]*?)[\s_\-]*" + re.escape(suf) + "$", str(drawing_no or "").strip(), re.I)
+        if m:
+            return m.group(1).strip(" _-")
+    return None
 
 
 def files_for(drawing_no, files):

@@ -241,7 +241,7 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
   Pokvarjena ali prazna datoteka ne izbriše zaloge – ostane zadnja dobra, z opozorilom. Če je datoteka starejša od
   nastavljene meje, je v glavi stolpca oznaka **stara**. **Odštej potrebe drugih potrjenih naročil** (potrjenih v zadnjih
   N dneh) stolpec preimenuje v **Prosto**: zaloga minus bruto potrebe drugih potrjenih naročil (namig jih našteje).
-* **Uvoz – profili podjetij**: podjetja (ime, kupci v naročilih, pravila branja) in shranjene oblike tabel; glej poglavje 4.
+* **Profili podjetij**: podjetja (ime, kupci v naročilih, pravila branja, tiskanje risb), shranjene oblike tabel, izvoz in uvoz; glej poglavje 4.
 * **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), varnostna kopija.
 
 ### Premikanje po kosovnici s tipkovnico (kot v Excelu)
@@ -268,7 +268,12 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    »+ novo podjetje…«. Podjetje ima svoja pravila: katere vrstice preskoči (npr. `Summe`), pri kateri vrstici se seznam
    konča (npr. `Kaufteile` – nakupni deli pod njo se ne uvozijo), njihove besede za materiale (`Flachstahl = lama`,
    `Bl. = PL`; samo pri uvozu kosovnice) in enoto mer (mm, cm, m). Uredite jih s »uredi« ob izbiri ali v
-   **Nastavitve → Uvoz – profili podjetij**, kjer so tudi vse shranjene oblike tabel (premik k drugemu podjetju, brisanje).
+   **Nastavitve → Profili podjetij**, kjer so tudi vse shranjene oblike tabel (premik k drugemu podjetju, brisanje).
+   Podjetje ima lahko tudi **lastne nastavitve tiskanja risb** (formati, samo Inventor, končnica zrcaljenega dela, npr.
+   `ZR; SP`, število kopij); veljajo za naročila, katerih kupec spada k temu podjetju.
+   **Izvozi vse… / Izvozi / Uvozi iz datoteke…** prenese profile (podjetja, pravila, oblike tabel) v datoteko .json
+   in iz nje – npr. iz Kosovnic na računalniku na strežnik. Pri uvozu podjetja, ki že obstaja, izberete
+   »Zamenjaj obstoječe« (pravila iz datoteke) ali »Dodaj samo novo« (vaša ostanejo, dodajo se manjkajoče oblike tabel).
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.
    * **Oblike** prevedejo naziv: `pločevina 8` → `PL 8`, `jeklo okroglo 40` → `D 40`, `lama 50x8` → `_50x8`, `RHS 80x40x4` → `CEV P 80x40x4`.

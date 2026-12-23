@@ -210,8 +210,14 @@ const Importer = {
     }
   },
   /* company profile editor (import panel and Nastavitve → Uvoz). -> saved company, "deleted" or null */
-  editCompany(c, o = {}) {
+  async editCompany(c, o = {}) {
     const r = (c && c.rules) || { skip: [], stop: [], replace: [], unit: "mm" };
+    // own print settings start from the shared ones (Nastavitve → Tiskanje → Risbe naročila)
+    let dr = {};
+    try { dr = (App.company || (await App.api("GET", "/api/company", undefined, { quiet: true }))).drawings || {}; } catch { /* shared defaults below */ }
+    const pr = r.print && r.print.own ? r.print : { own: false, a4: dr.a4 !== false, a3: dr.a3 !== false, other: !!dr.other, inventor_only: dr.inventor_only !== false,
+      mirror: dr.mirror !== false, mirror_suffix: "ZR", copies: dr.copies || 1 };
+    const pck = (k, l, t) => `<label class="ns-ck"${t ? ` title="${esc(t)}"` : ""}><input type="checkbox" data-pk="${k}" ${pr[k] ? "checked" : ""}> ${l}</label>`;
     return new Promise((resolve) => {
       let done = false;
       modal(`<h2>${c ? "Profil podjetja" : "Novo podjetje"}</h2>
@@ -229,11 +235,28 @@ const Importer = {
           <textarea class="f mono" id="co_rep" rows="4" placeholder="npr.&#10;Flachstahl = lama&#10;Bl. = PL&#10;Vierkantrohr = CEV K">${esc(r.replace.map(([a, b]) => `${a} = ${b}`).join("\n"))}</textarea></label>
         <div class="fl lc">Dolžine in širine v tabeli so v
           <div class="seg" id="co_unit" style="margin-top:4px">${[["mm", "mm"], ["cm", "cm"], ["m", "m"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.unit || "mm") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+        <h3 style="margin:14px 0 4px">Tiskanje risb</h3>
+        <label class="ns-ck"><input type="checkbox" id="co_pown" ${pr.own ? "checked" : ""}> lastne nastavitve za risbe tega podjetja
+          <span class="muted small">– velja za naročila s kupcem tega podjetja; sicer skupne (Nastavitve → Tiskanje)</span></label>
+        <div id="co_print" style="margin:6px 0 0 22px" ${pr.own ? "" : "hidden"}>
+          <div class="ns-cks">${pck("a4", "A4")}${pck("a3", "A3")}${pck("other", "večji formati (A2 …)")}${pck("inventor_only", "samo risbe iz Inventorja")}</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:6px">
+            ${pck("mirror", "zrcaljeni del: natisni osnovno risbo", "npr. 1602-01-08ZR se izdela po risbi 1602-01-08 – natisne se ta, enkrat")}
+            <label class="small">končnica zrcaljenega dela <input class="f mono" id="co_msuf" value="${esc(pr.mirror_suffix || "ZR")}" style="width:110px" title="več končnic loči s podpičjem, npr. ZR; SP"></label>
+            <label class="small">kopij vsake risbe <input class="f num" id="co_copies" value="${pr.copies || 1}" style="width:50px"></label>
+          </div></div>
         <div class="mactions">${c ? '<button class="btn danger" id="co_del" style="margin-right:auto">Izbriši podjetje</button>' : ""}
           <button class="btn" data-close>Prekliči</button><button class="btn primary" id="co_ok">Shrani</button></div>`,
       (box, close) => {
         let unit = r.unit || "mm";
         $$("#co_unit button", box).forEach((b) => (b.onclick = () => { unit = b.dataset.v; $$("#co_unit button", box).forEach((x) => x.classList.toggle("on", x === b)); }));
+        $("#co_pown", box).onchange = (e) => ($("#co_print", box).hidden = !e.target.checked);
+        const printRules = () => {
+          if (!$("#co_pown", box).checked) return { own: false };
+          const p = { own: true, mirror_suffix: $("#co_msuf", box).value, copies: num($("#co_copies", box).value) || 1 };
+          $$("[data-pk]", box).forEach((x) => (p[x.dataset.pk] = x.checked));
+          return p;
+        };
         const lines = (id) => $(id, box).value.split("\n").map((x) => x.trim()).filter(Boolean);
         $("#co_ok", box).onclick = async () => {
           const bad = lines("#co_rep").filter((x) => !x.includes("="));
@@ -241,7 +264,7 @@ const Importer = {
           try {
             const saved = await App.api("POST", "/api/import/companies", { id: c ? c.id : null, name: $("#co_name", box).value, customer: $("#co_cust", box).value,
               layout_signature: o.signature || "",
-              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, replace: lines("#co_rep").map((x) => [x.slice(0, x.indexOf("=")).trim(), x.slice(x.indexOf("=") + 1).trim()]) } });
+              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, print: printRules(), replace: lines("#co_rep").map((x) => [x.slice(0, x.indexOf("=")).trim(), x.slice(x.indexOf("=") + 1).trim()]) } });
             done = true; close(); toast(`Podjetje ${saved.name} shranjeno.`); resolve(saved);
           } catch (e) { /* message shown by App.api */ }
         };

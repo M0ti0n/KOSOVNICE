@@ -397,7 +397,15 @@ class Handler(BaseHTTPRequestHandler):
         d = self.js()
         od, rd = self._risbe_dir(str(d.get("number") or "").strip())
         files = risbe.list_files(rd)
-        mirror = (self.repo.company().get("drawings") or {}).get("mirror", True)
+        # the shared settings, or the own ones of the company the order's customer belongs to (Profili podjetij)
+        dr = self.repo.company().get("drawings") or {}
+        cond = {k: dr.get(k, True if k != "other" else False) for k in imports.PRINT_KEYS}
+        cond.update(copies=dr.get("copies") or 1, mirror_suffix="ZR", company="")
+        co = imports.customer_company(imports.load_companies(self.app.db), d.get("customer") or "")
+        if co and co["rules"]["print"].get("own"):
+            cond.update({k: v for k, v in co["rules"]["print"].items() if k != "own"}, company=co["name"])
+        mirror = cond["mirror"]
+        suffixes = [x for x in re.split(r"[;,\s]+", cond["mirror_suffix"]) if x] or ["ZR"]
         rows, seen, done = [], {}, set()
 
         def add(dn, name, sklop, level, parent):
@@ -406,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             done.add(k)
             # ZR (mirrored part) is made from the base drawing: print that one, once
-            base = risbe.mirror_base(dn) if mirror else None
+            base = risbe.mirror_base(dn, suffixes) if mirror else None
             cand = risbe.files_for(base, files) if base else []
             eff = base if cand else dn
             if not cand:
@@ -437,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             add(str(x.get("drawing_no") or "").strip(), x.get("name"), x.get("sklop"), 0, "")
         used = {f for r in rows for f in r["files"]}
         extra = sorted(str(p.relative_to(rd)) for p in files if str(p.relative_to(rd)) not in used)
-        self.ok({"folder": str(od), "risbe": str(rd), "rows": rows, "extra": extra[:200], "n_files": len(files)})
+        self.ok({"folder": str(od), "risbe": str(rd), "rows": rows, "extra": extra[:200], "n_files": len(files), "print": cond})
 
     def risbe_sheet(self, qs):
         """The drawn sheets of one file in the order's RISBE folder (converted and cached on first use)."""
@@ -568,6 +576,30 @@ class Handler(BaseHTTPRequestHandler):
                 if r:
                     db.exec("UPDATE import_profiles SET company_id=? WHERE id=?", (cid, r["id"]))
         self.ok(dict(imports.load_companies(db)[cid]))
+
+    def companies_export(self, qs):
+        cid = int(qs.get("id") or 0) or None
+        data = imports.export_profiles(self.app.db, cid)
+        if cid and not data["companies"]:
+            raise AppError("Tega podjetja ni več.")
+        name = re.sub(r"[^\w\- ]+", "", data["companies"][0]["name"]).strip() if cid else "vsa podjetja"
+        self.download(json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"),
+                      f"Kosovnice profili - {name} - {now()[:10]}.json", "application/json; charset=utf-8")
+
+    def companies_import(self, qs):
+        mode = qs.get("mode", "check")
+        if mode not in ("check", "new", "replace"):
+            raise AppError("Neznan način uvoza.")
+        try:
+            data = json.loads(self.body().decode("utf-8-sig"))
+        except (ValueError, UnicodeDecodeError):
+            raise AppError("Datoteka ni JSON – izberi datoteko, ki jo je izvozila Kosovnice.")
+        try:
+            with self.app.db.transaction():
+                rep = imports.import_profiles(self.app.db, data, mode, self.user)
+        except ValueError as e:
+            raise AppError(str(e))
+        self.ok(rep)
 
     def company_delete(self, qs):
         cid = int(self.js().get("id") or 0)
@@ -1306,6 +1338,8 @@ ROUTES = [
     (r"/api/import/companies", "GET", H.companies_list),
     (r"/api/import/companies", "POST", H.company_save),
     (r"/api/import/companies/delete", "POST", H.company_delete),
+    (r"/api/import/companies/export", "GET", H.companies_export),
+    (r"/api/import/companies/import", "POST", H.companies_import),
     (r"/api/materials", "GET", H.materials_list),
     (r"/api/materials", "POST", H.material_save),
     (r"/api/materials/propose", "GET", H.material_propose),

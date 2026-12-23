@@ -330,7 +330,7 @@ App.route(/^\/tisk\/risbe$/, async () => {
   try { job = JSON.parse(lsGet("kos_risbe", "null")); } catch { job = null; }
   if (!job || !(job.drawings || []).length) { $("#view").innerHTML = `<div class="banner" style="margin:20px">Ni izbranih risb – v naročilu označi postavke ali sklope in klikni Tiskaj risbe.</div>`; return; }
   const c = App.company || (await App.api("GET", "/api/company"));
-  const cond = c.drawings || {};
+  const cond = Object.assign({}, c.drawings || {});   // + the company's own print settings, from the plan
   const S = { subs: job.subs != null ? job.subs : cond.subs !== false, rows: [], plan: null, busy: false, err: "" };
   document.title = `${job.number || ""} - risbe`;
   $("#view").innerHTML = `
@@ -360,7 +360,7 @@ App.route(/^\/tisk\/risbe$/, async () => {
     const P = S.plan;
     const multi = S.rows.filter((r) => r.files.length > 1).length;
     $("#rs_body").innerHTML = `
-      <div class="small muted" style="margin-bottom:8px">Mapa: <span class="mono">${esc(P.risbe)}</span> · ${nn(P.n_files, "datotek")}${multi ? ` · <b>${multi}</b> risb ima več datotek – preveri izbiro` : ""}</div>
+      <div class="small muted" style="margin-bottom:8px">Mapa: <span class="mono">${esc(P.risbe)}</span> · ${nn(P.n_files, "datotek")}${P.print && P.print.company ? ` · nastavitve tiskanja podjetja <b>${esc(P.print.company)}</b>` : ""}${multi ? ` · <b>${multi}</b> risb ima več datotek – preveri izbiro` : ""}</div>
       <table class="t" style="font-size:12px;background:var(--card)">
         <tr><th>Risba</th><th>Naziv</th><th>Sklop</th><th>Datoteka</th><th>Stanje</th><th></th></tr>
         ${S.rows.map((r, i) => { const st = status(r); return `<tr>
@@ -431,7 +431,8 @@ App.route(/^\/tisk\/risbe$/, async () => {
   };
   const plan = async () => {
     try {
-      S.plan = await App.api("POST", "/api/risbe/plan", { number: job.number, drawings: job.drawings, subs: S.subs }, { quiet: true });
+      S.plan = await App.api("POST", "/api/risbe/plan", { number: job.number, drawings: job.drawings, subs: S.subs, customer: job.customer || "" }, { quiet: true });
+      Object.assign(cond, S.plan.print || {});
     } catch (e) {
       if (nav === App.nav) $("#rs_body").innerHTML = `<div class="issues">${esc(e.message)}</div>`;
       return;

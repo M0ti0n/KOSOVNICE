@@ -190,8 +190,10 @@ py tools/test/company_test.py
   orders with frozen kosovnice, artikel-number clashes, `--dry-run`, `--orders`, a second run adds nothing.
 * `company_test.py` – company profiles for imports: a layout learnt from a confirmed import, a header with moved and
   added columns, rules (skip, end of list, their words for materials, cm/m), the company by the order's customer,
-  chosen by hand or none, order lists (words not applied), a thickness column, layouts from before 2.14; screens:
-  the company picker, a new company from the import panel, Nastavitve → Uvoz.
+  chosen by hand or none, order lists (words not applied), a thickness column, layouts from before 2.14, the
+  company's own drawing-print settings (formats, copies, mirror suffixes), export and import of profiles (check,
+  add only new, replace, odd files); screens: the company picker, a new company from the import panel,
+  Nastavitve → Profili podjetij (print settings, download, import from a file).
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

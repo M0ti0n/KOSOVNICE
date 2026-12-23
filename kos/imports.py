@@ -977,10 +977,116 @@ def clean_rules(r):
     for x in (r.get("replace") or [])[:200]:
         if isinstance(x, str):
             x = x.split("=", 1) if "=" in x else None
-        if x and len(x) >= 2 and str(x[0]).strip():
+        if isinstance(x, (list, tuple)) and len(x) >= 2 and str(x[0]).strip():
             rep.append([str(x[0]).strip()[:60], str(x[1]).strip()[:80]])
     unit = r.get("unit") if r.get("unit") in UNITS else "mm"
-    return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit}
+    return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit,
+            "print": clean_print(r.get("print"))}
+
+
+PRINT_KEYS = ("a4", "a3", "other", "inventor_only", "mirror")
+
+
+def clean_print(p):
+    """The company's own settings for printing its drawings; {"own": False} = the shared ones (Nastavitve → Tiskanje)."""
+    p = p if isinstance(p, dict) else {}
+    if not p.get("own"):
+        return {"own": False}
+    suf = []
+    for x in re.split(r"[;,\s]+", str(p.get("mirror_suffix") or "ZR")):
+        x = re.sub(r"[^0-9A-ZČŠŽ]", "", x.upper())[:10]
+        if x and x not in suf:
+            suf.append(x)
+    try:
+        copies = max(1, min(20, int(float(p.get("copies") or 1))))
+    except (TypeError, ValueError):
+        copies = 1
+    out = {"own": True, "copies": copies, "mirror_suffix": "; ".join(suf[:5]) or "ZR"}
+    for k in PRINT_KEYS:
+        out[k] = bool(p.get(k, k != "other"))
+    return out
+
+
+EXPORT_TAG = "kosovnice-profili-podjetij"
+
+
+def export_profiles(db, company_id=None):
+    """Companies with their layouts (and the layouts without a company, when all are exported) for another Kosovnice."""
+    comp, lays = load_companies(db), {}
+    for r in db.q("SELECT signature, mapping, headers, company_id FROM import_profiles"):
+        try:
+            heads = json.loads(r["headers"]) if r["headers"] else (r["signature"] or "").split("|")
+            mapping = json.loads(r["mapping"] or "{}")
+        except ValueError:
+            continue
+        lays.setdefault(r["company_id"] or 0, []).append({"signature": r["signature"], "headers": heads, "mapping": mapping})
+    cs = [c for c in comp.values() if company_id is None or c["id"] == company_id]
+    out = {"format": EXPORT_TAG, "version": 1, "exported": now(),
+           "companies": [{"name": c["name"], "customer": c["customer"], "rules": c["rules"], "layouts": lays.get(c["id"], [])}
+                         for c in sorted(cs, key=lambda c: c["name"].upper())]}
+    if company_id is None:
+        out["layouts"] = lays.get(0, [])
+    return out
+
+
+def import_profiles(db, data, mode="new", who=""):
+    """Profiles from export_profiles. mode: check = only count, new = add what is missing (a company that exists
+    keeps its rules, gets the layouts it lacks), replace = companies and layouts of the file overwrite ours."""
+    if not isinstance(data, dict) or data.get("format") != EXPORT_TAG:
+        raise ValueError("To ni datoteka s profili podjetij iz Kosovnic.")
+    cos = data.get("companies") if isinstance(data.get("companies"), list) else []
+    free = data.get("layouts") if isinstance(data.get("layouts"), list) else []
+    if len(cos) > 500 or len(free) + sum(len(c.get("layouts") or []) for c in cos if isinstance(c, dict)) > 5000:
+        raise ValueError("Datoteka ima preveč profilov.")
+    have = {r["name"].strip().upper(): r["id"] for r in db.q("SELECT id, name FROM import_companies")}
+    lay = {r["signature"]: r for r in db.q("SELECT id, signature, company_id FROM import_profiles")}
+    rep = {"companies_new": [], "companies_existing": [], "layouts_new": 0, "layouts_changed": 0}
+
+    def layout(L, cid):
+        if not isinstance(L, dict):
+            return
+        heads = L.get("headers") if isinstance(L.get("headers"), list) else None
+        sig = signature(heads) if heads else str(L.get("signature") or "")
+        try:
+            mapping = {int(k): v for k, v in (L.get("mapping") or {}).items() if v in FIELDS}
+        except (TypeError, ValueError, AttributeError):
+            return
+        if not sig or not mapping:
+            return
+        old = lay.get(sig)
+        if old and not (mode == "replace" or (cid and not old["company_id"])):
+            return
+        rep["layouts_changed" if old else "layouts_new"] += 1
+        if mode == "check":
+            return
+        if old and mode != "replace":      # ours without a company: it goes to the company of the file
+            db.exec("UPDATE import_profiles SET company_id=? WHERE id=?", (cid, old["id"]))
+            return
+        save_profile(db, sig, mapping, headers=[str(h) for h in heads] if heads else None, company_id=cid, commit=False)
+        lay[sig] = {"id": None, "signature": sig, "company_id": cid}
+
+    for c in cos:
+        if not isinstance(c, dict):
+            continue
+        name = re.sub(r"\s+", " ", str(c.get("name") or "")).strip()[:80]
+        if not name:
+            continue
+        cid = have.get(name.upper())
+        rep["companies_existing" if cid else "companies_new"].append(name)
+        if mode == "check" and not cid:
+            cid = -1                       # only counting: a company that would be created
+        if mode != "check":
+            row = {"name": name, "customer": str(c.get("customer") or "")[:400], "updated": now(), "who": who,
+                   "rules": json.dumps(clean_rules(c.get("rules")), ensure_ascii=False)}
+            if not cid:
+                cid = have[name.upper()] = db.insert("import_companies", row)
+            elif mode == "replace":
+                db.update("import_companies", cid, row)
+        for L in (c.get("layouts") if isinstance(c.get("layouts"), list) else [])[:1000]:
+            layout(L, cid)
+    for L in free:
+        layout(L, None)
+    return rep
 
 
 def load_companies(db):
@@ -1096,7 +1202,7 @@ def plan_sheet(rows, layouts, companies, company=None, customer=""):
     return plan
 
 
-def save_profile(db, sig, mapping, headers=None, company_id=False):
+def save_profile(db, sig, mapping, headers=None, company_id=False, commit=True):
     """Remember a confirmed layout; company_id False = leave its company as it is."""
     js = json.dumps({str(k): v for k, v in mapping.items()})
     data = {"mapping": js, "updated": now()}
@@ -1109,7 +1215,8 @@ def save_profile(db, sig, mapping, headers=None, company_id=False):
         db.update("import_profiles", r["id"], data)
     else:
         db.insert("import_profiles", dict(data, signature=sig))
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None, purpose="artikel",

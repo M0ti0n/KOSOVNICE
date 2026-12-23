@@ -475,7 +475,7 @@ const Nar = {
     if (!ls.length) { toast("Izbrane postavke nimajo številk risb.", true); return; }
     if (!String(n.number || "").trim()) { toast("Naročilo nima številke – po njej se najde mapa z risbami.", true); return; }
     const sk = (id) => ((Nar.skById(id) || {}).name || "");
-    lsSet("kos_risbe", JSON.stringify({ id: n.id || null, number: n.number, label: label || "",
+    lsSet("kos_risbe", JSON.stringify({ id: n.id || null, number: n.number, label: label || "", customer: n.customer || "",
       drawings: ls.map((l) => ({ drawing_no: l.drawing_no, name: l.name || "", sklop: sk(l.sklop) })), at: Date.now() }));
     window.open("#/tisk/risbe", "_blank");
   },
