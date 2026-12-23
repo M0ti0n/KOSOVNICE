@@ -11,6 +11,7 @@ Word rules (editable in MATERIALI > Prepoznavanje):
 """
 import json
 import math
+import functools
 import re
 
 DEFAULT_GROUPS = [
@@ -286,6 +287,11 @@ DN_INCH = {6: "1/8", 8: "1/4", 10: "3/8", 15: "1/2", 20: "3/4", 25: "1", 32: "1 
 
 def _words_rx(words, digits_follow=False):
     """digits_follow: a number may follow the word directly (IPE180, D40, CEV D12x1) – for shape words."""
+    return _words_rx_c(tuple(str(w) for w in (words or ())), bool(digits_follow))
+
+
+@functools.lru_cache(maxsize=8192)   # the same word lists for every line of an import: built once
+def _words_rx_c(words, digits_follow):
     ws = sorted({norm_text(w) for w in words if str(w).strip()}, key=len, reverse=True)
     stop = r"(?![A-Z])" if digits_follow else r"(?![A-Z0-9])"
     return "|".join(re.escape(w) + (stop if w[-1].isalnum() else "") for w in ws)
@@ -349,8 +355,10 @@ class Shapes:
         """-> dict(naziv, calc, shape, rest, alts) or None.
         alts = the other variant (with / without the extra addition) to try when the first is not in the base."""
         t0, mt = norm_text(text), norm_text(material_text)
-        any_word = "|".join(filter(None, (_words_rx(r.get("words", []), True) for r in self.rows)))
-        lead_rx = re.compile(r"^(?:(?:" + any_word + r")\.?\s*)+") if any_word else None
+        if "_lead_rx" not in self.__dict__:   # the same for every line: compiled once per shape table
+            any_word = "|".join(filter(None, (_words_rx(r.get("words", []), True) for r in self.rows)))
+            self._lead_rx = re.compile(r"^(?:(?:" + any_word + r")\.?\s*)+") if any_word else None
+        lead_rx = self._lead_rx
         hits = []
         for r in self.rows:
             t, has_extra, decided = t0, False, False

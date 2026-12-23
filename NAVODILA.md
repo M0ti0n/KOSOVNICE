@@ -13,7 +13,8 @@ odprejo v brskalniku, brez nameščanja.
   zavihku Uporaba in zgodovina / Zgodovina.
 * **Artikli in naročila – iskanje** (meni KOSOVNICE): levo pogoji, desno tabela artiklov in tabela naročil.
   Pogoji: artikel (SAOP), številka risbe, naziv, naročilo ali kupec, **material** (ime, IDENT ali skupina, npr. `PL 5`,
-  `00029`, `INOX`), datum nastanka / spremembe (**pred** / **na** / **po** izbranem dnevu) ter kdo je ustvaril /
+  `IDENT 00029` ali `00029`, `INOX`; cele besede in števila – `PL 5` najde PL 5 in PL 5 IN, ne pa PL 25 ali PL 10 ST52,
+  `PL5` je isto kot `PL 5`), datum nastanka / spremembe (**pred** / **na** / **po** izbranem dnevu) ter kdo je ustvaril /
   spremenil. Vsi vpisani pogoji veljajo hkrati. Pogoji za artikel omejijo tudi naročila (naročila s temi artikli,
   tudi kot del večjega artikla), pogoj za naročilo pa artikle (artikli v teh naročilih s podsestavi). Pri iskanju
   po materialu stolpec Material pokaže pozicije ali »prek …«, če je material v podsestavu.
@@ -168,6 +169,8 @@ Kosovnice odprejo samo prijavljeni uporabniki – kdor odpre naslov v brskalniku
 * **Skupne nastavitve** (Tiskanje, Izračun, Pravila, Zaloga, Prepoznavanje materialov, predloga mape) lahko spreminjajo
   samo skrbniki; ostali jih vidijo. Kosovnice, naročila in materiale urejajo vsi prijavljeni.
 * Gumb z imenom desno zgoraj: **lastno geslo** (nastavi, zamenjaj, odstrani) in **odjava**.
+* **Zaščita pred ugibanjem gesel:** po 5 napačnih geslih za isto ime (ali 20 z istega računalnika) v 10 minutah
+  počaka to ime (računalnik) 5 minut – tudi pravo geslo takrat ne gre skozi. Drugi uporabniki se prijavljajo normalno.
 * Prijavo lahko izklopite (samo za preizkus na enem računalniku): v `config.ini` pod `[server]` vpišite `prijava = ne`.
   Takrat vsak sam vpiše ime, skupne nastavitve pa ščiti staro geslo za skupne nastavitve.
 
@@ -251,7 +254,8 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
 1. **Uvoz ▾** → spustite datoteko (ali prilepite tabelo iz Excela). Meni se odpre s klikom ali če miško
    pridržite na gumbu 2 sekundi (črta na gumbu kaže čas); tak meni se zapre, ko miško umaknete, razen če ste ga
    že uporabili. Če datoteko povlečete na gumb, se meni odpre takoj in datoteko spustite v polje.
-2. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
+2. Datoteka ima lahko največ 5.000 vrstic s podatki (kosovnica ali seznam naročila jih ima nekaj sto); večja se
+   zavrne takoj s sporočilom. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
    določite sami. Nastavitev se zapomni za naslednjo risbo z enako glavo.
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.

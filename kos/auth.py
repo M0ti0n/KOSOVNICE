@@ -10,9 +10,20 @@ import base64
 import hashlib
 import hmac
 import secrets
+import threading
 import time
 
 from .db import now
+
+# guessing passwords: after ACCOUNT_TRIES wrong ones for a name (or IP_TRIES from one computer) within WINDOW
+# seconds, that name / computer waits LOCK seconds; wrong answers for one name are handled one at a time
+ACCOUNT_TRIES, IP_TRIES, WINDOW, LOCK = 5, 20, 600, 300
+
+
+class TooManyTries(Exception):
+    def __init__(self, seconds):
+        self.seconds = max(1, int(seconds))
+        super().__init__(f"Preveč napačnih poskusov – poskusi znova čez {max(1, round(self.seconds / 60))} min.")
 
 DEFAULT_ADMIN = "Admin"
 ITERATIONS = 100_000
@@ -51,6 +62,25 @@ def clean_name(n):
 class Users:
     def __init__(self, db, repo):
         self.db, self.repo = db, repo
+        self._fails, self._locked, self._mx, self._name_locks = {}, {}, threading.Lock(), {}
+
+    def _wait_left(self, keys):
+        t = time.time()
+        with self._mx:
+            return max([self._locked.get(k, 0) - t for k in keys] + [0])
+
+    def _fail(self, key, limit):
+        t = time.time()
+        with self._mx:
+            lst = [x for x in self._fails.get(key, []) if t - x < WINDOW] + [t]
+            self._fails[key] = lst
+            if len(lst) >= limit:
+                self._locked[key] = t + LOCK
+                self._fails[key] = []
+
+    def _name_lock(self, key):
+        with self._mx:
+            return self._name_locks.setdefault(key, threading.Lock())
 
     # ------------------------------------------------------------ setup
     def secret(self):
@@ -120,11 +150,24 @@ class Users:
         return f"{COOKIE}={tok}; Path=/; Max-Age={LIFETIME}; HttpOnly; SameSite=Lax"
 
     # ------------------------------------------------------------ actions
-    def sign_in(self, name, password):
-        u = self.by_name(clean_name(name) or "")
-        if not u or (u["pw_hash"] and not verify_password(password or "", u["pw_hash"])):
-            time.sleep(0.5)   # slows down guessing
-            return None
+    def sign_in(self, name, password, ip=""):
+        key, ipk = "n:" + (clean_name(name) or "").casefold(), "ip:" + (ip or "")
+        left = self._wait_left([key, ipk])
+        if left > 0:
+            raise TooManyTries(left)
+        with self._name_lock(key):   # parallel guesses for one name wait for each other
+            left = self._wait_left([key, ipk])
+            if left > 0:
+                raise TooManyTries(left)
+            u = self.by_name(clean_name(name) or "")
+            if not u or (u["pw_hash"] and not verify_password(password or "", u["pw_hash"])):
+                time.sleep(0.5)   # slows down guessing
+                self._fail(key, ACCOUNT_TRIES)
+                if ip:
+                    self._fail(ipk, IP_TRIES)
+                return None
+            with self._mx:
+                self._fails.pop(key, None)
         with self.db.transaction():
             self.db.exec("UPDATE users SET last_signin=? WHERE id=?", (now(), u["id"]))
         return self.get(u["id"])

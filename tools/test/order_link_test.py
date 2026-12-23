@@ -37,8 +37,10 @@ try:
         p.goto(base + f"/#/narocilo/{N['id']}"); p.wait_for_timeout(1000)
         cell = '#ngrid tr[data-i="0"] input[data-f="artikel_no"]'
         p.fill(cell, "522420"); p.dispatch_event(cell, "input"); p.wait_for_timeout(200)
-        p.click('#ngrid tr[data-i="0"] [data-open]'); p.wait_for_timeout(1800)
-        ok("uredi → saves the order first and opens the artikel", "#/artikel/" in p.url and not p.evaluate("() => typeof Nar !== 'undefined' && Nar.dirty"), p.url)
+        p.click('#ngrid tr[data-i="0"] [data-open]'); p.wait_for_timeout(400)
+        ok("uredi → with unsaved changes asks first (Shrani in odpri / Odpri brez shranjevanja)", p.is_visible(".askbox [data-alt]"))
+        p.click(".askbox [data-yes]"); p.wait_for_timeout(1800)
+        ok("uredi → »Shrani in odpri« saves the order and opens the artikel", "#/artikel/" in p.url and not p.evaluate("() => typeof Nar !== 'undefined' && Nar.dirty"), p.url)
         ok("the artikel shows the number typed in the order", p.input_value("#h_artno") == "522420", p.input_value("#h_artno") if p.locator("#h_artno").count() else "no field")
         _, aa = a.get(f"/api/artikli/{A1['id']}")
         ok("number saved in the artikel", aa["artikel_no"] == "522420", aa["artikel_no"])

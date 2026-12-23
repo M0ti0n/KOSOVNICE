@@ -628,6 +628,16 @@ const Nar = {
       if (Nar.dirty && !Nar.frozen()) {
         e.preventDefault();
         const l = Nar.lines[Number(a.closest("tr").dataset.i)];
+        const how = await ask(`Naročilo ${Nar.n.number || ""} ima neshranjene spremembe.\n\n»Shrani in odpri« jih shrani (številka artikla, vpisana v naročilu, se prenese v artikel). »Odpri brez shranjevanja« jih pusti v zavihku naročila neshranjene.`,
+          { title: "Shranim naročilo?", ok: "Shrani in odpri", alt: "Odpri brez shranjevanja" });
+        if (!how) return;
+        if (how === "alt") {
+          if (!l.artikel_id) { toast("Ta postavka še nima artikla – najprej shrani naročilo.", true); return; }
+          lsSet("kos_back", JSON.stringify({ hash: location.hash, number: Nar.n.number, frozen: Nar.frozen(),
+            ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
+          location.hash = `#/artikel/${l.artikel_id}`;
+          return;
+        }
         await Nar.save();
         if (Nar.dirty) return;   // not saved (the message says why)
         const id = (Nar.lines.find((x) => x === l || (x.pos === l.pos && x.drawing_no === l.drawing_no)) || {}).artikel_id || Number(a.dataset.open);
@@ -1203,9 +1213,13 @@ const Nar = {
 
   async confirm() {
     if (Nar.dirty) { toast("Najprej shrani.", true); return; }
-    const notDone = Nar.lines.filter((l) => l.state !== "ok").length;
-    if (!(await ask(`Kosovnice vseh artiklov naročila ${Nar.n.number} se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.` + (notDone ? `\n\nPozor: niso v stanju ✓ (nov / preveri): ${nn(notDone, "postavk")}.` : ""),
-      { title: "Potrdi naročilo?", ok: "Potrdi naročilo" }))) return;
+    const open = Nar.lines.filter((l) => !Nar.isEmpty(l) && l.state !== "ok"), notDone = open.length;
+    const list = open.slice(0, 8).map((l) => `• ${l.drawing_no || l.artikel_no || "?"} – ${l.state === "nov" ? "brez kosovnice" : "za preveriti"}`).join("\n")
+      + (open.length > 8 ? `\n• … še ${open.length - 8}` : "");
+    // with unfinished BOMs the safe answer (Prekliči) has the focus and the button is red, so Enter does not confirm by accident
+    if (!(await ask(`Kosovnice vseh artiklov naročila ${Nar.n.number} se zamrznejo – kasnejše spremembe artiklov tega naročila ne spremenijo.`
+      + (notDone ? `\n\nPozor – ${nn(notDone, "postavk")} ni v stanju ✓:\n${list}` : ""),
+      { title: notDone ? "Potrdi naročilo z nedokončanimi kosovnicami?" : "Potrdi naročilo?", ok: notDone ? "Vseeno potrdi" : "Potrdi naročilo", danger: notDone > 0 }))) return;
     Nar.n = await App.api("POST", `/api/narocila/${Nar.n.id}/confirm`);
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     toast("Naročilo potrjeno.");

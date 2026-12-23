@@ -459,6 +459,14 @@ function toast(msg, err = false, ms = 0) {
 // like a message from the browser itself – people take it for "leave this page?". Resolves true / false;
 // Esc, a click outside and Prekliči = false. o: { title, ok, cancel, danger }
 // ROK DOBAVE: "2026-12-31" → "31. 12. 2026"; late = the date has passed
+// the page fills the window exactly (no needless page scroll bar): CSS uses the real top-bar height
+(function trackTopbar() {
+  const set = () => { const t = document.querySelector(".topbar"); if (t) document.documentElement.style.setProperty("--tb", t.offsetHeight + "px"); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", set); else set();
+  window.addEventListener("resize", set);
+  try { new ResizeObserver(set).observe(document.querySelector(".topbar") || document.documentElement); } catch { /* old browser */ }
+})();
+
 function fmtDue(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ""); return m ? `${+m[3]}. ${+m[2]}. ${m[1]}` : ""; }
 function dueLate(n) { const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; return !!(n && n.due_date && n.due_date < today); }
 
@@ -470,6 +478,7 @@ function ask(text, o = {}) {
       <h2 id="ask_t">${o.danger ? '<span class="ask-ic" aria-hidden="true">!</span>' : ""}${esc(o.title || "Potrdi")}</h2>
       <div id="ask_x" class="ask-x">${String(text).split("\n\n").map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("")}</div>
       <div class="ask-b"><button type="button" class="btn" data-no>${esc(o.cancel || "Prekliči")}</button>
+        ${o.alt ? `<button type="button" class="btn" data-alt>${esc(o.alt)}</button>` : ""}
         <button type="button" class="btn ${o.danger ? "danger-solid" : "primary"}" data-yes>${esc(o.ok || "V redu")}</button></div></div>`;
     document.body.appendChild(el);
     const done = (v) => {
@@ -489,6 +498,7 @@ function ask(text, o = {}) {
     document.addEventListener("keydown", key, true);
     $("[data-yes]", el).onclick = () => done(true);
     $("[data-no]", el).onclick = () => done(false);
+    if (o.alt) $("[data-alt]", el).onclick = () => done("alt");   // a third answer (resolves "alt")
     el.onmousedown = (e) => { if (e.target === el) done(false); };
     $(o.danger ? "[data-no]" : "[data-yes]", el).focus();   // Enter on a delete question = Prekliči (the safe answer)
   });
@@ -833,7 +843,7 @@ function fitBom() {
     const h = Math.max(320, window.innerHeight - top - 24) + "px";
     el.style.maxHeight = h;
     const r = el.parentElement && $(".pane-r", el.parentElement);   // the right panel ends at the same line
-    if (r) r.style.maxHeight = h;
+    if (r) r.style.maxHeight = window.innerWidth > 1180 ? h : "";      // narrow: panels stacked, the right one below
   });
 }
 window.addEventListener("resize", fitBom);

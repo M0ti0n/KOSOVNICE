@@ -160,7 +160,14 @@ const calcOfLine = (ln) => (ln.kind === "sub" ? "S" : ln.material ? ln.material.
 
 // same checks as the server's "preveri" (kos/calc.py explode + repo._art_state), so the artikel and the
 // order it is used in agree: flagged rows, empty positions and material rows without the size they need
+// why a line comes out negative (shown on the red mass cell; saving is refused or marked »preveri«)
+function negWhy(l) {
+  if ((l.qty || 0) < 0) return "negativna količina";
+  if (l.d_out && l.d_in != null && l.d_in >= l.d_out) return "notranji premer je večji od zunanjega – negativna masa";
+  return "korekcija je večja od mere – negativna masa";
+}
 function lineProblem(l) {
+  if (!isEmptyLine(l) && l.kind !== "sub" && lineMass(l).net < 0) return true;   // weighs less than nothing
   if (l.flag || BAD_KEYS.some((k) => l[k])) return true;
   if (!isEmptyLine(l) && !Number(l.qty) && (l.kind === "sub" || l.material || l.naziv)) return true;   // 0 kos
   if (l.kind === "sub") return false;
@@ -175,9 +182,13 @@ function artStatus() {
   if (!ED.a.id) return `<span class="status">Nov · ni shranjeno</span>`;
   if (!ED.a.lines.length) return `<span class="status warn">Kosovnica še ni vnesena</span>`;
   if (flags) return `<span class="status warn" title="označene vrstice, prazne pozicije ali manjkajoče mere">${flags} za preveriti</span>`;
-  // nothing to check in this kosovnica itself, but the saved one says otherwise – usually a sub-assembly
-  if (!ED.dirty && ED.a.state === "preveri")
-    return `<span class="status warn" title="${esc((ED.a.state_issues || []).join("\n"))}">Preveri podsestave</span>`;
+  // nothing marked in the rows, but the saved kosovnica has notes (a sub-assembly, a material without IDENT,
+  // a name that is not in the database): the badge says so – the same count as »Za preveriti« in Poraba
+  const iss = ED.a.state_issues || [];
+  if (!ED.dirty && iss.length) {
+    const own = iss.some((x) => x.includes(ED.a.drawing_no));
+    return `<span class="status warn" title="${esc(iss.join("\n"))}">${own ? `${ED.a.state_n || iss.length} za preveriti` : "Preveri podsestave"}</span>`;
+  }
   return `<span class="status ok">V redu</span>`;
 }
 
@@ -316,7 +327,7 @@ function rowHtml(ln, i) {
     <td><input class="c n${cellErr(ln, "l")}" data-f="l" ${dis1} value="${esc(cellVal(ln, "l", ring ? "Ø" + fmtIn(ln.d_out) : fmtIn(ln.length)))}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm / Ø" : ""}"></td>
     <td><input class="c n${cellErr(ln, "w")}" data-f="w" ${dis2} value="${esc(cellVal(ln, "w", ring ? fmtIn(ln.d_in) : fmtIn(ln.width)))}" placeholder="${c === "B" ? (ring ? "d" : "mm") : ""}"></td>
     <td class="corrc">${ln.corr_expr ? '<span class="fxmark" title="formula">ƒ</span>' : ""}<input class="c n ${ln.corr_expr ? "fx" : ""}${ln.corr_bad ? " err" : ""}" data-f="corr" ${dis3} value="${esc(ln.corr_bad && ln.raw && ln.raw.corr != null ? ln.raw.corr : corrShow)}" title="${esc(ln.corr_expr || "")}" placeholder="${c === "A" ? "mm" : c === "B" ? "mm²" : ""}"></td>
-    <td class="massc" data-net>${fmt(net, 3)}</td>
+    <td class="massc${net < 0 ? " neg" : ""}" data-net title="${net < 0 ? esc(negWhy(ln)) : ""}">${fmt(net, 3)}</td>
     <td style="white-space:nowrap"><button class="rowx" data-ins="${i}" tabindex="-1" title="Vstavi vrstico pod to (pozicije pod njo se premaknejo) · Ctrl+I vstavi nad trenutno · razdeljeno pozicijo označi z 2a, 2b …">+</button></td>
   </tr>`;
 }
@@ -551,10 +562,12 @@ function bindCell(inp) {
         ln.d_out = null; ln.length = num(v);
       }
       const bad = m && calcOfLine(ln) === "B" ? (m[1].trim() && num(m[1]) === null) || (m[2] && m[2].trim() && num(m[2]) === null) : v.trim() && ln.length === null;
-      badCell(inp, ln, "l_bad", bad ? `»${v.trim()}« ni mera` : "");
+      badCell(inp, ln, "l_bad", bad ? `»${v.trim()}« ni mera`
+        : ln.d_out && ln.d_in != null && ln.d_in >= ln.d_out ? `notranji premer (${fmtIn(ln.d_in)}) mora biti manjši od zunanjega (${fmtIn(ln.d_out)})` : "");
     } else if (f === "w") {
       if (ln.d_out) ln.d_in = num(v); else ln.width = num(v);
-      badCell(inp, ln, "w_bad", v.trim() && num(v) === null ? `»${v.trim()}« ni mera` : "");
+      badCell(inp, ln, "w_bad", v.trim() && num(v) === null ? `»${v.trim()}« ni mera`
+        : ln.d_out && ln.d_in != null && ln.d_in >= ln.d_out ? `notranji premer (${fmtIn(ln.d_in)}) mora biti manjši od zunanjega (${fmtIn(ln.d_out)})` : "");
     }
     else if (f === "corr") {
       try {
@@ -758,7 +771,10 @@ function dupRow(i, f) { const c = JSON.parse(JSON.stringify(ED.lines[i])); delet
 function updateRow(i) {
   const tr = $(`#grid tr[data-i="${i}"]`);
   if (!tr) return;
-  $("[data-net]", tr).textContent = fmt(lineMass(ED.lines[i]).net, 3);
+  const net = lineMass(ED.lines[i]).net, nc = $("[data-net]", tr);
+  nc.textContent = fmt(net, 3);
+  nc.classList.toggle("neg", net < 0);
+  nc.title = net < 0 ? negWhy(ED.lines[i]) : "";
   const st = $(".ehead .status");
   if (st) st.outerHTML = artStatus();   // "V redu" / "N za preveriti" follows what is typed
   updateTotals();
@@ -1374,9 +1390,18 @@ function artikelBody(a, lines) {
       flag: l.flag, source: l.source })),
   };
 }
+// a name typed into NAZIV but not taken yet (Ctrl+S straight from the cell, or the look-up still running):
+// it becomes its material, or a line marked »ni v bazi« – never silently dropped
+async function flushTyped() {
+  for (const inp of $$('#grid input[data-f="naziv"]')) {
+    const i = Number(inp.closest("tr").dataset.i), ln = ED.lines[i];
+    if (ln && inp.value.trim() && inp.value.trim() !== labelOf(ln).trim()) { acClose(); await resolveTyped(i); }
+  }
+}
 async function saveArtikel() {
   const a = ED.a;
   if (ED.saving) return;
+  await flushTyped();
   if (!String(a.drawing_no || "").trim()) { toast("Vpiši številko risbe.", true); $("#h_drawing").focus(); return; }
   const badI = ED.lines.findIndex((l) => BAD_KEYS.some((k) => l[k]));
   if (badI >= 0) {

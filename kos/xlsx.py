@@ -361,10 +361,70 @@ def export(rep, title, subtitle, count, kind_label, opts=None, base=None):
     wb.active = wb.worksheets.index(act)
     for s in wb.worksheets:
         s.sheet_view.tabSelected = s is act
+    if vals:   # numbers only: also the template's own little formulas (the turned-part mass beside the table)
+        for s in wb.worksheets:
+            _formulas_to_values(s)
     wb.calculation.fullCalcOnLoad = True
     buf = io.BytesIO()
     wb.save(buf)
     return _header_newlines(buf.getvalue())
+
+
+def _formulas_to_values(ws):
+    """Replace formulas made only of cell references, numbers and + - * / ( ) by their value;
+    anything else (functions, other sheets) becomes empty – a values export never holds a formula."""
+    import ast
+    import operator
+    import re as _re
+    ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
+           ast.USub: operator.neg, ast.UAdd: operator.pos}
+    memo, busy = {}, set()
+
+    def num(ref):
+        ref = ref.replace("$", "").upper()
+        if ref in memo:
+            return memo[ref]
+        if ref in busy:
+            raise ValueError("loop")
+        busy.add(ref)
+        v = ws[ref].value
+        if isinstance(v, str) and v.startswith("="):
+            v = calc(v[1:])
+        elif v in (None, ""):
+            v = 0.0
+        elif not isinstance(v, (int, float)):
+            v = float(str(v).replace(",", "."))
+        busy.discard(ref)
+        memo[ref] = float(v)
+        return memo[ref]
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return float(n.value)
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.Name) and _re.fullmatch(r"R_[A-Z]{1,3}\d+", n.id):
+            return num(n.id[2:])
+        raise ValueError("not plain arithmetic")
+
+    def calc(f):
+        if not _re.fullmatch(r"[\sA-Za-z$\d.+\-*/()]+", f):
+            raise ValueError("not plain arithmetic")
+        expr = _re.sub(r"\$?([A-Za-z]{1,3})\$?(\d+)", lambda m: f"R_{m.group(1).upper()}{m.group(2)}", f)
+        return ev(ast.parse(expr, mode="eval"))
+
+    for row in ws.iter_rows():
+        for c in row:
+            if isinstance(c.value, str) and c.value.startswith("="):
+                try:
+                    v = num(c.coordinate)
+                    c.value = round(v, 6)
+                except (ValueError, ZeroDivisionError, SyntaxError, KeyError, TypeError):
+                    c.value = None
 
 
 def _header_newlines(data):

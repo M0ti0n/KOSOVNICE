@@ -43,7 +43,7 @@ App.route(/^\/tisk\/(artikel|narocilo)\/(\d+)\/(kos|delavnica|poraba)(?:\/([\d.]
       @bottom-left { content: "${String(title || "").replace(/["\\<>]/g, "")} · ${today}"; font: 8pt sans-serif; color: #555; } }</style>
     <header class="ph">
       <div class="ph-co">${p.logo ? `<img src="${p.logo}" alt="">` : ""}
-        <div><b>${esc(p.company)}</b><br>${esc(p.address)}<br>${esc(p.contact)}</div></div>
+        <div>${[p.company ? `<b>${esc(p.company)}</b>` : "", esc(p.address || ""), esc(p.contact || "")].filter(Boolean).join("<br>")}</div></div>
       <div class="ph-doc">
         <div class="ph-kind">${({ kos: "KOSOVNICA", delavnica: "DELAVNIŠKI LIST", poraba: "PORABA MATERIALA" })[kind]} · ${src === "artikel" ? "ARTIKEL" : "NAROČILO"}</div>
         <div class="ph-title">${esc(title)}</div>

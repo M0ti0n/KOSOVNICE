@@ -56,7 +56,9 @@ try:
         # an order tab with unsaved changes gets the new number when shown again, and saving keeps it
         p.fill('#ngrid tr[data-i="0"] input[data-f="qty"]', "5"); p.dispatch_event('#ngrid tr[data-i="0"] input[data-f="qty"]', "input")
         p.dispatch_event('#ngrid tr[data-i="0"] input[data-f="qty"]', "change"); p.wait_for_timeout(200)
-        p.click('#ngrid tr[data-i="0"] [data-open]'); p.wait_for_timeout(1800)
+        p.click('#ngrid tr[data-i="0"] [data-open]'); p.wait_for_timeout(400)
+        if p.is_visible(".askbox"):
+            p.click(".askbox [data-alt]"); p.wait_for_timeout(1500)   # open without saving: the order tab keeps its change
         if "#/artikel/" in p.url:
             p.fill("#h_drawing", "TEST-79"); p.dispatch_event("#h_drawing", "input"); p.click("#a_save"); p.wait_for_timeout(1200)
             p.click('#doctabs a[href^="#/narocilo/"]'); p.wait_for_timeout(1800)

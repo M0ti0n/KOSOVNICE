@@ -101,9 +101,9 @@ function nsTisk() {
         <div class="ns-logo">${p.logo ? `<img src="${p.logo}" alt="logotip">` : '<span class="muted small">ni logotipa</span>'}</div>
         <label class="btn sm">Naloži sliko…<input type="file" hidden id="t_logo" accept="image/png,image/jpeg,image/svg+xml"></label>
         ${p.logo ? '<button class="btn sm" id="t_logo_rm">Odstrani</button>' : ""}</div>`, "PNG, JPG ali SVG – npr. logotip s spletne strani (desni klik → Shrani sliko)")}
-    ${row("Podjetje", `<input class="f" data-p="company" value="${esc(p.company)}" style="width:100%">`)}
-    ${row("Naslov", `<input class="f" data-p="address" value="${esc(p.address)}" style="width:100%">`)}
-    ${row("Kontakt", `<input class="f" data-p="contact" value="${esc(p.contact)}" style="width:100%">`)}
+    ${row("Podjetje", `<input class="f" data-p="company" value="${esc(p.company)}" placeholder="ime podjetja na izpisih (prazno = brez)" style="width:100%">`)}
+    ${row("Naslov", `<input class="f" data-p="address" value="${esc(p.address)}" placeholder="npr. Ulica 1, 1000 Kraj" style="width:100%">`)}
+    ${row("Kontakt", `<input class="f" data-p="contact" value="${esc(p.contact)}" placeholder="npr. telefon · e-pošta" style="width:100%">`)}
     ${row("Papir", seg("orient", p.orientation, [["portrait", "A4 pokončno"], ["landscape", "A4 ležeče"]]))}
     ${row("Velikost pisave", `<input class="f num" data-p="font" value="${fmtIn(p.font)}" style="width:70px"> pt`, "običajno 9–10 pt")}
     ${row("Barve materialov", seg("colors", p.colors ? "1" : "0", [["1", "Natisni barve"], ["0", "Črno-belo"]]), "črno-belo je bolje za tiskalnike brez barve")}

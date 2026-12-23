@@ -91,6 +91,17 @@ class Matcher:
         return [t[5] for t in out[:limit]]
 
     def match_row(self, naziv_text, material_text):
+        """Imported row -> proposal; the same name and material again (a long list repeats them) from memory."""
+        import copy
+        key = (naziv_text or "", material_text or "")
+        memo = self.__dict__.setdefault("_memo", {})
+        if key not in memo:
+            if len(memo) > 20000:
+                memo.clear()
+            memo[key] = self._match_row(naziv_text, material_text)
+        return copy.deepcopy(memo[key])
+
+    def _match_row(self, naziv_text, material_text):
         """Imported row -> proposal.
         Steps: translate the drawing's name to our style (parse_shape), add the
         suffix from the material column (recognition groups), look it up."""

@@ -59,11 +59,48 @@ def cell(v):
 
 
 # ---------------------------------------------------------------- reading sources
+MAX_ROWS = 5000   # filled rows per sheet: a parts list or an order has a few hundred; more is the wrong file
+
+
+class _Rows(list):
+    """Collects the rows of one sheet; stops with a plain message past MAX_ROWS filled rows (a 3-million-row CSV
+    is answered at once instead of filling the memory) and does not keep long runs of empty rows."""
+    def __init__(self, filename, sheet=""):
+        super().__init__()
+        self.filename, self.sheet, self.filled, self.empty_run = filename, sheet, 0, 0
+
+    def add(self, row):
+        if any(str(c).strip() for c in row):
+            self.filled += 1
+            self.empty_run = 0
+            if self.filled > MAX_ROWS:
+                where = f" (list {self.sheet})" if self.sheet and self.sheet not in ("csv", "pdf", "dxf") else ""
+                raise ValueError(f"Datoteka {self.filename}{where} ima več kot {MAX_ROWS:,} vrstic s podatki".replace(",", ".")
+                                 + " – kosovnica ali seznam naročila jih ima kvečjemu nekaj sto. Je to prava datoteka? "
+                                 "Razdeli jo na manjše dele.")
+        else:
+            self.empty_run += 1
+            if self.empty_run > 200:
+                return self
+        self.append(row)
+        return self
+
+
+def _collect(filename, sheet, rows):
+    out = _Rows(filename, sheet)
+    for r in rows:
+        out.add(r)
+    while out and not any(str(c).strip() for c in out[-1]):
+        out.pop()
+    return list(out)
+
+
 def read_sheets(filename, data):
     """-> list of (sheet_name, rows). A damaged file or a file of another kind under this name gives a plain
     message (ValueError), never a server error."""
     try:
-        return _read_sheets(filename, data)
+        # (name, rows) or (name, rows, title) – a DXF also brings its title block
+        return [(s[0], _collect(filename, s[0], s[1])) + tuple(s[2:]) for s in _read_sheets(filename, data)]
     except ValueError:
         raise
     except MemoryError:
@@ -82,7 +119,8 @@ def _read_sheets(filename, data):
         from openpyxl import load_workbook
         try:
             wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True, keep_links=False)
-            return [(ws.title, [[cell(v) for v in r] for r in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
+            return [(ws.title, _collect(filename, ws.title, ([cell(v) for v in r] for r in ws.iter_rows(values_only=True))))
+                    for ws in wb.worksheets]
         except (zipfile.BadZipFile, KeyError, OSError, EOFError) as e:
             if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":   # an old .xls renamed to .xlsx
                 return read_sheets(Path(filename).with_suffix(".xls").name, data)
@@ -98,14 +136,14 @@ def _read_sheets(filename, data):
             if data[:2] == b"PK":   # a .xlsx renamed to .xls
                 return read_sheets(Path(filename).with_suffix(".xlsx").name, data)
             raise ValueError(f"Datoteke {filename} ni mogoče odpreti kot .xls – je poškodovana ali v drugi obliki.") from e
-        return [(sh.name, [[cell(c.value) for c in sh.row(i)] for i in range(sh.nrows)]) for sh in book.sheets()]
+        return [(sh.name, _collect(filename, sh.name, ([cell(c.value) for c in sh.row(i)] for i in range(sh.nrows)))) for sh in book.sheets()]
     if ext in (".csv", ".txt"):
         if data[:2] == b"PK" or data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" or b"\x00" in data[:4096]:
             raise ValueError(f"Datoteka {filename} ni besedilo (CSV) – je morda Excel? Shrani jo kot .xlsx ali .csv.")
         text = _decode(data)
         sample = text[:3000]
         delim = ";" if sample.count(";") > sample.count(",") else ("\t" if sample.count("\t") > sample.count(",") else ",")
-        return [("csv", [[cell(c) for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim)])]
+        return [("csv", _collect(filename, "csv", ([cell(c) for c in r] for r in csv.reader(io.StringIO(text), delimiter=delim))))]
     if ext == ".pdf":
         if not data.lstrip()[:5].startswith(b"%PDF"):
             raise ValueError(f"Datoteka {filename} ni PDF – je poškodovana ali ima napačno končnico.")
@@ -899,11 +937,20 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             a = repo.artikel_by_no(l["artikel_no"]) if l.get("artikel_no") else None
             if not a and l.get("drawing_no"):
                 a = repo.artikel_by_drawing(l["drawing_no"])
+            num_only = bool(re.fullmatch(r"\d{5,8}", str(l.get("drawing_no") or "").strip()))
+            if not a and num_only and not l.get("artikel_no"):
+                # a SAOP artikel number in the drawing-number column: link by it, the line gets the artikel's drawing
+                b = repo.artikel_by_no(l["drawing_no"].strip())
+                if b:
+                    a, l["artikel_no"], l["drawing_no"] = b, l["drawing_no"].strip(), b["drawing_no"]
+                    l.setdefault("qwarn", []).append(f"številka: »{l['artikel_no']}« je številka artikla – povezano z risbo {b['drawing_no']}")
+                else:
+                    l.setdefault("qwarn", []).append(f"številka: »{l['drawing_no']}« je videti kot številka artikla SAOP, ne risbe – preveri stolpec")
             if not l.get("drawing_no") and l.get("naziv_raw") and not a:
                 l["drawing_no"] = ""
             l["name"] = l.get("naziv_raw", "")
             l["artikel"] = {"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"]} if a else None
-            l["warn"] = [w for w in l.pop("qwarn", []) if w.startswith("količina")]
+            l["warn"] = [w.replace("številka: ", "", 1) for w in l.pop("qwarn", []) if w.startswith(("količina", "številka: "))]
             l.pop("cells", None)
     return {"kind": "table", "sheet": sh[0], "sheets": [s[0] for s in sheets], "headers": headers,
             "mapping": {str(k): v for k, v in mapping.items()}, "profile_used": bool(prof) and mapping_override is None,

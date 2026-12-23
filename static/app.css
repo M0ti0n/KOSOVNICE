@@ -85,7 +85,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tabbadge { font-size: 11px; padding: 0 7px; border-radius: 99px; background: var(--warn-chip); color: var(--warn); font-weight: 600; }
 .user { align-self: center; padding: 6px 12px; border-radius: 99px; border: 0; background: var(--top-2); color: #fff; cursor: pointer; }
 
-main { min-height: calc(100vh - 48px); }
+main { min-height: calc(100vh - var(--tb, 50px)); }   /* --tb = top bar height, set by core.js */
 
 /* ---------- buttons, fields */
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--bd); background: var(--card); cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--ink); }
@@ -147,7 +147,7 @@ button.badge { border: 0; cursor: pointer; }
 .results a.r .pin:hover { color: var(--navy); background: var(--navy-bg); }
 .results a.r .pin.on { color: var(--navy); }
 @media (min-width: 960px) {
-  .home { height: calc(100vh - 46px); box-sizing: border-box; grid-template-rows: 100%; align-items: stretch; }
+  .home { height: calc(100vh - var(--tb, 50px)); box-sizing: border-box; grid-template-rows: 100%; align-items: stretch; }
   .homecol { min-height: 0; }
   .homecol .startcard.listcard { flex: 1 1 0; min-height: 0; overflow: hidden; grid-template-rows: auto auto minmax(0, 1fr) auto; }
   .homecol .startcard.listcard .results { min-height: 0; height: 100%; overflow: hidden; }
@@ -465,7 +465,7 @@ table.ptab td, table.ptab th { padding-left: 6px; padding-right: 6px; }
 .results a.r .who b { font-weight: 600; color: var(--ink-2); }
 /* in the editor: at the right end of the NAZIV label, takes no extra room */
 .ehead label.fl { position: relative; }
-.lwho { position: absolute; right: 0; top: 0; text-transform: none; letter-spacing: 0; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 82%; }
+.lwho { position: absolute; right: 0; top: 0; text-transform: none; letter-spacing: 0; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 64px); }   /* never over the field's own label; full text in the tooltip */
 .lwho .who { display: inline-flex; gap: 0 12px; }
 .lwho .who b { font-weight: 600; color: var(--ink-2); }
 
@@ -514,7 +514,7 @@ table.stab th .sarr { margin-left: 4px; font-size: 9px; }
 table.stab td { padding: 7px 10px; border-bottom: 1px solid var(--line-3); vertical-align: middle; }
 table.stab tbody tr[data-href] { cursor: pointer; }
 table.stab tbody tr[data-href]:hover { background: var(--navy-bg); }
-table.stab tr.pinned td { background: color-mix(in srgb, var(--navy-bg) 55%, transparent); }
+table.stab tr.pinned td { background: color-mix(in srgb, var(--navy-bg) 55%, var(--card)); }   /* opaque: readable contrast also for checkers */
 table.stab tr.none td { color: var(--ink-3); padding: 18px 12px; cursor: default; }
 table.stab td.mono { font-family: var(--mono); }
 table.stab td.b { font-weight: 700; color: var(--navy); }
@@ -524,7 +524,7 @@ table.stab .d-c { white-space: nowrap; color: var(--ink-2); }
 table.stab .pin-c { width: 30px; padding-right: 0; }
 table.stab .pin { border: 0; background: none; color: var(--ink-4); cursor: pointer; padding: 2px 4px; border-radius: 4px; display: flex; }
 table.stab .pin:hover, table.stab .pin.on { color: var(--navy); }
-@media (min-width: 960px) { .srch2 { height: calc(100vh - 46px); box-sizing: border-box; } }
+@media (min-width: 960px) { .srch2 { height: calc(100vh - var(--tb, 50px)); box-sizing: border-box; } }
 @media (max-width: 959px) {
   .srch2 { grid-template-columns: 1fr; grid-template-rows: auto; }
   .sfilter { grid-row: auto; }
@@ -626,3 +626,12 @@ table.g th .thsort:focus-visible { outline: 2px solid var(--link); outline-offse
 .ehead input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
 .ehead input[type="date"].late:not(:disabled) { color: var(--bad); border-color: var(--bad); }
 .due-late { color: var(--bad); font-weight: 600; }
+/* a BOM line that weighs less than nothing (ring hole bigger than the ring, KOREKCIJA bigger than the piece) */
+td.massc.neg { color: var(--bad); font-weight: 700; background: color-mix(in srgb, var(--bad) 10%, transparent); }
+
+/* narrow window (laptop, half a screen): list and side panel one under the other, each full width */
+@media (max-width: 1180px) {
+  .split { flex-direction: column; align-items: stretch; }
+  .split > .pane-l, .split > .pane-r { flex: none; width: auto; min-width: 0; }
+  .split > .pane-r { position: static; max-height: none !important; }
+}

@@ -129,7 +129,10 @@ py tools/test/legacy_order_test.py
 py tools/test/rename_test.py
 py tools/test/sort_test.py
 py tools/test/due_test.py
+py tools/test/audit_test.py
 ```
+
+`test_screens/` (screenshots of `ui_test.py --shots` and `rows_test.py`) is a local output folder – not in git.
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
   correction formula, sub-assemblies, validation, cycles, edit conflicts), orders (states, confirm/freeze,
@@ -172,6 +175,9 @@ py tools/test/due_test.py
 * `sort_test.py` – order list sorted by drawing number and by Poz. from the column headings (A→Z, Z→A, back),
   natural number order, Poz. lock (by Poz. every line keeps its number), sklop filter, saved order, switching
   columns, moving by hand clears the arrow, confirmed order can't be sorted.
+* `audit_test.py` – the findings of the QA audit of 2026-12-23 (huge imports, material filter, confirm dialog,
+  artikel numbers in order lists, typed names kept, issue badge, page height, ring checks, print header, values
+  export, password guessing, 900 px layout) and the auditor's own import files in `samples/qa_2026_12_23/`.
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

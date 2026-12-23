@@ -31,7 +31,7 @@ from kos.db import Database
 from kos.migrate import MigrationError
 from kos.match import Matcher
 from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
-from kos.auth import Users
+from kos.auth import TooManyTries, Users
 
 ROOT = Path(__file__).resolve().parent
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -657,7 +657,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.app.signin:
             return self.send(404, {"error": "Prijava ni vklopljena."})
         d = self.js()
-        u = self.app.users.sign_in(d.get("name"), d.get("password"))
+        try:
+            u = self.app.users.sign_in(d.get("name"), d.get("password"), self.client_address[0] if self.client_address else "")
+        except TooManyTries as e:
+            return self.send(429, {"error": str(e), "retry_after": e.seconds})
         if not u:
             return self.send(401, {"error": "Ime ali geslo ni pravo."})
         self._cookie = Users.cookie(self.app.users.token(u))
@@ -795,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
     def _with_state(self, a):
         """The state the order screen shows for this artikel (also looks into its sub-assemblies)."""
         st, rep = self.repo._art_state(a["id"])
-        a["state"], a["state_issues"] = st, rep["issues"][:15]
+        a["state"], a["state_issues"], a["state_n"] = st, rep["issues"][:15], len(rep["issues"])
 
     def artikel_save(self, qs, aid=None):
         d = self.js()

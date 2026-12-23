@@ -27,6 +27,45 @@ def nkey(s):
     return re.sub(r"[\s\-_]+", "", str(s or "").upper())
 
 
+_MTOK = re.compile(r"[A-ZČŠŽĆĐ]+|\d+(?:[.,]\d+)?")
+
+
+def _mtoks(s):
+    return [t.replace(",", ".") for t in _MTOK.findall(str(s or "").upper())]
+
+
+def _contig(q, hay):
+    n = len(q)
+    return n == 0 or any(hay[i:i + n] == q for i in range(len(hay) - n + 1))
+
+
+def material_matcher(query):
+    """Filter MATERIAL in the search: whole words and whole numbers, not pieces of them.
+    'PL 5' = 'PL5' → PL 5, PL 5 IN (not PL 25, not PL 10 in ST52); 'IDENT 00029' or '00029' → that IDENT;
+    'INOX' / 'ST37' → the grade or group; 'PL 5 INOX' → name words then grade words.
+    Returns test(name, ident, grade, group) -> bool, or None for an empty query."""
+    q = str(query or "").strip()
+    if not q:
+        return None
+    m = re.fullmatch(r"(?i)(?:ident\s*:?\s*)?(\d{3,6})", q)
+    if m:
+        want = m.group(1)
+        return lambda name, ident, grade="", group="": bool(ident) and str(ident).strip().lstrip("0") == want.lstrip("0")
+    qt = _mtoks(q)
+    if not qt:
+        return lambda *a: False
+
+    def test(name, ident="", grade="", group=""):
+        nt, gt, ct = _mtoks(name), _mtoks(grade), _mtoks(group)
+        for k in range(len(qt), -1, -1):
+            head, tail = qt[:k], qt[k:]
+            if (not head or _contig(head, nt)) and (not tail or _contig(tail, gt) or _contig(tail, ct)):
+                if head or tail:
+                    return True
+        return False
+    return test
+
+
 def clean_text(s, maxlen=400):
     return re.sub(r"\s+", " ", str(s or "")).strip()[:maxlen]
 
@@ -114,9 +153,11 @@ def require_unlock(unlocked):
         raise Locked("To polje je zaklenjeno – najprej ga odkleni (🔒).")
 
 
+PRINT_PLACEHOLDERS = {"company": "Podjetje d.o.o.", "address": "Ulica 1, 1000 Kraj",
+                      "contact": "tel. +386 0 000 00 00 · info@podjetje.si"}
+
 COMPANY_DEFAULT = {
-    "print": {"company": "Podjetje d.o.o.", "address": "Ulica 1, 1000 Kraj",
-              "contact": "tel. +386 0 000 00 00 · info@podjetje.si", "logo": "", "orientation": "portrait",
+    "print": {"company": "", "address": "", "contact": "", "logo": "", "orientation": "portrait",
               "font": 9, "colors": True, "note": "",
               "cols": {"mat": True, "ident": True, "dims": True, "corr": True, "mass": True},
               "footer": {"made": True, "checked": True, "sign": True}},
@@ -235,6 +276,10 @@ class Repo:
             elif isinstance(old_ws, dict):
                 c["rules"] = {"whole_sheet": {"on": bool(old_ws.get("on", True)), "items": old_ws.get("items") or []}}
         c = _merge(COMPANY_DEFAULT, c)
+        pr = c.get("print") or {}
+        for k, dummy in PRINT_PLACEHOLDERS.items():   # example data of earlier versions never goes on paper
+            if str(pr.get(k) or "").strip() == dummy:
+                pr[k] = ""
         c["has_password"] = bool(self.setting("admin_hash"))
         return c
 
@@ -791,10 +836,10 @@ class Repo:
                     "artikli": arts, "narocila": nars}
 
         res = []
+        test = material_matcher(q)
         for k, used in uses.items():
             nm = names[k]
-            hay = nkey(" ".join(nm))
-            if not all(t in hay for t in toks):
+            if test and not test(nm[0], nm[1], nm[2], nm[3]):
                 continue
             direct = set(used)
             alla = direct | set(spread(direct))
@@ -855,11 +900,12 @@ class Repo:
         if t_mat:   # uses a matching material: directly (positions) or inside a sub-assembly
             mats = self.mat_dict()
             direct = {}
+            test = material_matcher(f.get("material"))
             for ln in self.db.q("SELECT artikel_id, material_id, naziv, pos FROM art_lines WHERE kind<>'sub'"):
                 m = mats.get(ln["material_id"]) if ln["material_id"] else None
-                hay = nkey(f"{m['name']} {m.get('ident') or ''} {m.get('mat_short') or ''} {m.get('category') or ''}") if m \
-                    else nkey(ln["naziv"] or "")
-                if hay and all(t in hay for t in t_mat):
+                hit = test(m["name"], m.get("ident"), m.get("mat_short"), m.get("category")) if m \
+                    else bool(ln["naziv"]) and test(ln["naziv"], "", "", "")
+                if hit:
                     d = direct.setdefault(ln["artikel_id"], {"poz": set(), "mats": set()})
                     d["poz"].add(ln["pos"] or "")
                     d["mats"].add(m["name"] if m else (ln["naziv"] or "").upper())
@@ -1268,7 +1314,7 @@ class Repo:
         flagged = any(t.get("flag") for t in rep["tree"] if t["type"] == "mat")
         empty_sub = any(x in i for i in rep["issues"] for x in (
             "kosovnica še ni vnesena", ": prazne pozicije ", "podsestav ne obstaja več", "vsebuje samega sebe",
-            "negativna masa", " – manjka dolžina", " – manjka mera", " – ni količine"))
+            "negativna masa", " – manjka dolžina", " – manjka mera", " – ni količine", " – masa ni znana"))
         return ("preveri" if flagged or empty_sub else "ok"), rep
 
     def artikel_states(self, ids):

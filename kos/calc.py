@@ -271,6 +271,9 @@ def explode(load_artikel, mats, roots, groups=None, rules=None):
                               + ("negativna količina" if ln["qty"] < 0 else "korekcija je večja od mere") + " – negativna masa")
             if m["id"] and not m.get("ident"):
                 issues.append(f"{m['name']} nima IDENT ({a['drawing_no']} poz. {ln['pos'] or '?'})")
+            elif not m["id"] and not ln["flag"]:   # typed text that is not a material of the database
+                issues.append(f"{a['drawing_no']} poz. {ln['pos'] or '?'}: {m['name']} – ni v bazi materialov"
+                              + (" – masa ni znana (0 kg)" if not (m.get("unit_mass") or 0) else " (ročna masa, brez IDENT)"))
             t = totals.setdefault(key, {"key": key, "material_id": m["id"], "name": m["name"],
                                         "mat": m.get("mat_short") or "", "ident": m.get("ident") or "",
                                         "unit_mass": m["unit_mass"], "calc": m["calc"], "unit": UNIT.get(m["calc"], "kg/kos"),
