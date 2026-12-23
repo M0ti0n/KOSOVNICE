@@ -960,6 +960,28 @@ def _disc(name):
     return {"naziv": f"{w} {th}", "d_out": f(do), "d_in": f(di)}
 
 
+# usual sheet thicknesses: in 'Pl. 120x58x6' the smallest of these is the thickness, wherever it is written
+STD_THICK = (1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 50)
+_SHEET3 = re.compile(r"^" + _SHEET + r"\s*" + _N + r"\s*[X×*]\s*" + _N + r"\s*[X×*]\s*" + _N + r"\s*$", re.I)
+
+
+def _sheet_order(name):
+    """'Pl. 120x58x6' -> {"naziv": "Pl. 6", "length": 120, "width": 58}: the thickness is the smallest number when it
+    is a usual thickness and not written first; None when the name is already 'PL t x a x b' or not a sheet."""
+    m = _SHEET3.match(str(name or "").strip())
+    if not m:
+        return None
+    w, *raw = m.groups()
+    nums = [float(v.replace(",", ".")) for v in raw]
+    t = min(nums)
+    k = nums.index(t)
+    if k == 0 or nums[0] == t or t not in STD_THICK:
+        return None
+    rest = [raw[i] for i in range(3) if i != k]
+    f = lambda v: float(v.replace(",", "."))
+    return {"naziv": f"{w} {raw[k]}", "length": f(rest[0]), "width": f(rest[1])}
+
+
 def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
     rules = rules or {}
     skip = [hnorm(w) for w in rules.get("skip") or [] if hnorm(w)]
@@ -988,7 +1010,8 @@ def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
             for f in ("naziv", "mat"):
                 if d.get(f):
                     d[f] = words(d[f])
-        disc = _disc(d.get("naziv")) if purpose == "artikel" and not d.get("dims") and not d.get("length") and not d.get("width") else None
+        free = purpose == "artikel" and not d.get("dims") and not d.get("length") and not d.get("width")
+        disc = (_disc(d.get("naziv")) or _sheet_order(d.get("naziv"))) if free else None
         if disc:
             d["naziv"] = disc.pop("naziv")
         if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):

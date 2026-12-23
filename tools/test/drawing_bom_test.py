@@ -1,8 +1,11 @@
 """Parts lists on CAD drawings (2.16): a name written on two or three lines, the title block right under the list
 (smaller text, or its own header row), material texts centred at different places, a copyright sentence on the
-header line, left-aligned texts under centred headers; round sheet parts in the name ('Pl. fi180x10'); header words
-('Masa 1 kos', 'Gradivo'); 're:' pattern rules in a company profile."""
+header line, left-aligned texts under centred headers; round sheet parts in the name ('Pl. fi180x10'); the thickness written last
+('Pl. 120x58x6'); manganese steel however written (50Mn7, X120Mn12, Mn 12) -> MN, also in databases from before
+2.16 (step 5); header words ('Masa 1 kos', 'Gradivo'); 're:' pattern rules in a company profile."""
 import json
+import os
+import sqlite3
 import sys
 from pathlib import Path
 from harness import suite, upload
@@ -125,3 +128,33 @@ with suite("Kosovnice – kosovnice na risbah (DXF), okrogli kosi, vzorci v prof
     chk.ok("the title block in the same size ends at the company's word", sorted(L) == ["1", "2", "3"], sorted(L))
     _, exp = c.get(f"/api/import/companies/export?id={co['id']}")
     chk.ok("patterns go into the export as they are", exp["companies"][0]["rules"]["replace"][0] == co["rules"]["replace"][0])
+
+    chk.head("thickness written last, manganese steel")
+    chk.ok("'Pl. 120x58x6' -> Pl. 6, 120 x 58", I._sheet_order("Pl. 120x58x6") == {"naziv": "Pl. 6", "length": 120.0, "width": 58.0}, I._sheet_order("Pl. 120x58x6"))
+    chk.ok("'Pl. 30x5x1952' -> Pl. 5 (the smallest usual thickness), 30 x 1952", I._sheet_order("Pl. 30x5x1952") == {"naziv": "Pl. 5", "length": 30.0, "width": 1952.0})
+    chk.ok("thickness already first, or the smallest is no usual thickness: left as written",
+           I._sheet_order("Pl. 10x100x150") is None and I._sheet_order("Pl. 16x50x80") is None and I._sheet_order("Cev 120x58x6") is None)
+    t = header() + row(487.9, "1", "Pl. 120x58x6", "1", "1", "St 37-2") + row(460.2, "2", "Pl. 8x110x500", "2", "3", "50Mn7") \
+        + row(432.6, "3", "Pl. 6x100x200", "1", "1", "X120Mn12") + row(405.0, "4", "Pl. 180x30x3", "1", "1", "mangan") \
+        + row(377.4, "5", "Pl. 5x100x200", "1", "1", "Mn 12") + TITLE_SMALL
+    code, p = upload(c, "mangan.dxf", dxf(t))
+    L = {l["pos"]: l for l in p.get("lines", [])}
+    nm = {k: ((v["material"] or {}).get("name"), v["length"], v["width"]) for k, v in L.items()}
+    chk.ok("'Pl. 120x58x6' imported as PL 6, 120 x 58", nm.get("1") == ("PL 6", 120, 58), nm)
+    chk.ok("50Mn7, X120Mn12, mangan, Mn 12 -> MN", [nm[k][0] for k in "2345"] == ["PL 8 MN", "PL 6 MN", "PL 3 MN", "PL 5 MN"], nm)
+    if not os.environ.get("KOS_TEST_PG"):
+        srv.stop()
+        db = sqlite3.connect(str(srv.tmp / "data" / "kosovnice.sqlite"))
+        db.execute("UPDATE mat_groups SET words=? WHERE suffix='MN'", (json.dumps(["MN", "MN12", "MOJA BESEDA"]),))
+        db.execute("UPDATE settings SET v='4' WHERE k='schema_version'")
+        db.commit(); db.close()
+        srv.start()
+        c = srv.client()
+        db = sqlite3.connect(str(srv.tmp / "data" / "kosovnice.sqlite"))
+        w = json.loads(db.execute("SELECT words FROM mat_groups WHERE suffix='MN'").fetchone()[0])
+        v = db.execute("SELECT v FROM settings WHERE k='schema_version'").fetchone()[0]
+        db.close()
+        chk.ok("database from 2.15 (version 4) upgraded to 5: 50MN7 and the others added to MN, the user's own word kept",
+               v == "5" and "50MN7" in w and "X120MN12" in w and "MOJA BESEDA" in w and w.count("MN12") == 1, (v, w))
+        code, p = upload(c, "mangan.dxf", dxf(t))
+        chk.ok("after the upgrade 50Mn7 -> PL 8 MN", next(((l["material"] or {}).get("name") for l in p["lines"] if l["pos"] == "2"), None) == "PL 8 MN")

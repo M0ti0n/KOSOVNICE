@@ -14,6 +14,10 @@ import math
 import functools
 import re
 
+# manganese steel: every way drawings write it is our MN (X120Mn12, 50Mn7, Mn 12, mangan …)
+MANGAN_WORDS = ["MN", "MN12", "MN 12", "MANG", "MANGAN", "MANGANESE", "X120MN12", "1.3401", "50MN7", "1.0913",
+                "MN7", "MN 7", "X120 MN12", "HADFIELD"]
+
 DEFAULT_GROUPS = [
     # name, suffix, colour, words, rules, notice, density, is_default
     ("INOX (kislinoodporni)", "IN", "#1d5fd6",
@@ -28,7 +32,7 @@ DEFAULT_GROUPS = [
     ("Hardox", "H", "#e07a00",
      ["H", "HARD", "HARDOX", "HARDOX 400", "HARDOX 450", "HARDOX 500"], ["HARDOX*"], "", 7.85, 0),
     ("Mangan", "MN", "#1f8a4c",
-     ["MN", "MN12", "MN 12", "MANG", "MANGAN", "MANGANESE", "X120MN12", "1.3401"], [], "", 7.95, 0),
+     MANGAN_WORDS, [], "", 7.95, 0),
     ("OCR", "OCR", "#c2187a", ["OCR"], [], "", 7.85, 0),
     ("Bron", "-BRON", "#8a5a2b",
      ["BRON", "BRONZE", "BRONCA", "RG5", "RG7"],

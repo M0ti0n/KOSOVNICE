@@ -69,11 +69,30 @@ def _v4_artikel_no_from_orders(db):
             db.exec("UPDATE artikli SET artikel_no=? WHERE id=?", (no, aids[0]))
 
 
+def _v5_mangan_words(db):
+    """All ways of writing manganese steel go to the MN group (50Mn7 was read as plain steel before 2.16):
+    the missing words are added to every group whose suffix is MN; words the user added stay."""
+    import json
+    from .recog import MANGAN_WORDS
+    for g in db.q("SELECT id, suffix, words FROM mat_groups"):
+        if str(g["suffix"] or "").strip().upper() != "MN":
+            continue
+        try:
+            words = json.loads(g["words"] or "[]")
+        except ValueError:
+            continue
+        have = {str(w).upper().replace(" ", "") for w in words}
+        add = [w for w in MANGAN_WORDS if w.replace(" ", "") not in have]
+        if add:
+            db.exec("UPDATE mat_groups SET words=? WHERE id=?", (json.dumps(words + add, ensure_ascii=False), g["id"]))
+
+
 STEPS = [
     (1, "začetek številčenja različic baze", _v1_baseline),
     (2, "kdo je ustvaril artikel / naročilo", _v2_created_by),
     (3, "korekcija brez minusa", _v3_corr_positive),
     (4, "številke artiklov iz naročil", _v4_artikel_no_from_orders),
+    (5, "mangan: vsi zapisi (50Mn7, X120Mn12, Mn 12 …) v skupino MN", _v5_mangan_words),
 ]
 SCHEMA_VERSION = STEPS[-1][0]
 KEEP_BACKUPS = 10

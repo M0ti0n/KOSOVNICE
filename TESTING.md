@@ -198,6 +198,7 @@ py tools/test/drawing_bom_test.py
 * `drawing_bom_test.py` – parts lists on CAD drawings: a name on several lines, the title block under the list
   (smaller text, its own labels, or a company's end word), another header row, centred material texts, a sentence
   on the header line, two-digit positions under centred headers; header words; round sheet parts in the name;
+  the thickness written last; manganese steel however written -> MN, also after upgrading a 2.15 database;
   `re:` pattern rules (refused when broken, applied on import, exported).
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
