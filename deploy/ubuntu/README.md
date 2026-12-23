@@ -1,0 +1,230 @@
+# Kosovnice on an Ubuntu server (PostgreSQL)
+
+For Ubuntu Server 24.04 / 26.04 LTS. Kosovnice gets its **own** PostgreSQL database and role (`kosovnice`) in the
+PostgreSQL that is already on the server; other databases on it are not touched. It runs as a systemd service
+under its own Linux user, signs in to PostgreSQL through the local socket (no password stored anywhere), and
+a timer makes a database copy every night.
+
+Replace `SERVER` with the server's address and `USER` with your login on it.
+
+## 1. Copy the zip to the server
+
+From PowerShell on your PC (in the folder with `kosovnice.zip`):
+
+```
+scp kosovnice.zip USER@SERVER:~
+```
+
+```
+ssh USER@SERVER
+```
+
+## 2. Unpack and install
+
+```
+sudo apt install -y unzip
+```
+
+```
+unzip -o kosovnice.zip
+```
+
+```
+cd kosovnice
+```
+
+```
+sudo bash deploy/ubuntu/install.sh
+```
+
+Another port than 8080 (the installer stops if 8080 is taken, e.g. by another app):
+
+```
+sudo PORT=8090 bash deploy/ubuntu/install.sh
+```
+
+The installer prints the address at the end, e.g. `http://SERVER:8080`. It can be run again safely; it keeps an
+existing `config.ini` and the data.
+
+What it sets up:
+
+| | |
+|---|---|
+| Program | `/opt/kosovnice` (with its own Python environment `venv`) |
+| Settings | `/opt/kosovnice/config.ini` (`[db] postgres = dbname=kosovnice`) |
+| Data folder | `/var/lib/kosovnice` (stock snapshot, caches, copies made before a database upgrade) |
+| Database | PostgreSQL database `kosovnice`, owner role `kosovnice` |
+| Service | `kosovnice.service` – starts with the server, restarts after a crash |
+| Night copies | `/var/backups/kosovnice/kosovnice_YYYYMMDD_HHMM.dump`, 02:15, last 30 kept |
+
+## 3. First sign-in
+
+Open `http://SERVER:8080` in a browser, sign in as **Admin** (no password) and at once set a password in
+KOSOVNICE → Administracija, then add the users.
+
+## 4. Optional: bring the data from the test PC
+
+The test PC keeps everything in `data\kosovnice.sqlite`. Stop Kosovnice there, copy the file to the server:
+
+```
+scp data\kosovnice.sqlite USER@SERVER:~
+```
+
+On the server, before anyone starts working (the copy replaces the starting material base and the Admin of a
+fresh install, but refuses a database that already holds artikli or orders):
+
+```
+sudo systemctl stop kosovnice
+```
+
+```
+sudo cp ~/kosovnice.sqlite /tmp/ && sudo chown kosovnice /tmp/kosovnice.sqlite
+```
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/python /opt/kosovnice/tools/copy_db.py --from /tmp/kosovnice.sqlite --to-postgres "dbname=kosovnice"
+```
+
+```
+sudo systemctl start kosovnice
+```
+
+Everything comes over with the same ids (materials, artikli, orders, users with their passwords, settings,
+history, attachments).
+
+## 5. Optional: DWG import (ODA File Converter)
+
+Download the Linux `.deb` of ODA File Converter (opendesign.com → guestfiles → ODA File Converter), copy it to
+the server and install it; Kosovnice finds `/usr/bin/ODAFileConverter` itself and runs it inside `xvfb-run`
+(installed by the installer), since the server has no screen.
+
+```
+sudo apt install -y ./ODAFileConverter_QT6_lnxX64_*.deb
+```
+
+```
+sudo systemctl restart kosovnice
+```
+
+Check: logo menu → O programu → DWG import is available.
+
+## 6. Optional: order folders on the Windows server
+
+Printing an order's drawings, laser folders and the SAOP stock file read Windows shares. Mount the share on the
+Ubuntu server (read-only is enough) and enter the Linux path (e.g. `/mnt/narocila`) in Nastavitve.
+
+```
+sudo apt install -y cifs-utils
+```
+
+```
+sudo mkdir -p /mnt/narocila
+```
+
+Put the Windows account into a file only root can read:
+
+```
+sudo nano /etc/kosovnice-smb
+```
+
+```
+username=WINDOWS_USER
+password=WINDOWS_PASSWORD
+domain=WORKGROUP_OR_DOMAIN
+```
+
+```
+sudo chmod 600 /etc/kosovnice-smb
+```
+
+Add one line to `/etc/fstab` (`sudo nano /etc/fstab`), with the real server and share name:
+
+```
+//WINDOWS_SERVER/NAROCILA  /mnt/narocila  cifs  credentials=/etc/kosovnice-smb,ro,iocharset=utf8,uid=kosovnice,gid=kosovnice,nofail,_netdev  0  0
+```
+
+```
+sudo mount -a && ls /mnt/narocila | head
+```
+
+Then in Kosovnice: Nastavitve → Tiskanje → Risbe naročila → Mapa z naročili = `/mnt/narocila`.
+
+## 7. Backups
+
+Night copies are in `/var/backups/kosovnice`. A copy by hand:
+
+```
+sudo systemctl start kosovnice-backup
+```
+
+Restore a copy (stops Kosovnice, replaces the whole database):
+
+```
+sudo systemctl stop kosovnice
+```
+
+```
+sudo -u kosovnice pg_restore --clean --if-exists --dbname="dbname=kosovnice" /var/backups/kosovnice/kosovnice_YYYYMMDD_HHMM.dump
+```
+
+```
+sudo systemctl start kosovnice
+```
+
+Keep copies on another machine too (the server has one disk): mount a share of another server as in step 6
+(read-write, without `ro`) and add its folder to the copy, or copy `/var/backups/kosovnice` there regularly.
+
+## 8. A new version
+
+Unpack the new zip into a fresh folder and run its update script; `config.ini` and all data stay, a database
+copy is made first, and the program upgrades the database itself on start (another copy in
+`/var/lib/kosovnice/backup` when the structure changes).
+
+```
+unzip -o kosovnice.zip -d kosovnice-new
+```
+
+```
+cd kosovnice-new/kosovnice
+```
+
+```
+sudo bash deploy/ubuntu/update.sh
+```
+
+## Everyday commands
+
+```
+systemctl status kosovnice
+```
+
+```
+journalctl -u kosovnice -f
+```
+
+```
+sudo systemctl restart kosovnice
+```
+
+Forgotten admin password (removes the passwords of all admins; data stays):
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/python /opt/kosovnice/server.py --config /opt/kosovnice/config.ini --reset-password
+```
+
+## Tests on the server (optional)
+
+The whole test suite can run against a throw-away database on this PostgreSQL (it creates and drops its own
+`kos_test_…` databases, never touches `kosovnice`). Once, the library that builds test PDFs:
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/pip install -r /opt/kosovnice/requirements-test.txt
+```
+
+Then:
+
+```
+cd /tmp && sudo -u postgres env KOS_TEST_PG="dbname=postgres" /opt/kosovnice/venv/bin/python /opt/kosovnice/tools/test/run_all.py --quick --out /tmp/kosovnice-test
+```
+
+The report is then in `/tmp/kosovnice-test/RESULTS.md`.

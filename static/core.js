@@ -431,7 +431,7 @@ function userMenu() {
     <div class="form2">
       <label class="fl lc w2">Tvoje ime (shrani se ob spremembah)<input class="f" id="u_name" value="${esc(App.user())}"></label>
       <label class="fl lc w2">Najvišji IDENT, ki je že v SAOP (predlogi gredo od tu naprej)<input class="f mono" id="u_floor" value="${esc((App.meta && App.meta.ident_floor) || "")}" placeholder="npr. 04500"></label>
-      <div class="w2 small muted">Baza: ${esc((App.meta && App.meta.dialect) === "mssql" ? "SQL Server" : "SQLite datoteka")}${(App.meta && App.meta.dialect) !== "mssql" ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}</div>
+      <div class="w2 small muted">Baza: ${esc(dbName(App.meta && App.meta.dialect))}${((App.meta && App.meta.dialect) || "sqlite") === "sqlite" ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}</div>
     </div>
     <div class="mactions"><button class="btn" data-close>Prekliči</button><button class="btn primary" id="u_ok">Shrani</button></div>`,
   (box, close) => {
@@ -466,6 +466,9 @@ function toast(msg, err = false, ms = 0) {
   window.addEventListener("resize", set);
   try { new ResizeObserver(set).observe(document.querySelector(".topbar") || document.documentElement); } catch { /* old browser */ }
 })();
+
+// database kind for »O programu« and the menus; only the SQLite file can be downloaded from the app
+function dbName(d) { return { mssql: "SQL Server", pg: "PostgreSQL" }[d] || "SQLite datoteka"; }
 
 function fmtDue(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ""); return m ? `${+m[3]}. ${+m[2]}. ${m[1]}` : ""; }
 function dueLate(n) { const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; return !!(n && n.due_date && n.due_date < today); }
@@ -1021,7 +1024,7 @@ const MainMenu = {
       <dl class="about">
         <dt>Različica</dt><dd>${esc(mt.version || "—")}${mt.version_date ? ` · ${esc(mt.version_date)}` : ""}</dd>
         <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
-        <dt>Baza</dt><dd>${mt.dialect === "mssql" ? "SQL Server" : "SQLite datoteka"}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${nn(mt.artikli || 0, "artiklov", fmt(mt.artikli || 0, 0))} · ${nn(mt.narocila || 0, "naročil", fmt(mt.narocila || 0, 0))} · ${nn(mt.materials || 0, "materialov", fmt(mt.materials || 0, 0))}</dd>
+        <dt>Baza</dt><dd>${dbName(mt.dialect)}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${nn(mt.artikli || 0, "artiklov", fmt(mt.artikli || 0, 0))} · ${nn(mt.narocila || 0, "naročil", fmt(mt.narocila || 0, 0))} · ${nn(mt.materials || 0, "materialov", fmt(mt.materials || 0, 0))}</dd>
         <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
         <dt>Uvoz DWG</dt><dd>${mt.dwg ? "da (ODA File Converter)" : "ne – risbe shrani kot DXF"}</dd>
         <dt>Izvoz .xls / .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>

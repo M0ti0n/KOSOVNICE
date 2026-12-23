@@ -1,0 +1,4 @@
+# Only for running the test suites (tools/test/run_all.py). Not needed to use Kosovnice.
+#     python3 -m pip install -r requirements-test.txt
+reportlab>=4.0       # builds the PDF parts lists the import tests read
+# Browser suites (without --quick) also need:  pip install playwright  and  python3 -m playwright install --with-deps chromium

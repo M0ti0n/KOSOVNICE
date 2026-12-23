@@ -1,0 +1,22 @@
+[Unit]
+Description=Kosovnice (kosovnice in naročila)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@APP@
+ExecStart=@APP@/venv/bin/python @APP@/server.py --config @APP@/config.ini
+Restart=on-failure
+RestartSec=5
+# a little hardening: the program sees the system read-only except its own folders
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

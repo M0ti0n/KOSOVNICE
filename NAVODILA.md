@@ -82,6 +82,10 @@ V bazo SAOP aplikacija **ne piše**. Ima svojo bazo.
 Brez SQL Serverja aplikacija uporablja datoteko SQLite v mapi `data`. To zadošča za preizkus in za
 manjšo ekipo.
 
+**Ubuntu strežnik s PostgreSQL:** Kosovnice tečejo tudi na Linuxu, s svojo bazo v PostgreSQL (`[db] postgres = …`).
+Namestitev z enim ukazom, storitev, nočne kopije in prenos podatkov s testnega računalnika:
+**[deploy/ubuntu/README.md](deploy/ubuntu/README.md)**.
+
 ## 2. Namestitev (Windows strežnik)
 
 1. Razpakirajte mapo, npr. v `C:\Kosovnice`.

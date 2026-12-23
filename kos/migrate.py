@@ -157,6 +157,17 @@ def upgrade(db, sqlite_path=None, allow_mssql=False, log=print):
     if db.dialect == "sqlite":
         dst = backup_sqlite(db, sqlite_path, v, SCHEMA_VERSION)
         log(f"Baza se nadgrajuje z različice {v} na {SCHEMA_VERSION}. Varnostna kopija: {dst}")
+    elif db.dialect == "pg":
+        try:
+            dst = backup_pg(db, v, SCHEMA_VERSION)
+            log(f"Baza PostgreSQL se nadgrajuje z različice {v} na {SCHEMA_VERSION}. Varnostna kopija: {dst}")
+        except Exception as e:  # noqa
+            if not allow_mssql:
+                raise MigrationError(
+                    f"Baza PostgreSQL je različice {v}, program potrebuje različico {SCHEMA_VERSION}. Samodejna kopija "
+                    f"s pg_dump ni uspela ({e}). Naredi kopijo sam (pg_dump), nato program enkrat zaženi z: "
+                    f"python3 server.py --migrate") from e
+            log(f"Baza PostgreSQL se nadgrajuje z različice {v} na {SCHEMA_VERSION} (--migrate, brez samodejne kopije).")
     elif not allow_mssql:
         raise MigrationError(
             f"Baza na SQL Serverju je različice {v}, program potrebuje različico {SCHEMA_VERSION} "
@@ -172,21 +183,56 @@ def upgrade(db, sqlite_path=None, allow_mssql=False, log=print):
     for ver, text, fn in pending:
         try:
             with db.lock:
-                if db.dialect == "sqlite":   # explicit, so a step's ALTER/CREATE is rolled back too
-                    db.conn.commit()
-                    db.conn.execute("BEGIN IMMEDIATE")   # also keeps a second program (bulk import) out
-                    if (stored_version(db) or 0) >= ver:   # that other program already did this step
-                        db.conn.rollback()
-                        continue
-                if fn:
-                    fn(db)
-                _write_version(db, ver)
-                db.conn.commit()
+                if db.dialect == "pg":
+                    db.tx_depth += 1   # the step and its version number: one transaction
+                try:
+                    _step(db, ver, fn)
+                finally:
+                    if db.dialect == "pg":
+                        db.tx_depth -= 1
         except Exception as e:
             db.conn.rollback()
             raise MigrationError(
                 f"Korak nadgradnje baze {ver} ({text}) ni uspel: {e}. Baza je ostala na različici {ver - 1}"
-                + (", kopija pred nadgradnjo je v mapi backup." if db.dialect == "sqlite" else
+                + (", kopija pred nadgradnjo je v mapi backup." if db.dialect in ("sqlite", "pg") else
                    "; po potrebi jo obnovi iz varnostne kopije.")) from e
         log(f"  korak {ver}: {text} – opravljeno")
     return f"nadgrajena z različice {v} na {SCHEMA_VERSION}"
+
+
+def _step(db, ver, fn):
+    """One upgrade step and its version number, committed together (or not at all)."""
+    if db.dialect == "sqlite":   # explicit, so a step's ALTER/CREATE is rolled back too
+        db.conn.commit()
+        db.conn.execute("BEGIN IMMEDIATE")   # also keeps a second program (bulk import) out
+        if (stored_version(db) or 0) >= ver:   # that other program already did this step
+            db.conn.rollback()
+            return
+    if fn:
+        fn(db)
+    _write_version(db, ver)
+    db.conn.commit()
+
+
+def backup_pg(db, old, new):
+    """pg_dump of the whole database before an upgrade, into data/backup (custom format, restore with pg_restore)."""
+    import subprocess
+    folder = Path(db.backup_dir or "data") / "backup"
+    folder.mkdir(parents=True, exist_ok=True)
+    dst = folder / f"kosovnice_v{old}_pred_v{new}_{datetime.now():%Y%m%d_%H%M%S}.dump"
+    r = subprocess.run(["pg_dump", "--format=custom", f"--file={dst}", f"--dbname={_pg_url(db.pg_dsn)}"],
+                       capture_output=True, text=True, timeout=1800)
+    if r.returncode != 0 or not dst.exists() or dst.stat().st_size == 0:
+        raise RuntimeError((r.stderr or "pg_dump ni naredil kopije").strip()[:300])
+    olds = sorted(folder.glob("kosovnice_v*_pred_v*.dump"), key=lambda p: p.stat().st_mtime)
+    for p in olds[:-KEEP_BACKUPS]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return dst
+
+
+def _pg_url(dsn):
+    """pg_dump takes the same connection text as the program (key=value or postgresql://)."""
+    return dsn

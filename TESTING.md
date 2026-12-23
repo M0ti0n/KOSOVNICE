@@ -87,6 +87,11 @@ py tools/test/run_all.py
 py tools/test/run_all.py --quick
 ```
 
+**On PostgreSQL:** set `KOS_TEST_PG` to a PostgreSQL connection that may create databases (e.g.
+`KOS_TEST_PG="host=localhost user=postgres"`) – every suite then runs on its own throw-away PostgreSQL database
+(created and dropped by the tests), and `pg_test.py` also checks copying a SQLite file over (`tools/copy_db.py`)
+and the upgrade with a `pg_dump` copy. Test PDFs need `pip install -r requirements-test.txt`.
+
 `--quick` leaves out the browser suites (no Playwright needed, ~3 minutes); `--only import,workflow` runs some;
 `--list` shows them. Report: `tools/test/results/RESULTS.md` (table of suites, every failed check), `results.json`,
 and each suite's full output in `results/<suite>.log`. Exit code 0 = everything passed.

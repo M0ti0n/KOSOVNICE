@@ -176,11 +176,34 @@ def find_converter():
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
         if base and Path(base, "ODA").is_dir():
             found += Path(base, "ODA").glob("ODAFileConverter*/ODAFileConverter.exe")
+    if os.name != "nt":   # Linux: the ODA .deb puts a starter in /usr/bin, the program in /usr/bin/ODAFileConverter_*/
+        for p in ("/usr/bin/ODAFileConverter", "/usr/local/bin/ODAFileConverter"):
+            if Path(p).is_file():
+                return p
+        for base in ("/usr/bin", "/opt", "/usr/local"):
+            found += [p for p in Path(base).glob("ODAFileConverter*/ODAFileConverter") if p.is_file()]
     if not found:
         return ""
     def ver(p):
         return [int(x) for x in re.findall(r"\d+", p.parent.name)]
     return str(max(found, key=ver))
+
+
+def _headless(cmd):
+    """ODA File Converter is a Qt program: on a Linux server without a screen it runs inside xvfb-run if that is
+    installed (sudo apt install xvfb), otherwise with Qt's offscreen platform."""
+    import shutil
+    if os.name != "nt" and not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
+        return ["xvfb-run", "-a"] + cmd
+    return cmd
+
+
+def _headless_env():
+    import shutil
+    env = dict(os.environ)
+    if os.name != "nt" and not env.get("DISPLAY") and not shutil.which("xvfb-run"):
+        env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    return env
 
 
 def dwg_to_dxf(data):
@@ -191,9 +214,9 @@ def dwg_to_dxf(data):
                          "aplikacijo, ali pot nastavi v config.ini ([dwg] converter = ...), ali risbo shrani kot DXF.")
     with tempfile.TemporaryDirectory() as tin, tempfile.TemporaryDirectory() as tout:
         Path(tin, "risba.DWG").write_bytes(data)
-        subprocess.run([exe, tin, tout, "ACAD2013", "DXF", "0", "1", "*.DWG"], check=True, timeout=120,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        out = list(Path(tout).glob("*.dxf"))
+        subprocess.run(_headless([exe, tin, tout, "ACAD2013", "DXF", "0", "1", "*.DWG"]), check=True, timeout=120,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_headless_env())
+        out = [p for p in Path(tout).rglob("*") if p.suffix.lower() == ".dxf"]   # Linux: names are case-sensitive
         if not out:
             raise ValueError("Pretvorba DWG ni uspela.")
         return out[0].read_bytes()

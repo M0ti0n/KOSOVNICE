@@ -49,15 +49,18 @@ MAX_UPLOAD = 60 * 1024 * 1024
 class App:
     def __init__(self, cfg, migrate=False):
         mssql = cfg.get("db", "mssql", fallback="").strip()
-        self.data_dir = ROOT / "data"
-        if mssql:
+        pg = cfg.get("db", "postgres", fallback="").strip()
+        # data_dir: the SQLite file, and always the stock snapshot, caches and copies made before an upgrade
+        data_dir = Path(cfg.get("db", "data_dir", fallback="") or (ROOT / "data"))
+        if not data_dir.is_absolute():
+            data_dir = ROOT / data_dir
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.data_dir = data_dir
+        if pg:
+            self.db = Database(pg_conn=pg, allow_migrate=migrate, backup_dir=data_dir)
+        elif mssql:
             self.db = Database(mssql_conn=mssql, allow_migrate=migrate)
         else:
-            data_dir = Path(cfg.get("db", "data_dir", fallback="") or (ROOT / "data"))
-            if not data_dir.is_absolute():
-                data_dir = ROOT / data_dir
-            data_dir.mkdir(parents=True, exist_ok=True)
-            self.data_dir = data_dir
             self.db = Database(sqlite_path=data_dir / "kosovnice.sqlite")
         self.repo = Repo(self.db, ROOT / "data" / "materials_seed.csv")
         # sign-in (KOSOVNICE → Administracija): on unless config.ini says [server] prijava = ne
@@ -1114,6 +1117,8 @@ class Handler(BaseHTTPRequestHandler):
         and everybody signs in once more."""
         self.require_admin()
         db = self.app.db
+        if db.dialect == "pg":
+            raise AppError("Pri PostgreSQL varnostno kopijo naredi strežnik (pg_dump, glej NAVODILA → Varnostne kopije).")
         if db.dialect != "sqlite":
             raise AppError("Pri SQL Serverju uporabite varnostno kopijo SQL Serverja.")
         with tempfile.TemporaryDirectory() as tmp:
@@ -1275,7 +1280,7 @@ def main():
     ap.add_argument("--port", type=int)
     ap.add_argument("--data", help="folder za SQLite bazo (če ni SQL Serverja)")
     ap.add_argument("--migrate", action="store_true",
-                    help="nadgradi starejšo bazo na SQL Serverju (najprej naredi njeno varnostno kopijo)")
+                    help="nadgradi starejšo bazo na SQL Serverju / PostgreSQL brez samodejne kopije (najprej jo naredi sam)")
     ap.add_argument("--reset-password", action="store_true",
                     help="pozabljeno geslo: odstrani geslo skrbnikov (ali uporabnika iz --user) in končaj")
     ap.add_argument("--user", default="", help="z --reset-password: samo temu uporabniku")

@@ -1,0 +1,6 @@
+# Only for running Kosovnice on PostgreSQL (config.ini → [db] postgres = ...), e.g. on the Ubuntu server.
+#
+#     python3 -m pip install -r requirements-postgres.txt
+#
+# psycopg 3 with its ready-made binary part (no compiler, no libpq-dev needed).
+psycopg[binary]>=3.1

@@ -4,6 +4,7 @@ refused), copy and »new artikel from positions«, an order from typed drawing n
 changed artikel, refreshed line, unlock, sklopi, delete rules), two people saving at once, parallel saves, search,
 Excel exports, data surviving a server restart, the backup.   python tools/test/workflow_test.py"""
 import io
+import os
 import threading
 
 import openpyxl
@@ -258,5 +259,8 @@ with suite("Kosovnice – workflows") as (chk, srv):
                and len(after.get("narocila", [])) == len(before[1].get("narocila", [])),
                (len(before[1].get("artikli", [])), len(after.get("artikli", []))))
         code, b = c2.call("GET", "/api/backup")
-        chk.ok("backup is a SQLite database", code == 200 and isinstance(b, bytes) and b[:15] == b"SQLite format 3", (code, b[:20] if isinstance(b, bytes) else b))
+        if os.environ.get("KOS_TEST_PG"):
+            chk.ok("PostgreSQL: backup download refused, points to pg_dump", code == 400 and "pg_dump" in str(b), (code, b))
+        else:
+            chk.ok("backup is a SQLite database", code == 200 and isinstance(b, bytes) and b[:15] == b"SQLite format 3", (code, b[:20] if isinstance(b, bytes) else b))
     chk.guard("W7", w7)

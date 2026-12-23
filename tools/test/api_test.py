@@ -78,11 +78,49 @@ def free_port():
     return p
 
 
+_PG_MADE = []
+
+
+def _pg_database(tmp):
+    """KOS_TEST_PG = a PostgreSQL connection with the right to create databases (e.g.
+    'host=localhost user=postgres'): every test server gets its own new, empty database (kept across a
+    restart of the same server, dropped when the suite ends). Without it the tests use a SQLite file."""
+    admin = os.environ.get("KOS_TEST_PG", "").strip()
+    if not admin:
+        return ""
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    mark = tmp / "pg_database"
+    if mark.exists():
+        return make_conninfo(admin, dbname=mark.read_text().strip())
+    name = "kos_test_" + os.urandom(5).hex()
+    with psycopg.connect(make_conninfo(admin, dbname="postgres"), autocommit=True) as c:
+        c.execute(f"CREATE DATABASE {name}")
+    mark.write_text(name)
+    if not _PG_MADE:
+        import atexit
+        atexit.register(_pg_drop_all, admin)
+    _PG_MADE.append(name)
+    return make_conninfo(admin, dbname=name)
+
+
+def _pg_drop_all(admin):
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+    try:
+        with psycopg.connect(make_conninfo(admin, dbname="postgres"), autocommit=True) as c:
+            for n in _PG_MADE:
+                c.execute(f"DROP DATABASE IF EXISTS {n} WITH (FORCE)")
+    except Exception as e:  # noqa
+        print("could not drop test databases:", e)
+
+
 def start_server(tmp, signin):
     port = free_port()
     cfg = tmp / "test.ini"
+    pg = _pg_database(tmp)
     cfg.write_text(f"[server]\nhost = 127.0.0.1\nport = {port}\nprijava = {'da' if signin else 'ne'}\n"
-                   f"[db]\ndata_dir = {tmp / 'data'}\n", encoding="utf-8")
+                   f"[db]\ndata_dir = {tmp / 'data'}\n" + (f"postgres = {pg}\n" if pg else ""), encoding="utf-8")
     log = open(tmp / "server.log", "w", encoding="utf-8")
     proc = subprocess.Popen([sys.executable, str(ROOT / "server.py"), "--config", str(cfg), "--port", str(port)],
                             cwd=str(ROOT), stdout=log, stderr=subprocess.STDOUT)
@@ -406,7 +444,10 @@ def report_28_cases(a, base, signin, mat, L, meta):
                 con = sqlite3.connect(str(Path(t, "b.sqlite")))
                 ok = not con.execute("SELECT v FROM settings WHERE k='auth_secret'").fetchall()
                 con.close()
-        check("#1 admin backup holds no sign-in key", ok, c)
+        if os.environ.get("KOS_TEST_PG"):   # PostgreSQL: the copy is made with pg_dump on the server, not in the app
+            check("#1 PostgreSQL: backup download refused with a pointer to pg_dump", c == 400 and "pg_dump" in str(data), (c, data))
+        else:
+            check("#1 admin backup holds no sign-in key", ok, c)
     # 2 – quantities with units, sizes with thousands separators
     csv_ = ("Poz.;Naziv;Kos;Dolžina\n1;IPE 180;2 kos;1.250,5\n2;IPE 180;4x;1.100\n3;IPE 180;3 pcs;1250 mm\n"
             "4;IPE 180;nekaj;500\n").encode("utf-8")

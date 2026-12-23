@@ -7,7 +7,7 @@ is used from any browser.
 
 The user interface is in **Slovenian**. The full user manual (Slovenian) is in [NAVODILA.md](NAVODILA.md).
 
-**Version 2.12** · 2026-12-23
+**Version 2.13** · 2026-12-23
 
 ## Download
 
@@ -86,8 +86,9 @@ Unzip it and follow [INSTALL.txt](INSTALL.txt), or the short version under [Quic
 - Off by default; an admin turns it on and issues per-user access keys (Bearer tokens, only a hash is stored) in
   Administracija. `tools/mcp_bridge.py` connects apps that start MCP servers over stdio (Claude Desktop).
 
-The app keeps its own database (SQLite, or Microsoft SQL Server). It **never writes to the ERP database**.
-The database knows its version and upgrades itself on start; a SQLite database is copied to `data/backup` first.
+The app keeps its own database (SQLite, PostgreSQL or Microsoft SQL Server). It **never writes to the ERP database**.
+The database knows its version and upgrades itself on start; a SQLite database is copied to `data/backup` first,
+a PostgreSQL one with `pg_dump`. `tools/copy_db.py` moves a SQLite database into PostgreSQL or SQL Server.
 The app ships the **Barlow** font (SIL Open Font License), so it looks the same on every PC, also offline.
 
 ## Quick start
@@ -109,7 +110,8 @@ The app ships the **Barlow** font (SIL Open Font License), so it looks the same 
 
 Settings (port, data folder, SQL Server connection, DWG converter path) go in `config.ini` – copy
 `config.example.ini`. Running it as a Windows service, backups and SQL Server setup are described in
-[NAVODILA.md](NAVODILA.md).
+[NAVODILA.md](NAVODILA.md). **Ubuntu server with PostgreSQL** (one install command, systemd service, nightly
+`pg_dump` copies): [deploy/ubuntu/README.md](deploy/ubuntu/README.md).
 
 ## Requirements
 
@@ -121,6 +123,7 @@ Settings (port, data folder, SQL Server connection, DWG converter path) go in `c
 | `xlrd` | old `.xls` files |
 | `ezdxf` | drawing printing (needs numpy) |
 | `pyodbc` + ODBC Driver 18 | only with SQL Server (`requirements-sqlserver.txt`) |
+| `psycopg` 3 | only with PostgreSQL (`requirements-postgres.txt`) |
 | ODA File Converter | only for DWG files |
 
 ## Project layout

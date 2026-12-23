@@ -167,6 +167,11 @@ with suite("Kosovnice – import logic") as (chk, srv):
     # ------------------------------------------------------------ F: PDF
     def pdf_cases():
         chk.head("PDF parts list")
+        try:
+            import reportlab  # noqa: F401
+        except ImportError:
+            print("reportlab is not installed (pip install -r requirements-test.txt) – PDF checks skipped")
+            return
         rows = [["POZ", "NAZIV", "MATERIAL", "KOS", "DOLŽINA", "ŠIRINA"]] + \
                [[str(i), "IPE 200" if i % 2 else "PL 10", "S235", str(i), str(100 * i), "" if i % 2 else "50"] for i in range(1, 9)]
         code, p = upload(c, "list.pdf", pdf_table(rows))
