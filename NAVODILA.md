@@ -263,12 +263,19 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    zavrne takoj s sporočilom. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
    določite sami. Ko uvoz potrdite, se oblika tabele zapomni – tudi če podjetje naslednjič doda ali premakne stolpec.
    Stolpec z debelino (»Debelina«, »Dicke«, »Thickness«) se doda k nazivu: `Blech` + `5` → `Blech 5`.
+   Okrogel kos pločevine v nazivu (`Pl. fi180x10`, `PL 10 x Ø180`, obroč `Pl. fi200/fi60x5`) se uvozi kot PL debelina z
+   zunanjim (in notranjim) premerom.
+   Kosovnica na risbi DXF/DWG: naziv v dveh ali treh vrsticah je ena pozicija; seznam se konča pri glavi risbe (manjša
+   pisava ali njene oznake, npr. Kvaliteta, Masa) ali pri drugi glavi tabele.
    **Profili podjetij:** nad stolpci je izbira **Podjetje**. Podjetje se izbere samo – po glavi tabele ali po kupcu naročila
    (pri uvozu v artikel po kupcu naročila, v katerem je risba) – lahko pa ga izberete sami, »— brez profila —« ali
    »+ novo podjetje…«. Podjetje ima svoja pravila: katere vrstice preskoči (npr. `Summe`), pri kateri vrstici se seznam
    konča (npr. `Kaufteile` – nakupni deli pod njo se ne uvozijo), njihove besede za materiale (`Flachstahl = lama`,
    `Bl. = PL`; samo pri uvozu kosovnice) in enoto mer (mm, cm, m). Uredite jih s »uredi« ob izbiri ali v
    **Nastavitve → Profili podjetij**, kjer so tudi vse shranjene oblike tabel (premik k drugemu podjetju, brisanje).
+   Za cele zapise, ki jih ni mogoče zamenjati z besedo, je vzorec: vrstica se začne z `re:`, na desni so skupine `\1`, `\2` …,
+   npr. `re:^Kotnik enak\. 0*(\d+)x(\d+)x(\d+) = L \1x\1x\2 L=\3` (»Kotnik enak. 030x3x1300« → L 30x30x3, dolžina 1300).
+   Napačen vzorec se ne shrani – sporočilo pove zakaj.
    Podjetje ima lahko tudi **lastne nastavitve tiskanja risb** (formati, samo Inventor, končnica zrcaljenega dela, npr.
    `ZR; SP`, število kopij); veljajo za naročila, katerih kupec spada k temu podjetju.
    **Izvozi vse… / Izvozi / Uvozi iz datoteke…** prenese profile (podjetja, pravila, oblike tabel) v datoteko .json

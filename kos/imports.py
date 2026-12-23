@@ -24,7 +24,7 @@ FIELDS = {
     "pos": ["POZ", "POZICIJA", "POS", "POSITION", "POSNR", "ITEM", "NR", "ŠT", "ST", "#"],
     "naziv": ["NAZIV", "BENENNUNG", "BEZEICHNUNG", "DESCRIPTION", "OPIS", "PROFIL", "HALBZEUG", "SEMIFINISHED",
               "DIMENZIJA", "NAZIVMATERIALA", "TITLE"],
-    "mat": ["MATERIAL", "WERKSTOFF", "MAT", "KVALITETA", "GRADE", "MATERIJAL", "VRSTAMATERIALA"],
+    "mat": ["GRADIVO", "MATERIAL", "WERKSTOFF", "MAT", "KVALITETA", "GRADE", "MATERIJAL", "VRSTAMATERIALA"],
     "qty": ["KOS", "KOSIZD", "KOL", "KOLIČINA", "KOLICINA", "QTY", "QUANTITY", "MENGE", "STK", "STÜCK", "STUCK",
             "ANZ", "ANZAHL", "PCS", "KOM"],
     "length": ["DOLŽINA", "DOLZINA", "LENGTH", "LÄNGE", "LANGE", "L"],
@@ -556,19 +556,26 @@ def _best_header(lines):
     return best_i
 
 
-def _align(cx, hx):
+def _align(cx, hx, spans=None):
     """Columns found in the data (left x of each) -> header cells, in order, as close as possible.
-    Header labels are often centred over their column, so nearest-x alone is not enough."""
+    Header labels are often centred over their column, so nearest-x alone is not enough.
+    spans: (from, to) of each data column's texts – a header standing over them is at distance 0."""
     n, m = len(cx), len(hx)
     if not n or not m:
         return None
     INF = float("inf")
+    if spans:
+        def dist(i, j):
+            a, b = spans[i]
+            return 0.0 if a <= hx[j] <= b else min(abs(hx[j] - a), abs(hx[j] - b))
+    else:
+        dist = lambda i, j: abs(cx[i] - hx[j])
     if n <= m:   # each data column gets its own header cell
         d = [[INF] * (m + 1) for _ in range(n + 1)]
         d[0] = [0.0] * (m + 1)
         for i in range(1, n + 1):
             for j in range(i, m + 1):
-                d[i][j] = min(d[i][j - 1], d[i - 1][j - 1] + abs(cx[i - 1] - hx[j - 1]))
+                d[i][j] = min(d[i][j - 1], d[i - 1][j - 1] + dist(i - 1, j - 1))
         out, j = [0] * n, m
         for i in range(n, 0, -1):
             while j > i and d[i][j] == d[i][j - 1]:
@@ -578,8 +585,8 @@ def _align(cx, hx):
         return out
     # more data columns than header cells: each goes to the nearest header, keeping the order
     out, last = [], 0
-    for x in cx:
-        k = min(range(last, m), key=lambda j: abs(x - hx[j]))
+    for i in range(n):
+        k = min(range(last, m), key=lambda j: dist(i, j))
         out.append(k)
         last = k
     return out
@@ -615,20 +622,48 @@ def rows_from_positioned(items, merge_words=False, paged=False):
                 return k
         return len(xs) - 1
 
+    ncols = lambda ln: len({col_of(c["x"]) for c in ln})
+
+    def join(a, b):
+        """One table row written on several text lines (a cell wrapped in two): top line first."""
+        return a + b if a[0]["y"] >= b[0]["y"] else b + a
+
     def run(direction):
         out, prev_y = [], head[0]["y"]
         gap = None
+        pend = None     # a wrapped cell's line that belongs to the next row
+        rh = None       # text height of the table's rows: the title block under it is written smaller or bigger
         j = best_i + direction
         while 0 <= j < len(lines):
-            y = lines[j][0]["y"]
+            ln = lines[j]
+            y = ln[0]["y"]
             d = abs(prev_y - y)
             if gap is None:
                 gap = d
             if d > max(gap * 2.5, h * 4):
                 break
-            if len({col_of(c["x"]) for c in lines[j]}) < 2:
+            lh = sorted(c.get("h") or h for c in ln)[len(ln) // 2]
+            if rh and abs(lh - rh) > 0.2 * rh:
                 break
-            out.append(lines[j])
+            if _header_score([c["text"] for c in ln])[0] >= 2:
+                break          # another header (the title block's own table, an older parts list): the list ended
+            if ncols(ln) < 2:
+                # a cell on two lines ('Vijačnica fi200/… d=5' / 'LEVA'): it goes to the closer full row, if one is close
+                k = j + direction
+                dn = abs(y - lines[k][0]["y"]) if 0 <= k < len(lines) and ncols(lines[k]) >= 2 else None
+                dp = abs(prev_y - y) if out else None
+                if dn is not None and dn <= 1.5 * h and (dp is None or dn < dp):
+                    pend = join(pend, ln) if pend else ln
+                elif dp is not None and dp <= 1.5 * h:
+                    out[-1] = join(out[-1], ln)
+                else:
+                    break
+                j += direction
+                continue
+            if pend:
+                ln, pend = join(pend, ln), None
+            rh = rh or lh
+            out.append(ln)
             prev_y = y
             j += direction
         return out
@@ -637,16 +672,32 @@ def rows_from_positioned(items, merge_words=False, paged=False):
     body = below if len(below) >= len(above) else list(reversed(above))
     # columns as the data sits (left x of the cells), matched to the header cells in order
     col = col_of
-    xs_data = sorted(c["x"] for ln in body for c in ln)
-    clusters = []
-    for x in xs_data:
+    data = sorted((c["x"], c["x"] + len(c["text"]) * 0.6 * (c.get("h") or h), r) for r, ln in enumerate(body) for c in ln)
+    clusters, ends, inrow = [], [], []
+    for x, e, r in data:
         if clusters and x - clusters[-1][-1] <= 1.2 * h:
             clusters[-1].append(x)
+            ends[-1] = max(ends[-1], e)
+            inrow[-1].add(r)
         else:
             clusters.append([x])
+            ends.append(e)
+            inrow.append({r})
+    # texts of one column that start at different places ('Hardox 400' / 'St 37-2' centred): they overlap, are
+    # closest to the same header cell and never stand in the same row -> one column
+    near = lambda x: min(range(len(xs)), key=lambda k: abs(x - xs[k]))
+    k = 1
+    while k < len(clusters):
+        if clusters[k][0] < ends[k - 1] and not (inrow[k] & inrow[k - 1]) \
+                and near(sum(clusters[k]) / len(clusters[k])) == near(sum(clusters[k - 1]) / len(clusters[k - 1])):
+            clusters[k - 1] += clusters.pop(k)
+            ends[k - 1] = max(ends[k - 1], ends.pop(k))
+            inrow[k - 1] |= inrow.pop(k)
+        else:
+            k += 1
     if body and len(clusters) <= 3 * len(xs):
         starts = [cl[0] for cl in clusters]
-        amap = _align([sum(cl) / len(cl) for cl in clusters], xs)
+        amap = _align([sum(cl) / len(cl) for cl in clusters], xs, [(cl[0], e) for cl, e in zip(clusters, ends)])
         if amap is not None:
             def col(x):
                 k = max(i for i, st in enumerate(starts) if st <= x + 1e-9) if x >= starts[0] else 0
@@ -699,11 +750,21 @@ def _field_for(text):
         for k in keys:
             if t == hnorm(k):
                 return f
-    for f, keys in FIELDS.items():
-        for k in keys:
-            kk = hnorm(k)
-            if len(kk) >= 3 and (t.startswith(kk) or kk in t):
-                return f
+    # a header word inside a longer cell: at the start of one of its words ('Masa 1 kos', 'Naziv - oblika …'),
+    # or anywhere in a short cell ('Blechdicke'); a sentence beside the table ('purpose is NOT PERMITTED') is no header
+    words = [hnorm(w) for w in re.split(r"[\s.\-_/:()\[\],;]+", str(text).upper()) if w]
+    for w in words:            # the first word that names a field decides ('Masa 1 kos' is a mass)
+        for f, keys in FIELDS.items():
+            for k in keys:
+                kk = hnorm(k)
+                if len(kk) >= 3 and w.startswith(kk):
+                    return f
+    if len(t) <= 14:
+        for f, keys in FIELDS.items():
+            for k in keys:
+                kk = hnorm(k)
+                if len(kk) >= 3 and kk in t:
+                    return f
     return None
 
 
@@ -818,24 +879,85 @@ def _replacer(pairs):
         a = str(a or "").strip()
         if not a:
             continue
+        if a[:3].lower() == "re:":   # a pattern for whole notations: 're:Kotnik enak\. 0*(\d+)x(\d+) = L \1x\1x\2'
+            rx = _rule_rx(a)
+            if rx:
+                subs.append((rx, _rule_tpl(b)))
+            continue
         rx = re.escape(a)
         if re.match(r"\w", a):
             rx = r"(?<!\w)" + rx
         if re.search(r"\w$", a):
             rx += r"(?!\w)"
-        subs.append((re.compile(rx, re.I), str(b or "").strip()))
+        b = str(b or "").strip()
+        subs.append((re.compile(rx, re.I), lambda _m, b=b: b))
     if not subs:
         return None
 
     def run(text):
         t = str(text or "")
         for rx, b in subs:
-            t = rx.sub(lambda _m: b, t)
+            try:
+                t = rx.sub(b, t)
+            except (re.error, IndexError):
+                pass
         return re.sub(r"\s+", " ", t).strip()
     return run
 
 
+def _rule_rx(a):
+    try:
+        return re.compile(a[3:].strip(), re.I)
+    except re.error:
+        return None
+
+
+def _rule_tpl(b):
+    b = str(b or "").strip()
+    return lambda m: m.expand(b)
+
+
+def rule_error(pair):
+    """Why a 're:' rule can't be used (shown when the company is saved), or ''."""
+    a, b = pair
+    if str(a)[:3].lower() != "re:":
+        return ""
+    if not str(a)[3:].strip():
+        return "vzorec re: je prazen"
+    rx = _rule_rx(a)
+    if not rx:
+        return f"»{a}« ni veljaven vzorec"
+    for k in re.findall(r"\\(\d+)|\\g<(\d+)>", str(b)):
+        n = int(k[0] or k[1])
+        if n > rx.groups:
+            return f"»{b}« uporablja skupino {n}, vzorec »{a}« jih ima {rx.groups}"
+    return ""
+
+
 UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
+
+_N = r"(\d+(?:[.,]\d+)?)"
+_SHEET = r"(PL\.?|PLOČEVINA|PLOCEVINA|PLOŠČA|PLOSCA|BL\.?|BLECH|PLATE)"
+_DISC_DT = re.compile(r"^" + _SHEET + r"\s*(?:FI|Ø|⌀)\s*" + _N + r"(?:\s*/\s*(?:FI|Ø|⌀)?\s*" + _N + r")?\s*[X×*]\s*(?:T\s*=\s*)?" + _N + r"\s*$", re.I)
+_DISC_TD = re.compile(r"^" + _SHEET + r"\s*(?:T\s*=\s*)?" + _N + r"\s*[X×*]\s*(?:FI|Ø|⌀)\s*" + _N + r"(?:\s*/\s*(?:FI|Ø|⌀)?\s*" + _N + r")?\s*$", re.I)
+
+
+def _disc(name):
+    """A round sheet part written in the name: 'Pl. fi180x10' / 'PL 10 x Ø180' / 'Pl. fi200/fi60x5'
+    -> {"naziv": "Pl. 10", "d_out": 180, "d_in": 0} (the sheet and the ring sizes) or None."""
+    t = str(name or "").strip()
+    f = lambda v: float(v.replace(",", ".")) if v else 0.0
+    m = _DISC_DT.match(t)
+    if m:
+        w, do, di, th = m.groups()
+    else:
+        m = _DISC_TD.match(t)
+        if not m:
+            return None
+        w, th, do, di = m.groups()
+    if f(do) <= f(th) or (di and f(di) >= f(do)):
+        return None
+    return {"naziv": f"{w} {th}", "d_out": f(do), "d_in": f(di)}
 
 
 def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
@@ -866,6 +988,9 @@ def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
             for f in ("naziv", "mat"):
                 if d.get(f):
                     d[f] = words(d[f])
+        disc = _disc(d.get("naziv")) if purpose == "artikel" and not d.get("dims") and not d.get("length") and not d.get("width") else None
+        if disc:
+            d["naziv"] = disc.pop("naziv")
         if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):
             continue
         qraw = str(d.get("qty") if d.get("qty") is not None else "").strip()
@@ -884,7 +1009,7 @@ def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
                 "d_out": None, "d_in": None, "corr": abs(fnum(d.get("corr")) or 0) or fnum(d.get("corr")), "note": d.get("note", ""),
                 "drawing_no": d.get("drawing_no", ""), "artikel_no": d.get("artikel_no", ""),
                 "cells": r, "qwarn": warn}
-        dims = parse_dims(d.get("dims", ""))
+        dims = disc or parse_dims(d.get("dims", ""))
         if not dims and line["length"] is None:
             m = re.search(r"\bL\s*=\s*(\d+(?:[.,]\d+)?)", line["naziv_raw"] or "", re.I)
             if m:
@@ -976,9 +1101,10 @@ def clean_rules(r):
     rep = []
     for x in (r.get("replace") or [])[:200]:
         if isinstance(x, str):
-            x = x.split("=", 1) if "=" in x else None
+            x = x.split(" = ", 1) if " = " in x else x.split("=", 1) if "=" in x else None
         if isinstance(x, (list, tuple)) and len(x) >= 2 and str(x[0]).strip():
-            rep.append([str(x[0]).strip()[:60], str(x[1]).strip()[:80]])
+            a = str(x[0]).strip()
+            rep.append([a[:200] if a[:3].lower() == "re:" else a[:60], str(x[1]).strip()[:120]])
     unit = r.get("unit") if r.get("unit") in UNITS else "mm"
     return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit,
             "print": clean_print(r.get("print"))}

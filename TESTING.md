@@ -137,6 +137,7 @@ py tools/test/due_test.py
 py tools/test/audit_test.py
 py tools/test/merge_test.py
 py tools/test/company_test.py
+py tools/test/drawing_bom_test.py
 ```
 
 `test_screens/` (screenshots of `ui_test.py --shots` and `rows_test.py`) is a local output folder – not in git.
@@ -194,6 +195,10 @@ py tools/test/company_test.py
   company's own drawing-print settings (formats, copies, mirror suffixes), export and import of profiles (check,
   add only new, replace, odd files); screens: the company picker, a new company from the import panel,
   Nastavitve → Profili podjetij (print settings, download, import from a file).
+* `drawing_bom_test.py` – parts lists on CAD drawings: a name on several lines, the title block under the list
+  (smaller text, its own labels, or a company's end word), another header row, centred material texts, a sentence
+  on the header line, two-digit positions under centred headers; header words; round sheet parts in the name;
+  `re:` pattern rules (refused when broken, applied on import, exported).
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

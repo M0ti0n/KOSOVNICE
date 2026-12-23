@@ -1,0 +1,127 @@
+"""Parts lists on CAD drawings (2.16): a name written on two or three lines, the title block right under the list
+(smaller text, or its own header row), material texts centred at different places, a copyright sentence on the
+header line, left-aligned texts under centred headers; round sheet parts in the name ('Pl. fi180x10'); header words
+('Masa 1 kos', 'Gradivo'); 're:' pattern rules in a company profile."""
+import json
+import sys
+from pathlib import Path
+from harness import suite, upload
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from kos import imports as I   # noqa: E402
+
+H = 13.23
+COLS = {"Poz.": 1147.4, "Naziv in mere": 1275.8, "Kol.": 1483.8, "Masa 1 kos": 1527.0, "Material": 1641.9,
+        "Opomba": 1751.8, "Rev.": 1852.7, "Načrt": 1962.2}
+
+
+def dxf(texts):
+    """texts: (x, y, height, text) – TEXT entities as an AutoCAD drawing has them."""
+    out = ["0", "SECTION", "2", "HEADER", "9", "$ACADVER", "1", "AC1014", "0", "ENDSEC", "0", "SECTION", "2", "ENTITIES"]
+    for x, y, h, t in texts:
+        out += ["0", "TEXT", "8", "0", "10", f"{x:.3f}", "20", f"{y:.3f}", "30", "0.0", "40", f"{h:.3f}", "1", t]
+    out += ["0", "ENDSEC", "0", "EOF"]
+    return ("\r\n".join(out) + "\r\n").encode("cp1250", errors="replace")
+
+
+def header(y=515.5, extra=()):
+    return [(x, y, H, t) for t, x in COLS.items()] + list(extra)
+
+
+def row(y, pos, name, qty, mass, mat="", note="", plan="", mat_x=1644.9, note_x=1763.1):
+    t = [(1160.1, y, H, pos), (1187.6, y, H, name), (1494.1, y, H, qty), (1543.2, y, H, mass), (1913.2, y, H, plan)]
+    if mat:
+        t.append((mat_x, y, H, mat))
+    if note:
+        t.append((note_x, y, H, note))
+    return t
+
+
+TITLE_SMALL = [(1149.9, 311.1, 10, "Posebne zahteve"), (1294.9, 311.1, 10, "Kvaliteta"), (1394.9, 311.1, 10, "Splošne"),
+               (1539.9, 311.1, 10, "Hrapavost"), (1624.9, 311.1, 10, "Merilo:"), (1894.9, 311.1, 10, "Masa:"),
+               (1294.9, 300.7, 10, "zvarov"), (1394.9, 300.7, 10, "tolerance"), (1684.0, 300.7, 10, "1:5")]
+
+
+def rows_of(texts):
+    return I.read_dxf(dxf(texts))[0]
+
+
+with suite("Kosovnice – kosovnice na risbah (DXF), okrogli kosi, vzorci v profilu") as (chk, srv):
+    chk.head("a name on several lines, the title block under the list")
+    base = header() + row(487.9, "1", "Cev okrogla fi 88,9x5x1607", "1", "16.6 Kg", "St 37-2", plan="R-1 1p") \
+        + row(460.2, "2", "Jeklo okr. fi 40x1912", "1", "18.86", "St 52-3", plan="R-1 2p") \
+        + [(1187.6, 437.6, H, "Vijačnica fi200/fi90x250x1455 d=5")] + row(428.8, "3", "", "1", "6.48 kg", "St 37-2", "LEVA", "R-1 6p") \
+        + [(1187.6, 420.0, H, "LEVA")] \
+        + row(397.3, "4", "Pl. fi78,9x20", "2", "0.57 kg", "St 37-2", plan="R-1 7p") \
+        + row(369.7, "5", "Pl. 5x132x147", "4", "0.7", "Hardox 400", plan="R-1 8p", mat_x=1627.7) \
+        + row(342.1, "6", "Pl. fi200x5", "1", "0.98 kg", "St 37-2", plan="R-1 9p")
+    r = rows_of(base + TITLE_SMALL)
+    chk.ok("6 rows, title block (smaller text) left out", len(r) == 7, r)
+    chk.ok("the name written over three lines is one row: 'Vijačnica … d=5 LEVA'", r[3][:3] == ["3", "Vijačnica fi200/fi90x250x1455 d=5 LEVA", "1"], r[3])
+    chk.ok("the rows after it are not lost", [x[0] for x in r[1:]] == ["1", "2", "3", "4", "5", "6"], [x[0] for x in r])
+    chk.ok("'Hardox 400' and 'St 37-2' (centred, start at different places) in one Material column",
+           [x[4] for x in r[1:]] == ["St 37-2", "St 52-3", "St 37-2", "St 37-2", "Hardox 400", "St 37-2"], [x[4] for x in r])
+    chk.ok("note stays in Opomba", r[3][5] == "LEVA", r[3])
+    same_h = [(x, y, H, t) for x, y, _, t in TITLE_SMALL]
+    r2 = rows_of(base + [(1149.9, 300, H, "Šifra"), (1260, 300, H, "Naziv - oblika in dimenzije"), (1500, 300, H, "Kosov"), (1650, 300, H, "Gradivo")])
+    chk.ok("another header row under the list (an older template) ends it", len(r2) == 7 and r2[-1][0] == "6", r2[-3:])
+    r3 = rows_of(base + same_h)
+    chk.ok("title block in the same text size: its labels (Kvaliteta, Masa) make it a header – the list ends", len(r3) == 7, r3[-2:])
+    plain = [(x, y, H, t) for x, y, t in ((1149.9, 311.1, "Konstruiral"), (1394.9, 311.1, "Pregledal"), (1684.0, 311.1, "1:5"))]
+    r4 = rows_of(base + plain)
+    chk.ok("a title block without such labels is read as a row (a company's 'end of list' word removes it)", len(r4) == 8, r4[-1])
+
+    chk.head("header line with a sentence beside the table, left-aligned texts under centred headers")
+    sent = [(190.1, 521.5, 60, "documentacion or use contrary to its intended"), (274.1, 521.5, 60, "purpose is NOT PERMITTED.")]
+    many = header(extra=sent)
+    for i in range(12):
+        y = 487.9 - i * 27.6
+        many += row(y, str(i + 1), f"Del {i + 1} - zvarjenec", "1", "5 Kg", "St 37-2" if i % 2 else "", ("SKF" if i % 3 == 0 else "dodelava") if i % 2 else "",
+                    f"R-{i + 1}", note_x=1741.5 if i % 3 == 0 else 1783.2)
+    r = rows_of(many)
+    chk.ok("the sentence is not a header cell (no 'pos' in 'purpose')", r[0][:3] == ["Poz.", "Naziv in mere", "Kol."], r[0])
+    chk.ok("positions 1–12 and names in their own columns", [x[0] for x in r[1:]] == [str(i) for i in range(1, 13)] and r[10][1] == "Del 10 - zvarjenec", r[9:12])
+
+    chk.head("header words")
+    chk.ok("'Masa 1 kos' is the mass (not the quantity), 'Gradivo' the material, 'Kosov' the quantity",
+           (I._field_for("Masa 1 kos"), I._field_for("Gradivo:"), I._field_for("Kosov")) == ("mass", "mat", "qty"))
+    chk.ok("a sentence is no header word", I._field_for("purpose is NOT PERMITTED.") is None and I._field_for("documentacion or use contrary") is None)
+    chk.ok("long headers still known", (I._field_for("Naziv - oblika in dimenzije"), I._field_for("Blechdicke"), I._field_for("Werkstoff/Material")) == ("naziv", "thick", "mat"))
+
+    chk.head("round sheet parts in the name")
+    chk.ok("'Pl. fi180x10' -> Pl. 10, Ø180", I._disc("Pl. fi180x10") == {"naziv": "Pl. 10", "d_out": 180.0, "d_in": 0.0}, I._disc("Pl. fi180x10"))
+    chk.ok("'PL 10 x Ø180', 'Pl. 10xfi40', 'Pločevina fi 300 x 8'", I._disc("PL 10 x Ø180")["d_out"] == 180 and I._disc("Pl. 10xfi40")["d_out"] == 40
+           and I._disc("Pločevina fi 300 x 8")["naziv"] == "Pločevina 8")
+    chk.ok("a ring 'Pl. fi200/fi60x5'", I._disc("Pl. fi200/fi60x5") == {"naziv": "Pl. 5", "d_out": 200.0, "d_in": 60.0})
+    chk.ok("not a disc: 'Pl. 5x132x147', 'PL fi5x10', 'Cev fi 33,7x2'", I._disc("Pl. 5x132x147") is None and I._disc("PL fi5x10") is None and I._disc("Cev fi 33,7x2") is None)
+    c = srv.client()
+    code, p = upload(c, "risba.dxf", dxf(base + TITLE_SMALL))
+    L = {l["pos"]: l for l in p.get("lines", [])}
+    chk.ok("import: 'Pl. fi200x5' -> PL 5 with Ø200 (a disc), 'Pl. fi78,9x20' -> PL 20 Ø78,9",
+           (L["6"]["material"] or {}).get("name") == "PL 5" and L["6"]["d_out"] == 200 and (L["4"]["material"] or {}).get("name") == "PL 20" and L["4"]["d_out"] == 78.9,
+           {k: (v["naziv_raw"], (v["material"] or {}).get("name"), v["d_out"]) for k, v in L.items()})
+    chk.ok("import: the 'Masa 1 kos' column is not taken for the quantity", L["1"]["qty"] == 1 and L["5"]["qty"] == 4, [(k, v["qty"]) for k, v in L.items()])
+
+    chk.head("pattern rules (re:) in a company profile")
+    code, r = c.post("/api/import/companies", {"name": "Vzorci", "rules": {"replace": [["re:(a", "b"]]}})
+    chk.ok("a broken pattern is refused with the reason", code == 400 and "ni veljaven vzorec" in str(r), (code, r))
+    code, r = c.post("/api/import/companies", {"name": "Vzorci", "rules": {"replace": [["re:^Kotnik (\\d+)", "L \\2"]]}})
+    chk.ok("a group the pattern does not have is refused", code == 400 and "skupino 2" in str(r), (code, r))
+    rules = {"stop": ["Posebne zahteve"], "replace": [
+        "re:^Kotnik enak\\.\\s*0*(\\d+)\\s*x\\s*(\\d+)\\s*x\\s*(\\d+) = L \\1x\\1x\\2 L=\\3",
+        "re:^Cev kvadratna\\s*(\\d+)\\s*x\\s*(\\d+)\\s*x\\s*(\\d+)$ = CEV K \\1x\\1x\\2 L=\\3",
+        "re:(\\d)\\s*h9\\s*x\\s*(\\d) = \\1 SV x\\2",
+        "Jeklo okr. = D"]}
+    code, co = c.post("/api/import/companies", {"name": "Vzorci", "rules": rules})
+    chk.ok("rules saved ('re:… = …' lines split at ' = ')", code == 200 and co["rules"]["replace"][0][0].startswith("re:^Kotnik") and co["rules"]["replace"][0][1] == "L \\1x\\1x\\2 L=\\3", co.get("rules"))
+    t = header() + row(487.9, "1", "Kotnik enak. 030x3x1300", "2", "1 Kg", "St 37-2") + row(460.2, "2", "Cev kvadratna 50x2x860", "1", "2", "St 37-2") \
+        + row(432.6, "3", "Jeklo okr. fi 40 h9x1912", "1", "18", "St 52-3") \
+        + [(1149.9, 405, H, "Posebne zahteve"), (1394.9, 405, H, "Konstruiral"), (1684.0, 405, H, "1:5")]
+    code, p = upload(c, "vzorci.dxf", dxf(t), extra=f"&company={co['id']}")
+    L = {l["pos"]: l for l in p.get("lines", [])}
+    chk.ok("'Kotnik enak. 030x3x1300' -> L 30x30x3, 1300 mm", (L["1"]["material"] or {}).get("name") == "L 30x30x3" and L["1"]["length"] == 1300, L.get("1"))
+    chk.ok("'Cev kvadratna 50x2x860' -> CEV K 50x50x2, 860 mm", (L["2"]["material"] or {}).get("name") == "CEV K 50x50x2" and L["2"]["length"] == 860, L.get("2"))
+    chk.ok("'Jeklo okr. fi 40 h9x1912' -> D 40 SV, 1912 mm", (L["3"]["material"] or {}).get("name") == "D 40 SV" and L["3"]["length"] == 1912, L.get("3"))
+    chk.ok("the title block in the same size ends at the company's word", sorted(L) == ["1", "2", "3"], sorted(L))
+    _, exp = c.get(f"/api/import/companies/export?id={co['id']}")
+    chk.ok("patterns go into the export as they are", exp["companies"][0]["rules"]["replace"][0] == co["rules"]["replace"][0])

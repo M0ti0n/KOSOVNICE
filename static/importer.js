@@ -231,7 +231,8 @@ const Importer = {
           <label class="fl lc" style="flex:1 1 200px">Seznam se konča pri vrstici z <span class="muted">– ta in vse pod njo se preskočijo</span>
             <textarea class="f" id="co_stop" rows="3" placeholder="npr.&#10;Kaufteile">${esc(r.stop.join("\n"))}</textarea></label>
         </div>
-        <label class="fl lc">Njihove besede za materiale <span class="muted">– »njihovo = naše«, ena v vrsti; velja za naziv in material pri uvozu kosovnice</span>
+        <label class="fl lc">Njihove besede za materiale <span class="muted">– »njihovo = naše«, ena v vrsti; velja za naziv in material pri uvozu kosovnice;
+          za cele zapise vzorec <span class="mono">re:</span> (npr. <span class="mono">re:Kotnik enak\\. 0*(\\d+)x(\\d+) = L \\1x\\1x\\2</span>)</span>
           <textarea class="f mono" id="co_rep" rows="4" placeholder="npr.&#10;Flachstahl = lama&#10;Bl. = PL&#10;Vierkantrohr = CEV K">${esc(r.replace.map(([a, b]) => `${a} = ${b}`).join("\n"))}</textarea></label>
         <div class="fl lc">Dolžine in širine v tabeli so v
           <div class="seg" id="co_unit" style="margin-top:4px">${[["mm", "mm"], ["cm", "cm"], ["m", "m"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.unit || "mm") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
@@ -261,10 +262,11 @@ const Importer = {
         $("#co_ok", box).onclick = async () => {
           const bad = lines("#co_rep").filter((x) => !x.includes("="));
           if (bad.length) { toast(`Vrstica »${bad[0]}« nima znaka = (njihovo = naše).`, true); return; }
+          const cut = (x) => { const i = x.includes(" = ") ? x.indexOf(" = ") : x.indexOf("="); return [x.slice(0, i).trim(), x.slice(i + (x.includes(" = ") ? 3 : 1)).trim()]; };
           try {
             const saved = await App.api("POST", "/api/import/companies", { id: c ? c.id : null, name: $("#co_name", box).value, customer: $("#co_cust", box).value,
               layout_signature: o.signature || "",
-              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, print: printRules(), replace: lines("#co_rep").map((x) => [x.slice(0, x.indexOf("=")).trim(), x.slice(x.indexOf("=") + 1).trim()]) } });
+              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, print: printRules(), replace: lines("#co_rep").map(cut) } });
             done = true; close(); toast(`Podjetje ${saved.name} shranjeno.`); resolve(saved);
           } catch (e) { /* message shown by App.api */ }
         };
