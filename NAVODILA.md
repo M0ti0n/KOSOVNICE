@@ -318,6 +318,10 @@ navpične črte, format se prebere iz glave (atribut FORMAT ali besedilo »Forma
 običajnih meril. Okvir se prilagodi papirju (5 mm roba za tiskalnik); v stanju piše format in merilo (npr. »A3 1:5«).
 Te risbe niso iz Inventorja – natisnejo se, ko je »samo risbe iz Inventorja« izklopljeno (v skupnih nastavitvah ali v
 profilu podjetja).
+**Tiskalniki:** v Nastavitve → Tiskanje → Tiskalniki izberete tiskalnik za vsak format (npr. A4, A3 → fotokopirni stroj,
+A2, A1 → ploter). Gumb na strani risb se takrat glasi »Natisni A3 ležeče (2) → KONICA« in pošlje liste naravnost na
+tiskalnik, brez okna za tiskanje; gumb 🖶 ob njem natisne v brskalniku kot doslej. Tiskalnike na strežniku doda
+`deploy/ubuntu/printers.sh` (navodila za strežnik, poglavje 5a).
 
 **Mape za risbe (A3):** NAROČILO → Sklopi: označi sklope s kljukico in klikni **Tiskaj mape** (brez sklopov: ena mapa za celo
 naročilo). Pred tiskanjem opozori, če manjka številka, naziv ali kupec ali če izbrani sklop nima risb – lahko prekličeš ali natisneš

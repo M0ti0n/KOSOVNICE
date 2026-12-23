@@ -173,6 +173,37 @@ sudo systemctl restart kosovnice
 
 Check: logo menu → O programu → DWG import is available.
 
+## 5a. Optional: printers (drawings straight to the printer)
+
+An order's drawings can go from the server straight to the printer of their format – for example A4 and A3 to
+the copier, A2 and A1 to the plotter – without the browser's print window. The printers are added on the server
+without a driver (IPP Everywhere / AirPrint); on the printer IPP (AirPrint) must be switched on.
+
+Install the printing system and see what is there:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh
+```
+
+Add each printer with a short name and its IP address (examples – use your addresses):
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh KONICA 192.168.1.50
+```
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh PLOTTER 192.168.1.51
+```
+
+One A4 test page:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh --test KONICA
+```
+
+Then in Kosovnice: Nastavitve → Tiskanje → Tiskalniki – choose the printer for each format. A format left on
+»v brskalniku« prints as before, from the browser's print window (that button stays on the drawings page too).
+
 ## 6. Optional: order folders on the Windows server
 
 Printing an order's drawings, laser folders and the SAOP stock file read Windows shares. Mount the share on the

@@ -138,6 +138,7 @@ py tools/test/audit_test.py
 py tools/test/merge_test.py
 py tools/test/company_test.py
 py tools/test/drawing_bom_test.py
+py tools/test/printing_test.py
 ```
 
 `test_screens/` (screenshots of `ui_test.py --shots` and `rows_test.py`) is a local output folder – not in git.
@@ -202,6 +203,10 @@ py tools/test/drawing_bom_test.py
   `re:` pattern rules (refused when broken, applied on import, exported); printing drawings made in model space
   (frame, format from a FORMAT attribute or 'Format' text, scale from the frame or 'Merilo', alike formats told
   apart by text height, no frame / not A proportions -> no sheet, through /api/risbe/sheet).
+* `printing_test.py` – drawings straight to the printer: the server's printers (CUPS, stand-ins for lp / lpstat),
+  format -> printer in Nastavitve, one PDF per job (copies, media, no scaling), refusals (no printer for the
+  format, a printer that is gone, a sheet of another format, a file outside RISBE), no CUPS; screens: the printer
+  choice and the '→ printer' buttons.
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

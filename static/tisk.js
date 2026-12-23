@@ -383,10 +383,12 @@ App.route(/^\/tisk\/risbe$/, async () => {
     const g = {};
     for (const r of S.rows) {
       if (!r.sheets || status(r).cls !== "ok") continue;
-      for (const s of r.sheets) if (allowed(s.paper)) {
+      r.sheets.forEach((s, idx) => {
+        if (!allowed(s.paper)) return;
         const k = `${s.paper} ${s.w > s.h ? "ležeče" : "pokončno"}`;
-        (g[k] = g[k] || { w: s.w, h: s.h, list: [] }).list.push(s);
-      }
+        (g[k] = g[k] || { w: s.w, h: s.h, paper: s.paper, list: [], items: [] }).list.push(s);
+        g[k].items.push({ file: r.file, sheet: idx });
+      });
     }
     return g;
   };
@@ -394,7 +396,24 @@ App.route(/^\/tisk\/risbe$/, async () => {
     const g = groups(), copies = Math.max(1, Number(cond.copies) || 1);
     const pending = S.rows.filter((r) => r.file && !r.sheets && !r.error && !(cond.inventor_only !== false && r.inventor === false)).length;
     $("#rs_state").textContent = pending ? `pripravljam … še ${pending}` : `za tisk: ${Object.values(g).reduce((a, x) => a + x.list.length, 0) * copies} listov`;
-    $("#rs_btns").innerHTML = Object.entries(g).map(([k, x]) => `<button class="btn ${pending ? "" : "primary"} sm" data-rp="${esc(k)}">Natisni ${esc(k)} (${x.list.length * copies})</button>`).join("");
+    const prn = (p) => ((c.drawings || {}).printers || {})[p] || "";
+    $("#rs_btns").innerHTML = Object.entries(g).map(([k, x]) => prn(x.paper)
+      ? `<span style="display:inline-flex;gap:2px"><button class="btn ${pending ? "" : "primary"} sm" data-sp="${esc(k)}" title="naravnost na tiskalnik ${esc(prn(x.paper))}">Natisni ${esc(k)} (${x.list.length * copies}) → ${esc(prn(x.paper))}</button>
+          <button class="btn sm" data-rp="${esc(k)}" title="v brskalniku (okno za tiskanje)">🖶</button></span>`
+      : `<button class="btn ${pending ? "" : "primary"} sm" data-rp="${esc(k)}">Natisni ${esc(k)} (${x.list.length * copies})</button>`).join("");
+    $$("[data-sp]").forEach((b) => (b.onclick = async () => {
+      const x = groups()[b.dataset.sp];
+      if (!x) return;
+      b.disabled = true;
+      const t = b.textContent;
+      b.textContent = "pošiljam …";
+      try {
+        const r = await App.api("POST", "/api/risbe/print", { number: job.number, paper: x.paper, items: x.items, copies });
+        toast(`Poslano na ${r.queue}: ${nn(r.pages * copies, "listov")}${r.job ? ` (posel ${r.job})` : ""}.`);
+      } catch (e) { /* message shown by App.api */ }
+      b.disabled = false;
+      b.textContent = t;
+    }));
     $$("[data-rp]").forEach((b) => (b.onclick = () => {
       const x = groups()[b.dataset.rp];
       if (!x) return;

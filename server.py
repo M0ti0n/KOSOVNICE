@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, risbe, xlsx  # noqa: F401  (kos.mcp)
+from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, printing, risbe, xlsx  # noqa: F401  (kos.mcp)
 from kos.stock import Stock, clean_settings as stock_clean
 from kos.db import Database, now
 from kos.migrate import MigrationError
@@ -462,6 +462,46 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             raise AppError(f"Risbe ni bilo mogoče prebrati ({type(e).__name__}).")
         self.ok({"file": rel, "sheets": sh})
+
+    def printers_list(self, qs):
+        """The server's printers (CUPS) for Nastavitve → Tiskanje → Tiskalniki; error text when there is no CUPS."""
+        try:
+            self.ok({"printers": printing.queues(), "error": ""})
+        except printing.PrintError as e:
+            self.ok({"printers": [], "error": str(e)})
+
+    def risbe_print(self, qs):
+        """Sheets of the order's drawings straight to the printer set for their format."""
+        d = self.js()
+        paper = str(d.get("paper") or "")
+        queue = ((self.repo.company().get("drawings") or {}).get("printers") or {}).get(paper) or ""
+        if not queue:
+            raise AppError(f"Za format {paper} ni nastavljen tiskalnik (Nastavitve → Tiskanje → Tiskalniki).")
+        number = str(d.get("number") or "")
+        od, rd = self._risbe_dir(number)
+        items = d.get("items") if isinstance(d.get("items"), list) else []
+        if not items or len(items) > 500:
+            raise AppError("Ni listov za tisk.")
+        svgs, cache = [], {}
+        for it in items:
+            rel = str((it or {}).get("file") or "")
+            path = (rd / rel).resolve()
+            if rd.resolve() not in path.parents or path.suffix.lower() not in risbe.EXTS or not path.is_file():
+                raise AppError("Datoteka ni v mapi RISBE.")
+            try:
+                sh = cache.get(rel) or risbe.sheets_cached(path)
+            except ValueError as e:
+                raise AppError(str(e))
+            cache[rel] = sh
+            k = int((it or {}).get("sheet") or 0)
+            if not 0 <= k < len(sh) or sh[k].get("paper") != paper or not sh[k].get("svg"):
+                raise AppError(f"List {k + 1} risbe {rel} ni formata {paper}.")
+            svgs.append(sh[k]["svg"])
+        try:
+            job = printing.print_svgs(svgs, paper, queue, d.get("copies") or 1, f"{number} {paper}")
+        except printing.PrintError as e:
+            raise AppError(str(e))
+        self.ok({"queue": queue, "job": job, "pages": len(svgs)})
 
     # ---------------------------------------------------------------- folder cover (MAPA) template
     def mapa_get(self, qs):
@@ -1331,6 +1371,8 @@ ROUTES = [
     (r"/api/mapa/template", "GET", H.mapa_get),
     (r"/api/risbe/plan", "POST", H.risbe_plan),
     (r"/api/risbe/sheet", "GET", H.risbe_sheet),
+    (r"/api/risbe/print", "POST", H.risbe_print),
+    (r"/api/printers", "GET", H.printers_list),
     (r"/api/mapa/template", "POST", H.mapa_put),
     (r"/api/mapa/template", "DELETE", H.mapa_delete),
     (r"/api/admin/check", "POST", H.admin_check),

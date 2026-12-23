@@ -127,6 +127,8 @@ function nsTisk() {
         <label class="ns-ck" title="1602-01-08ZR se izdela po risbi 1602-01-08 – natisne se ta (enkrat); če je ni, risba ZR"><input type="checkbox" data-drc="mirror" ${NS.c.drawings.mirror !== false ? "checked" : ""}> ZR (zrcaljeni del): natisni osnovno risbo</label></div>`,
       "risbe, ki ne ustrezajo, se preskočijo – v pregledu je zapisano zakaj")}
     ${row("Kopij vsake risbe", `<input class="f num" data-dr="copies" value="${fmtIn(NS.c.drawings.copies)}" style="width:60px">`)}
+    ${row("Tiskalniki", `<div id="t_prn" class="small muted">nalagam …</div>`,
+      "risbe formata gredo naravnost na ta tiskalnik, brez okna za tiskanje; »v brskalniku« = kot doslej")}
     <h3>Mapa za risbe</h3>
     <p class="small muted">Naslovnica mape za vsak sklop naročila (NAROČILO → Sklopi → Natisni mape). Predloga je risba DXF/DWG; zaprti pravokotniki
       v barvah so mesta za podatke in se ne natisnejo: <b style="color:#2b6cb0">modra</b> kupec · <b style="color:#b83280">vijolična</b> naziv naročila ·
@@ -183,6 +185,21 @@ function bindTisk() {
   if ($("#t_logo_rm")) $("#t_logo_rm").onclick = () => { p.logo = ""; nsTouch(); nsRender(); };
   $$("[data-dr]").forEach((i) => (i.oninput = () => { NS.c.drawings[i.dataset.dr] = i.dataset.dr === "copies" ? Math.max(1, Math.min(10, Math.round(num(i.value) || 1))) : i.value.trim(); nsTouch(); }));
   $$("[data-drc]").forEach((c) => (c.onchange = () => { NS.c.drawings[c.dataset.drc] = c.checked; nsTouch(); }));
+  App.api("GET", "/api/printers", undefined, { quiet: true }).then((r) => {
+    const box = $("#t_prn");
+    if (!box) return;
+    const cur = NS.c.drawings.printers = NS.c.drawings.printers || {};
+    const qs = r.printers || [];
+    box.classList.remove("muted");
+    box.innerHTML = `<div style="display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;max-width:460px">
+      ${["A4", "A3", "A2", "A1", "A0"].map((p) => `<b>${p}</b><select class="f" data-prn="${p}" style="font-size:13px">
+        <option value="">v brskalniku</option>
+        ${qs.map((q) => `<option value="${esc(q.name)}" ${cur[p] === q.name ? "selected" : ""}>${esc(q.name)} – ${esc(q.state)}</option>`).join("")}
+        ${cur[p] && !qs.some((q) => q.name === cur[p]) ? `<option value="${esc(cur[p])}" selected>${esc(cur[p])} – ni na strežniku</option>` : ""}</select>`).join("")}</div>
+      ${r.error ? `<div class="small" style="margin-top:6px;color:var(--warn,#b7791f)">${esc(r.error)}</div>`
+        : !qs.length ? `<div class="small muted" style="margin-top:6px">Na strežniku ni tiskalnikov – doda jih deploy/ubuntu/printers.sh.</div>` : ""}`;
+    $$("[data-prn]", box).forEach((sel) => (sel.onchange = () => { cur[sel.dataset.prn] = sel.value; nsTouch(); }));
+  }).catch(() => { const b = $("#t_prn"); if (b) b.textContent = "Tiskalnikov ni bilo mogoče prebrati."; });
   const mapaShow = (t) => {
     const box = $("#t_mapa");
     if (!box) return;

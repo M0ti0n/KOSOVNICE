@@ -17,7 +17,7 @@ function fmtIn(n) {
 }
 // "1 postavka", "2 postavki", "3 postavke", "5 postavk": Slovenian has four forms after a number
 const SL_FORMS = {
-  postavk: ["postavka", "postavki", "postavke", "postavk"], besed: ["beseda", "besedi", "besede", "besed"], artiklov: ["artikel", "artikla", "artikli", "artiklov"],
+  postavk: ["postavka", "postavki", "postavke", "postavk"], listov: ["list", "lista", "listi", "listov"], besed: ["beseda", "besedi", "besede", "besed"], artiklov: ["artikel", "artikla", "artikli", "artiklov"],
   vrstic: ["vrstica", "vrstici", "vrstice", "vrstic"], risb: ["risba", "risbi", "risbe", "risb"],
   naročil: ["naročilo", "naročili", "naročila", "naročil"], materialov: ["material", "materiala", "materiali", "materialov"],
   datotek: ["datoteka", "datoteki", "datoteke", "datotek"], pozicij: ["pozicija", "poziciji", "pozicije", "pozicij"],

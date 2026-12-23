@@ -166,7 +166,8 @@ COMPANY_DEFAULT = {
                           {"category": "Lame", "kind": "bar", "length": 6},
                           {"category": "Pločevina", "kind": "sheet", "w": 2000, "h": 1000}]},
     # printing an order's drawings: where the order folders are, which drawings are printed
-    "drawings": {"root": "", "inventor_only": True, "a4": True, "a3": True, "other": False, "copies": 1, "subs": True, "mirror": True},
+    "drawings": {"root": "", "inventor_only": True, "a4": True, "a3": True, "other": False, "copies": 1, "subs": True, "mirror": True,
+                 "printers": {"A4": "", "A3": "", "A2": "", "A1": "", "A0": ""}},
     # Posebna pravila: special rules, each switched on/off with a check mark (Nastavitve → Posebna pravila)
     "rules": {
         # a piece over `over` % of the sheet counts the whole sheet as gross (woven mesh)
@@ -312,7 +313,11 @@ class Repo:
         dr = new["drawings"] if isinstance(new.get("drawings"), dict) else dict(COMPANY_DEFAULT["drawings"])
         new["drawings"] = {"root": clean_text(dr.get("root"), 400),
                            **{k: bool(dr.get(k, COMPANY_DEFAULT["drawings"][k])) for k in ("inventor_only", "a4", "a3", "other", "subs", "mirror")},
-                           "copies": max(1, min(10, int(fnum(dr.get("copies")) or 1)))}
+                           "copies": max(1, min(10, int(fnum(dr.get("copies")) or 1))),
+                           # paper format -> printer on the server (CUPS queue); "" = print from the browser
+                           "printers": {p: (q if re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", q) else "")
+                                        for p in ("A4", "A3", "A2", "A1", "A0")
+                                        for q in [str(((dr.get("printers") or {}) if isinstance(dr.get("printers"), dict) else {}).get(p) or "").strip()]}}
         c = new["calc"]
         c["kg_dec"] = max(0, min(4, int(fnum(c.get("kg_dec")) or 0)))
         c["weld_pct"] = fnum(c.get("weld_pct")) or 0.0
