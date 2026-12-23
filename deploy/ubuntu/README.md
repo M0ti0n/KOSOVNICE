@@ -113,6 +113,50 @@ sudo systemctl start kosovnice
 Everything comes over with the same ids (materials, artikli, orders, users with their passwords, settings,
 history, attachments).
 
+## 4b. BOMs and orders from a PC when the server is already in use
+
+`tools/merge_db.py` adds what the PC's Kosovnice has and the server does not – artikli with their kosovnice
+(and sub-assemblies), orders (confirmed ones stay confirmed with their frozen kosovnice), hand-made materials,
+attachments and history. The server's own artikli and orders are never changed: an artikel the server already
+has (same drawing number) stays as it is and the copied orders use it; an order number it already has is
+skipped. All in one go or nothing.
+
+On the PC: close Kosovnice (its window *and* the black server window, so everything is written into the file),
+then from the Kosovnice folder in PowerShell:
+
+```
+scp data\kosovnice.sqlite USER@SERVER:~/pc.sqlite
+```
+
+On the server – first only look what would be copied:
+
+```
+sudo cp ~/pc.sqlite /tmp/ && sudo chown kosovnice /tmp/pc.sqlite
+```
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/python /opt/kosovnice/tools/merge_db.py --from /tmp/pc.sqlite --to-postgres "dbname=kosovnice" --dry-run
+```
+
+If the list is right, copy (Kosovnice stops for a moment, so it picks everything up fresh):
+
+```
+sudo systemctl stop kosovnice
+```
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/python /opt/kosovnice/tools/merge_db.py --from /tmp/pc.sqlite --to-postgres "dbname=kosovnice"
+```
+
+```
+sudo systemctl start kosovnice
+```
+
+Only some of it: add `--orders N26-0012,N26-0013` (those orders with all their artikli) or
+`--drawings 1561-03-00,1561-04-00` (those artikli with their sub-assemblies). Running it again adds only what is
+still missing. The PC's file is only read. Both must run the same Kosovnice version's database (an older PC
+file is upgraded in a temporary copy by itself).
+
 ## 5. Optional: DWG import (ODA File Converter)
 
 Download the Linux `.deb` of ODA File Converter (opendesign.com → guestfiles → ODA File Converter), copy it to
