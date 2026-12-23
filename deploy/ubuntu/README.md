@@ -57,11 +57,31 @@ What it sets up:
 | Database | PostgreSQL database `kosovnice`, owner role `kosovnice` |
 | Service | `kosovnice.service` – starts with the server, restarts after a crash |
 | Night copies | `/var/backups/kosovnice/kosovnice_YYYYMMDD_HHMM.dump`, 02:15, last 30 kept |
+| HTTPS (step 3a) | `https://SERVER:8443` through Caddy, the same certificate as GNEZDO |
 
 ## 3. First sign-in
 
 Open `http://SERVER:8080` in a browser, sign in as **Admin** (no password) and at once set a password in
 KOSOVNICE → Administracija, then add the users.
+
+## 3a. HTTPS (optional, recommended)
+
+Without it the browser shows "Not secure" on `http://SERVER:8080`, and Edge won't install Kosovnice as an app.
+The script puts Kosovnice behind the same Caddy and the same server certificate authority as GNEZDO's `https.sh`,
+on port 8443:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/https.sh
+```
+
+Enter takes the server's name and address. Then Kosovnice is at `https://SERVER:8443`.
+
+- **PCs that already trust GNEZDO's certificate need nothing more** – it is the same certificate authority.
+- On a server without GNEZDO's HTTPS the script sets Caddy up itself and prints the one PowerShell line each PC
+  runs once to trust the server's certificate (as in GNEZDO's guide); close Edge completely afterwards.
+- As an app: Edge ⋯ → Apps → Install this site as an app.
+- `http://SERVER:8080` keeps working.
+- If GNEZDO's `https.sh` is run again later (it writes Caddy's settings anew), run this script again too.
 
 ## 4. Optional: bring the data from the test PC
 

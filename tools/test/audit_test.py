@@ -216,4 +216,20 @@ with suite("Kosovnice – QA audit 2026-12-23") as (chk, srv):
             [t.join(30) for t in th]
             chk.ok(f"20 guesses at once: at most 5 checked, the rest refused (429) – {res.count(401)}×401, {res.count(429)}×429",
                    res.count(401) <= 5 and res.count(429) >= 15 and len(res) == 20, res)
+            # behind the HTTPS front (Caddy on the same server) every request comes from 127.0.0.1: the limit per
+            # computer must follow the address the front passes on, not lock everybody out together
+            import json as _json
+            import urllib.request as _ur
+
+            def via_front(ip, name, pw):
+                rq = _ur.Request(s2.base + "/api/auth/signin", data=_json.dumps({"name": name, "password": pw}).encode(),
+                                 headers={"Content-Type": "application/json", "X-Forwarded-For": ip}, method="POST")
+                try:
+                    return _ur.urlopen(rq, timeout=20).status
+                except _ur.HTTPError as e:
+                    return e.code
+            adm.post("/api/users", {"name": "Cene", "password": "cenovo", "is_admin": False})
+            codes = [via_front("10.0.0.7", f"neznan{i}", "x") for i in range(21)]
+            chk.ok("behind the front: 20 wrong tries from one PC lock that PC (429)", codes[-1] == 429 and codes[:20].count(401) == 20, codes)
+            chk.ok("… while another PC behind the same front signs in normally", via_front("10.0.0.8", "Cene", "cenovo") == 200)
     chk.guard("F-8", f8)

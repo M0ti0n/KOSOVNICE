@@ -113,6 +113,17 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (datetime.now().strftime("%H:%M:%S"), fmt % args))
 
+    @property
+    def peer(self):
+        """The computer behind the request. Behind the HTTPS front (Caddy on the same server, deploy/ubuntu/https.sh)
+        every request comes from 127.0.0.1 – then the address the front passes on counts (only from the same
+        machine, so nobody can fake it from the network). Used for the password-guessing limit per computer."""
+        ip = self.client_address[0] if self.client_address else ""
+        fwd = self.headers.get("X-Forwarded-For", "") if self.headers else ""
+        if fwd and ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            return fwd.split(",")[-1].strip() or ip
+        return ip
+
     def send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
@@ -661,7 +672,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "Prijava ni vklopljena."})
         d = self.js()
         try:
-            u = self.app.users.sign_in(d.get("name"), d.get("password"), self.client_address[0] if self.client_address else "")
+            u = self.app.users.sign_in(d.get("name"), d.get("password"), self.peer)
         except TooManyTries as e:
             return self.send(429, {"error": str(e), "retry_after": e.seconds})
         if not u:
