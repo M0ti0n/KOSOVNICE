@@ -54,7 +54,7 @@ TARGET="$(resolve_ref "$WANT")"
 [ -n "$TARGET" ] || die "različice $WANT ni v repozitoriju (zadnje: $(versions))"
 REF="${WANT:-$NEWEST}"
 # versions from before this kind of server install (no PostgreSQL / no update script) can't run here
-"${G[@]}" cat-file -e "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null && "${G[@]}" cat-file -e "$TARGET:requirements-postgres.txt" 2>/dev/null \
+"${G[@]}" show "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null | grep -c resolve_ref >/dev/null \
   || die "različica $REF še ne zna teči na tem strežniku (PostgreSQL, posodobitve iz repozitorija) – najstarejša je 2.13.2"
 if [ "$("${G[@]}" rev-parse HEAD)" = "$("${G[@]}" rev-parse "$TARGET^{commit}")" ]; then
   echo "Že teče ${REF} – nič za narediti."; exit 0

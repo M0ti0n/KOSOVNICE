@@ -77,7 +77,7 @@ fi
 "${G[@]}" fetch -q --tags --force origin main
 TARGET="$(resolve_ref "$VERSION")"
 [ -n "$TARGET" ] || die "različice $VERSION ni v repozitoriju (zadnje: $(versions))"
-"${G[@]}" cat-file -e "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null \
+"${G[@]}" show "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null | grep -c resolve_ref >/dev/null \
   || die "različica $VERSION še ne zna teči na tem strežniku (PostgreSQL, posodobitve iz repozitorija) – najstarejša je 2.13.2"
 "${G[@]}" checkout -q -f --detach "$TARGET" || die "različice ${VERSION:-main} ni mogoče prenesti"
 echo "   program: $("${G[@]}" log -1 --format='%h %s' | cut -c1-80)"
