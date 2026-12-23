@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Kosovnice on an Ubuntu server (24.04 / 26.04 LTS) with its own PostgreSQL database.
+# Kosovnice on an Ubuntu server (24.04 / 26.04 LTS) with its own PostgreSQL database, installed straight from
+# the GitHub repository (like GNEZDO), so later updates are one command: sudo bash /opt/kosovnice/deploy/ubuntu/update.sh
 #
-#   sudo bash deploy/ubuntu/install.sh              (from the unpacked kosovnice folder)
-#   sudo PORT=8090 bash deploy/ubuntu/install.sh    (another port)
+#   git clone --depth 1 https://github.com/M0ti0n/KOSOVNICE.git
+#   sudo bash KOSOVNICE/deploy/ubuntu/install.sh
+#   sudo PORT=8090 bash KOSOVNICE/deploy/ubuntu/install.sh    (another port)
 #
 # What it does – each step is skipped when it is already done, so running it again is safe:
 #   1. system packages: python3-venv, postgresql (already there for GNEZDO), xvfb (for DWG via ODA)
-#   2. Linux user "kosovnice" (no login), program in /opt/kosovnice, data in /var/lib/kosovnice
+#   2. Linux user "kosovnice" (no login), program in /opt/kosovnice (a git clone of the newest released version),
+#      data in /var/lib/kosovnice
 #   3. Python environment /opt/kosovnice/venv with the libraries
 #   4. PostgreSQL: role "kosovnice" and its own database "kosovnice" (signs in through the local socket
 #      as the Linux user of the same name – no password anywhere); other databases (GNEZDO) are not touched
@@ -22,7 +25,8 @@ DATA=/var/lib/kosovnice
 BACKUP="${BACKUP:-/var/backups/kosovnice}"
 DBNAME="${DBNAME:-kosovnice}"
 SVC_USER=kosovnice
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+REPO="${REPO:-https://github.com/M0ti0n/KOSOVNICE.git}"
+VERSION="${VERSION:-}"                      # empty = newest released version (tag v*), or e.g. 2.13, or main
 SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"          # 1 = everything but systemd/ufw (for a test in a container)
 PSQL=(sudo -u postgres psql -v ON_ERROR_STOP=1 -X -q)
 [ -n "${PGPORT:-}" ] && PSQL+=(-p "$PGPORT")
@@ -31,8 +35,7 @@ PSQL=(sudo -u postgres psql -v ON_ERROR_STOP=1 -X -q)
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 die() { printf '\n\033[31mNAPAKA: %s\033[0m\n' "$*" >&2; exit 1; }
 
-[ "$(id -u)" = 0 ] || die "zaženi s sudo: sudo bash deploy/ubuntu/install.sh"
-[ -f "$SRC/server.py" ] || die "server.py ni v $SRC – zaženi iz razpakirane mape kosovnice"
+[ "$(id -u)" = 0 ] || die "zaženi s sudo: sudo bash $0"
 
 if [ "$SKIP_SYSTEMD" != 1 ] && ss -ltnH "( sport = :$PORT )" | grep -q . \
    && ! systemctl is-active --quiet kosovnice 2>/dev/null; then
@@ -42,24 +45,34 @@ fi
 say "1/8 sistemski paketi"
 if [ "${SKIP_APT:-0}" != 1 ]; then
   apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv python3-pip postgresql xvfb rsync >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git python3 python3-venv python3-pip postgresql xvfb curl >/dev/null
 fi
 
-say "2/8 uporabnik $SVC_USER in mape"
+say "2/8 uporabnik $SVC_USER, program iz repozitorija, mape"
 id -u "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell /usr/sbin/nologin "$SVC_USER"
 mkdir -p "$APP" "$DATA" "$BACKUP"
-rsync -a --delete \
-  --exclude config.ini --exclude data/kosovnice.sqlite* --exclude 'data/backup/' --exclude 'data/cache/' \
-  --exclude 'data/zaloga/' --exclude venv --exclude .git --exclude download --exclude test_screens \
-  --exclude 'tools/test/results/' --exclude __pycache__ \
-  "$SRC"/ "$APP"/
+chown "$SVC_USER:$SVC_USER" "$APP"
+G=(sudo -u "$SVC_USER" git -C "$APP")
+if [ ! -d "$APP/.git" ]; then
+  # also turns an earlier copy (from a zip) into a clone: config.ini, venv and data stay, the program files are replaced
+  "${G[@]}" init -q
+  "${G[@]}" remote add origin "$REPO"
+fi
+"${G[@]}" remote set-url origin "$REPO"
+"${G[@]}" fetch -q --tags --force origin main
+REF="$VERSION"
+[ -z "$REF" ] && REF="$("${G[@]}" tag -l 'v*' --sort=-v:refname | head -1)"
+[ -z "$REF" ] && REF=main
+case "$REF" in main|origin/main) TARGET=origin/main ;; v*) TARGET="tags/$REF" ;; *) TARGET="tags/v$REF" ;; esac
+"${G[@]}" checkout -q -f --detach "$TARGET" || die "različice $REF ni v repozitoriju (git tag -l)"
+echo "   program: $REF ($("${G[@]}" log -1 --format='%h %s' | cut -c1-70))"
 chown -R "$SVC_USER:$SVC_USER" "$APP" "$DATA" "$BACKUP"
 chmod 750 "$DATA" "$BACKUP"
 
 say "3/8 Python okolje (venv) in knjižnice"
 [ -x "$APP/venv/bin/python" ] || sudo -u "$SVC_USER" python3 -m venv "$APP/venv"
-sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q --upgrade pip
-sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q -r "$APP/requirements.txt" -r "$APP/requirements-postgres.txt"
+sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q --no-cache-dir --upgrade pip
+sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q --no-cache-dir -r "$APP/requirements.txt" -r "$APP/requirements-postgres.txt"
 
 say "4/8 PostgreSQL: vloga $SVC_USER in baza $DBNAME"
 "${PSQL[@]}" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$SVC_USER'" | grep -q 1 \

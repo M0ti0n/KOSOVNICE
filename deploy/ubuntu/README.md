@@ -5,43 +5,44 @@ PostgreSQL that is already on the server; other databases on it are not touched.
 under its own Linux user, signs in to PostgreSQL through the local socket (no password stored anywhere), and
 a timer makes a database copy every night.
 
+Like GNEZDO, Kosovnice is installed **straight from the GitHub repository** and updated from it with one command
+(each released version has a tag `vX.Y`; the update takes the newest one, or the one you name).
+
 Replace `SERVER` with the server's address and `USER` with your login on it.
 
-## 1. Copy the zip to the server
-
-From PowerShell on your PC (in the folder with `kosovnice.zip`):
-
-```
-scp kosovnice.zip USER@SERVER:~
-```
+## 1. Get the install script
 
 ```
 ssh USER@SERVER
 ```
 
-## 2. Unpack and install
-
 ```
-sudo apt install -y unzip
+sudo apt install -y git
 ```
 
 ```
-unzip -o kosovnice.zip
+git clone --depth 1 https://github.com/M0ti0n/KOSOVNICE.git
 ```
 
-```
-cd kosovnice
-```
+## 2. Install
 
 ```
-sudo bash deploy/ubuntu/install.sh
+sudo bash KOSOVNICE/deploy/ubuntu/install.sh
 ```
 
-Another port than 8080 (the installer stops if 8080 is taken, e.g. by another app):
+Another port than 8080 (the installer stops if 8080 is taken by another app):
 
 ```
-sudo PORT=8090 bash deploy/ubuntu/install.sh
+sudo PORT=8090 bash KOSOVNICE/deploy/ubuntu/install.sh
 ```
+
+A given version instead of the newest:
+
+```
+sudo VERSION=2.13 bash KOSOVNICE/deploy/ubuntu/install.sh
+```
+
+The `KOSOVNICE` folder in your home is only needed for this first step; you can delete it afterwards.
 
 The installer prints the address at the end, e.g. `http://SERVER:8080`. It can be run again safely; it keeps an
 existing `config.ini` and the data.
@@ -50,7 +51,7 @@ What it sets up:
 
 | | |
 |---|---|
-| Program | `/opt/kosovnice` (with its own Python environment `venv`) |
+| Program | `/opt/kosovnice` – a clone of the repository at a released version, with its own Python environment `venv` |
 | Settings | `/opt/kosovnice/config.ini` (`[db] postgres = dbname=kosovnice`) |
 | Data folder | `/var/lib/kosovnice` (stock snapshot, caches, copies made before a database upgrade) |
 | Database | PostgreSQL database `kosovnice`, owner role `kosovnice` |
@@ -174,23 +175,35 @@ sudo systemctl start kosovnice
 Keep copies on another machine too (the server has one disk): mount a share of another server as in step 6
 (read-write, without `ro`) and add its folder to the copy, or copy `/var/backups/kosovnice` there regularly.
 
-## 8. A new version
+## 8. Updates (from the repository)
 
-Unpack the new zip into a fresh folder and run its update script; `config.ini` and all data stay, a database
-copy is made first, and the program upgrades the database itself on start (another copy in
-`/var/lib/kosovnice/backup` when the structure changes).
+Is a newer version out?
 
 ```
-unzip -o kosovnice.zip -d kosovnice-new
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh --check
 ```
 
-```
-cd kosovnice-new/kosovnice
-```
+Update to the newest released version:
 
 ```
-sudo bash deploy/ubuntu/update.sh
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh
 ```
+
+A given version (also to go back to an older one):
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh 2.13
+```
+
+Each update makes a database copy first (`/var/backups/kosovnice/kosovnice_pred_posodobitvijo_…dump`), keeps
+`config.ini`, the data and the database, installs new libraries if the version needs them, restarts the service
+and checks that it answers. When the new version changes the database structure, the program upgrades it itself
+on start (with one more copy in `/var/lib/kosovnice/backup`). Going back to an older version after such an
+upgrade needs the database copy restored as well (see Backups) – the update says so if it happens. Afterwards
+reload Kosovnice in the browsers (**Ctrl+F5**).
+
+An installation made earlier from the zip becomes a repository clone by running the new `install.sh` once (as
+in steps 1–2); `config.ini`, the data and the database stay.
 
 ## Everyday commands
 

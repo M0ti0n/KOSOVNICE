@@ -7,3 +7,5 @@ data/backup/
 data/zaloga/
 tools/test/results/
 test_screens/
+venv/
+.cache/
