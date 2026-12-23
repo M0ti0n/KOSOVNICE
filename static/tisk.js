@@ -354,7 +354,7 @@ App.route(/^\/tisk\/risbe$/, async () => {
     if (!r.sheets.length) return { cls: "", t: "risba nima lista za tisk – preskočeno" };
     const ok = r.sheets.filter((s) => allowed(s.paper)), no = r.sheets.filter((s) => !allowed(s.paper));
     if (!ok.length) return { cls: "", t: `${[...new Set(no.map((s) => s.paper))].join(", ")} – preskočeno (Nastavitve)` };
-    return { cls: "ok", t: [...new Set(ok.map((s) => s.paper))].join(", ") + (r.sheets.length > 1 ? ` · ${ok.length} listov` : "") + (no.length ? ` · ${no.length} preskočenih` : "") };
+    return { cls: "ok", t: [...new Set(ok.map((s) => s.paper + (s.scale ? ` ${s.scale}` : "")))].join(", ") + (r.sheets.length > 1 ? ` · ${ok.length} listov` : "") + (no.length ? ` · ${no.length} preskočenih` : "") };
   };
   const table = () => {
     const P = S.plan;

@@ -114,7 +114,8 @@ function nsTisk() {
     ${row("", `<button class="btn" id="t_try">Poskusni izpis…</button>`, "")}
     <h3>Risbe naročila</h3>
     <p class="small muted">NAROČILO → označi postavke ali sklope → <b>Tiskaj risbe</b>. Risbe se poiščejo v mapi naročila (ime se začne s številko naročila)
-      v podmapi RISBE; datoteka spada k risbi, če se njeno ime začne s številko risbe. Za zdaj samo risbe iz Inventorja.
+      v podmapi RISBE; datoteka spada k risbi, če se njeno ime začne s številko risbe. Risbe iz Inventorja se natisnejo po svojih listih;
+      starejše risbe AutoCAD, narisane v modelu z okvirjem, na format iz glave risbe (Format A3) ali po velikosti okvirja – za te izklopi »samo risbe iz Inventorja«.
       Podjetje ima lahko svoje nastavitve (Profili podjetij) – veljajo za naročila z njegovim kupcem.</p>
     ${row("Mapa z naročili", `<input class="f mono" data-dr="root" value="${esc(NS.c.drawings.root)}" style="width:100%" placeholder="npr. \\\\streznik\\NAROCILA">`, "pot, kot jo vidi strežnik")}
     ${row("Kaj se natisne", `<div class="ns-cks">

@@ -2,7 +2,8 @@
 (smaller text, or its own header row), material texts centred at different places, a copyright sentence on the
 header line, left-aligned texts under centred headers; round sheet parts in the name ('Pl. fi180x10'); the thickness written last
 ('Pl. 120x58x6'); manganese steel however written (50Mn7, X120Mn12, Mn 12) -> MN, also in databases from before
-2.16 (step 5); header words ('Masa 1 kos', 'Gradivo'); 're:' pattern rules in a company profile."""
+2.16 (step 5); header words ('Masa 1 kos', 'Gradivo'); 're:' pattern rules in a company profile; printing drawings made in
+model space (frame, format from the title block or the frame, scale)."""
 import json
 import os
 import sqlite3
@@ -158,3 +159,69 @@ with suite("Kosovnice – kosovnice na risbah (DXF), okrogli kosi, vzorci v prof
                v == "5" and "50MN7" in w and "X120MN12" in w and "MOJA BESEDA" in w and w.count("MN12") == 1, (v, w))
         code, p = upload(c, "mangan.dxf", dxf(t))
         chk.ok("after the upgrade 50Mn7 -> PL 8 MN", next(((l["material"] or {}).get("name") for l in p["lines"] if l["pos"] == "2"), None) == "PL 8 MN")
+
+    chk.head("printing drawings made in model space (older AutoCAD, no paper-space sheet)")
+    try:
+        import ezdxf
+    except ImportError:
+        ezdxf = None
+        print("SKIP ezdxf not installed")
+    if ezdxf:
+        from kos import risbe
+
+        def model_dxf(path, x1, y1, fmt=None, label=None, inner=0.0, extra=False):
+            doc = ezdxf.new("R2000")
+            msp = doc.modelspace()
+            msp.add_lwpolyline([(inner, inner), (x1 - inner, inner), (x1 - inner, y1 - inner), (inner, y1 - inner)], close=True)
+            msp.add_line((0, 0), (x1, 0)); msp.add_line((x1, 0), (x1, y1)); msp.add_line((x1, y1), (0, y1)); msp.add_line((0, y1), (0, 0))
+            msp.add_circle((x1 / 2, y1 / 2), min(x1, y1) / 5)
+            if fmt:
+                blk = doc.blocks.new("GLAVA")
+                blk.add_line((0, 0), (x1 / 3, 0))
+                blk.add_attdef("FORMAT", (x1 / 3 - 10, 5), dxfattribs={"height": 2.5})
+                ins = msp.add_blockref("GLAVA", (x1 * 0.6, 1))
+                ins.add_auto_attribs({"FORMAT": fmt})
+            if label:
+                msp.add_text("Format", dxfattribs={"height": y1 / 120, "insert": (x1 * 0.9, y1 * 0.05)})
+                msp.add_text(label, dxfattribs={"height": y1 / 100, "insert": (x1 * 0.93, y1 * 0.03)})
+            if extra:   # the views stick out a little: the frame is still the longest lines
+                msp.add_line((-30, y1 / 2), (x1 * 0.3, y1 / 2))
+            doc.saveas(path)
+            return path
+
+        tmp = srv.tmp
+        a = risbe.sheets(model_dxf(tmp / "m1.dxf", 4180, 2950, fmt="A3", inner=5))
+        chk.ok("frame 4180 x 2950 with FORMAT A3 in the title block -> A3 landscape at 1:10, drawn", len(a) == 1 and a[0]["paper"] == "A3"
+               and a[0]["scale"] == "1:10" and (a[0]["w"], a[0]["h"]) == (420.0, 297.0) and a[0]["format_from"] == "risba" and "<svg" in a[0]["svg"],
+               [(x["paper"], x["scale"], x["w"], x["h"], x.get("format_from")) for x in a])
+        a = risbe.sheets(model_dxf(tmp / "m2.dxf", 420, 594, fmt="A4"))
+        chk.ok("420 x 594 marked A4 -> A4 portrait at 1:2 (not A2)", (a[0]["paper"], a[0]["scale"], a[0]["w"], a[0]["h"]) == ("A4", "1:2", 210.0, 297.0), a[0]["paper"])
+        a = risbe.sheets(model_dxf(tmp / "m3.dxf", 420, 594, label="A2"))
+        chk.ok("'Format' text with A2 next to it -> A2 1:1", (a[0]["paper"], a[0]["scale"]) == ("A2", "1:1"), (a[0]["paper"], a[0]["scale"]))
+        def texts_h(path, hh):
+            doc = ezdxf.readfile(path)
+            for i in range(5):
+                doc.modelspace().add_text(f"kota {i}", dxfattribs={"height": hh, "insert": (100 + i * 300, 1000)})
+            doc.saveas(path)
+            return path
+        a = risbe.sheets(texts_h(model_dxf(tmp / "m4.dxf", 8360, 5900, extra=True), 60), render=False)
+        chk.ok("no format written: frame + usual scale, text height decides A3 1:20 (3 mm text) over A1 1:10",
+               (a[0]["paper"], a[0]["scale"], a[0]["format_from"]) == ("A3", "1:20", "okvir"), a)
+        a = risbe.sheets(texts_h(model_dxf(tmp / "m4b.dxf", 8360, 5900), 30), render=False)
+        chk.ok("… and A1 1:10 when the texts are 3 mm at 1:10", (a[0]["paper"], a[0]["scale"]) == ("A1", "1:10"), a)
+        doc = ezdxf.new("R2000"); doc.modelspace().add_circle((0, 0), 50); doc.modelspace().add_line((0, 0), (300, 0)); doc.saveas(tmp / "m5.dxf")
+        chk.ok("no frame (a sketch): no sheet", risbe.sheets(tmp / "m5.dxf", render=False) == [])
+        chk.ok("frame not in A proportions: no sheet", risbe.sheets(model_dxf(tmp / "m6.dxf", 1000, 300), render=False) == [])
+        # through the order's drawings page
+        root = tmp / "NAR"
+        rd = root / "N26-0900 Test" / "RISBE"
+        rd.mkdir(parents=True)
+        model_dxf(rd / "Z-100_R01.dxf", 2090, 1475, fmt="A3")
+        _, comp = c.get("/api/company")
+        comp["drawings"]["root"] = str(root)
+        c.put("/api/company", comp)
+        code, pl = c.post("/api/risbe/plan", {"number": "N26-0900", "drawings": [{"drawing_no": "Z-100"}]})
+        chk.ok("plan: the file with a revision in its name belongs to the drawing", code == 200 and pl["rows"][0]["file"] == "Z-100_R01.dxf", pl)
+        code, sh = c.get("/api/risbe/sheet?number=N26-0900&file=Z-100_R01.dxf")
+        chk.ok("sheet drawn on the server: A3 1:5, not Inventor", code == 200 and sh["sheets"][0]["paper"] == "A3" and sh["sheets"][0]["scale"] == "1:5"
+               and sh["sheets"][0]["inventor"] is False and "<svg" in sh["sheets"][0]["svg"], (code, str(sh)[:300]))

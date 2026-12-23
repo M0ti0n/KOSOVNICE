@@ -306,13 +306,18 @@ nove vrstice dobijo material PL debelina (npr. PL 5, PL 3 IN). Če se debelina r
 naročilu, doda kot postavke (kos 1 – preveri), razen podsestavov, ki so že v kosovnici drugega artikla. Imena podmap postanejo
 SKLOPI naročila. V pregledu klikneš risbo za podrobnosti in izbereš, katere risbe vpišeš.
 
-**Tiskanje risb (Inventor A4/A3):** v NAROČILU označi postavke (ali v zavihku Sklopi sklope) in klikni **Tiskaj risbe**. Program
+**Tiskanje risb:** v NAROČILU označi postavke (ali v zavihku Sklopi sklope) in klikni **Tiskaj risbe**. Program
 poišče mapo naročila (Nastavitve → Tiskanje → Risbe naročila: mapa z naročili; ime podmape se začne s številko naročila) in v njej
 RISBE; datoteka spada k risbi, če se ime začne s številko risbe (več datotek → izbereš). Pokaže, kaj se natisne in kaj se preskoči
 (ni datoteke, ni Inventor, format, ki ni vklopljen). Risbe nariše strežnik (DWG → DXF z ODA, nato ezdxf; shrani se v data/cache),
 zrcaljeni deli (…ZR, npr. 1602-01-08ZR) se natisnejo z osnovno risbo 1602-01-08 – enkrat, tudi če sta v naročilu obe
 (če osnovne risbe ni v RISBE, se natisne risba ZR; nastavitev »ZR: natisni osnovno risbo«); natisne se ločeno po formatih – vsak format svoj tisk (A3 ležeče, A4 pokončno …), v merilu 1:1. Potrebuje ODA File Converter in
 paket ezdxf (py -3 -m pip install ezdxf).
+Starejše risbe AutoCAD, narisane v modelu (brez lista), se natisnejo po okvirju risbe: okvir so najdaljše vodoravne in
+navpične črte, format se prebere iz glave (atribut FORMAT ali besedilo »Format« z A0–A4), sicer iz velikosti okvirja in
+običajnih meril. Okvir se prilagodi papirju (5 mm roba za tiskalnik); v stanju piše format in merilo (npr. »A3 1:5«).
+Te risbe niso iz Inventorja – natisnejo se, ko je »samo risbe iz Inventorja« izklopljeno (v skupnih nastavitvah ali v
+profilu podjetja).
 
 **Mape za risbe (A3):** NAROČILO → Sklopi: označi sklope s kljukico in klikni **Tiskaj mape** (brez sklopov: ena mapa za celo
 naročilo). Pred tiskanjem opozori, če manjka številka, naziv ali kupec ali če izbrani sklop nima risb – lahko prekličeš ali natisneš

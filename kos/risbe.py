@@ -22,6 +22,7 @@ EXTS = (".dwg", ".dxf")
 PAPERS = {"A4": (210, 297), "A3": (297, 420), "A2": (420, 594), "A1": (594, 841), "A0": (841, 1189)}
 CACHE = Path(__file__).resolve().parent.parent / "data" / "cache" / "risbe"
 _LOCK = threading.Lock()
+RENDER_VERSION = 2      # drawn sheets kept in the cache are drawn again when this changes (2: model-space drawings)
 
 
 def nkey(s):
@@ -304,15 +305,180 @@ def paper_name(w, h):
     return f"{round(w)}×{round(h)}"
 
 
+# ---------------------------------------------------------------- drawings in model space (older AutoCAD)
+# No paper-space sheet: the drawing frame is drawn in model space at the drawing's scale (an A3 frame of
+# 4180 x 2950 is A3 at 1:10). The frame = the longest horizontal and vertical lines; the format is read from the
+# title block (a FORMAT attribute, or 'Format' with A0…A4 by it), else worked out from the frame and usual scales.
+SCALES = (1, 2, 5, 10, 20, 50, 2.5, 4, 15, 25, 100, 0.5, 0.2)
+MARGIN = 5.0          # mm the printer can't reach: the frame is fitted inside
+TEXT_MM = 2.5         # usual text height on paper (dimensions): decides between alike formats
+
+
+def _flat(entities, depth=0):
+    for e in entities:
+        if e.dxftype() == "INSERT" and depth < 3:
+            try:
+                yield from _flat(list(e.virtual_entities()), depth + 1)
+            except Exception:  # noqa – a broken block must not stop the sheet
+                continue
+        else:
+            yield e
+
+
+def _segments(entities):
+    out = []
+    for e in entities:
+        t = e.dxftype()
+        try:
+            if t == "LINE":
+                out.append((e.dxf.start.x, e.dxf.start.y, e.dxf.end.x, e.dxf.end.y))
+            elif t in ("LWPOLYLINE", "POLYLINE"):
+                pts = ([(p[0], p[1]) for p in e.get_points("xy")] if t == "LWPOLYLINE"
+                       else [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices])
+                if (e.closed if t == "LWPOLYLINE" else e.is_closed) and pts:
+                    pts.append(pts[0])
+                out += [(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])]
+        except Exception:  # noqa
+            continue
+    return out
+
+
+def model_frame(segs):
+    """(x0, y0, x1, y1) of the drawing frame: the box of the longest horizontal and vertical lines, or None."""
+    tol = 1e-6
+    hs = [s for s in segs if abs(s[1] - s[3]) < tol and abs(s[0] - s[2]) > tol]
+    vs = [s for s in segs if abs(s[0] - s[2]) < tol and abs(s[1] - s[3]) > tol]
+    if not hs or not vs:
+        return None
+    lh = max(abs(s[0] - s[2]) for s in hs)
+    lv = max(abs(s[1] - s[3]) for s in vs)
+    bh = [s for s in hs if abs(s[0] - s[2]) >= 0.9 * lh]
+    bv = [s for s in vs if abs(s[1] - s[3]) >= 0.9 * lv]
+    if len(bh) < 2 or len(bv) < 2:
+        return None
+    xs = [x for s in bh for x in (s[0], s[2])] + [s[0] for s in bv]
+    ys = [s[1] for s in bh] + [y for s in bv for y in (s[1], s[3])]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    w, h = x1 - x0, y1 - y0
+    if not w or not h or not 1.36 <= max(w, h) / min(w, h) <= 1.47:   # not a sheet (A formats are 1 : 1.414)
+        return None
+    return x0, y0, x1, y1
+
+
+def model_format(entities, frame):
+    """(format, scale) from the title block: a FORMAT attribute or the text 'Format' with A0…A4 by it, and the
+    scale written by 'Merilo' (1:5 -> 5). Either can be None."""
+    x0, y0, x1, y1 = frame
+    inside = lambda p: x0 - 1 <= p.x <= x1 + 1 and y0 - 1 <= p.y <= y1 + 1
+    rx = re.compile(r"^\s*(A[0-4])\s*$", re.I)
+    texts = []
+    for e in entities:
+        t = e.dxftype()
+        try:
+            if t == "INSERT":
+                for a in e.attribs:
+                    m = rx.match(a.dxf.text or "")
+                    if m and ("FORMAT" in (a.dxf.tag or "").upper() or "SIZE" in (a.dxf.tag or "").upper()) and inside(a.dxf.insert):
+                        return m.group(1).upper(), None
+            elif t in ("TEXT", "ATTRIB", "MTEXT"):
+                txt = e.plain_text() if t == "MTEXT" else e.dxf.text
+                if inside(e.dxf.insert):
+                    texts.append((str(txt or ""), e.dxf.insert, e.dxf.get("height", 2.5) or 2.5))
+        except Exception:  # noqa
+            continue
+    fmt = _beside(texts, r"^\s*(FORMAT|FORMATO|BLATTGR(Ö|OE)SSE|SIZE|PAPER)\b", rx)
+    scale = _beside(texts, r"^\s*(MERILO|SCALE|MA(SS|ß)STAB)\b", re.compile(r"^\s*(\d+(?:[.,]\d+)?\s*:\s*\d+(?:[.,]\d+)?)\s*$"))
+    sc = None
+    if scale:
+        a, b = (float(v.replace(",", ".")) for v in scale.split(":"))
+        sc = b / a if a and b else None
+    return (fmt.upper() if fmt else None), sc
+
+
+def _beside(texts, label, value_rx):
+    """The value written right of a label or just under it ('Format' A3, 'Merilo:' 1:5) -> its text or None."""
+    for lab, p, h in texts:
+        if re.match(label, lab, re.I):
+            m = value_rx.match(lab.split(":", 1)[1]) if ":" in lab and value_rx.match(lab.split(":", 1)[1]) else None
+            if m:
+                return m.group(1)
+            near = [(abs(q.x - p.x) + abs(q.y - p.y), value_rx.match(t).group(1)) for t, q, _ in texts
+                    if value_rx.match(t) and -2 * h <= q.x - p.x <= 40 * h and -6 * h <= q.y - p.y <= 2 * h]
+            if near:
+                return min(near)[1]
+    return None
+
+
+def model_scale(w, h, fmt=None, text_h=None, scale=None):
+    """(paper, scale) for a frame w x h: with the format known the scale is what makes it fit, else the format
+    and a usual scale that give the frame's size (the frame is the paper or a little smaller). A formats are alike
+    (A1 at 1:10 = A3 at 1:20): then the text decides – on paper it is usually about 3 mm high."""
+    a, b = sorted((w, h))
+    if fmt in PAPERS:
+        pa, pb = PAPERS[fmt]
+        return fmt, float(max(a / pa, b / pb))
+    fit = lambda name, sc: PAPERS[name][0] * 0.96 <= a / sc <= PAPERS[name][0] * 1.005 and PAPERS[name][1] * 0.96 <= b / sc <= PAPERS[name][1] * 1.005
+    if scale:
+        got = [n for n in PAPERS if fit(n, scale)]
+        if got:
+            return got[0], float(scale)
+    # a frame drawn smaller than the paper (2:1) is rare: guessed only at 1:1 or larger scales
+    fits = [(name, sc) for sc in SCALES if sc >= 1 for name in PAPERS if fit(name, sc)]
+    if not fits:
+        return None, None
+    if text_h and len(fits) > 1:
+        return min(fits, key=lambda f: abs(math.log(text_h / f[1] / TEXT_MM)))
+    return fits[0]
+
+
+def model_sheet(doc):
+    """The model-space drawing as one sheet: {"name", "paper", "w", "h", "frame", "scale"} or None."""
+    msp = doc.modelspace()
+    ents = list(_flat(msp))
+    fr = model_frame(_segments(ents))
+    if not fr:
+        return None
+    w, h = fr[2] - fr[0], fr[3] - fr[1]
+    fmt, written = model_format(list(msp) + [e for e in ents if e.dxftype() in ("TEXT", "MTEXT")], fr)
+    hs = []
+    for e in ents:
+        try:
+            if e.dxftype() == "TEXT":
+                hs.append(float(e.dxf.get("height", 0) or 0))
+            elif e.dxftype() == "MTEXT":
+                hs.append(float(e.dxf.get("char_height", 0) or 0))
+        except Exception:  # noqa
+            continue
+    hs = sorted(v for v in hs if v > 0)
+    paper, sc = model_scale(w, h, fmt, hs[len(hs) // 2] if hs else None, written)
+    if not paper:
+        return None
+    pa, pb = PAPERS[paper]
+    pw, ph = (pb, pa) if w > h else (pa, pb)
+    near = min(SCALES, key=lambda v: abs(v - sc) / v)    # the frame is a little smaller than the paper: 1:4.98 is 1:5
+    if abs(near - sc) / near <= 0.03:
+        sc = near
+    nice = f"1:{sc:g}" if sc >= 1 else f"{1 / sc:g}:1"
+    return {"name": "Model", "paper": paper, "w": float(pw), "h": float(ph), "frame": [round(float(v), 3) for v in fr],
+            "scale": nice, "format_from": "risba" if fmt else "merilo" if written and sc == written else "okvir"}
+
+
 def sheets(path, render=True):
     """-> [{"name": layout, "paper": "A3", "w": 420, "h": 297, "svg": "<svg …>"}] for every sheet (paper-space layout)."""
     try:
         import ezdxf
-        from ezdxf.addons.drawing import Frontend, RenderContext, config, layout
+        from ezdxf.addons.drawing import Frontend as _Frontend, RenderContext, config, layout
         from ezdxf.addons.drawing import svg as dsvg
         from ezdxf.math import BoundingBox2d
     except ImportError:
         raise ValueError("Za tiskanje risb namesti paket ezdxf na strežniku (py -3 -m pip install ezdxf).")
+    class Frontend(_Frontend):     # one broken entity (a spline with wrong knots …) must not lose the sheet
+        def draw_entity(self, entity, properties):
+            try:
+                super().draw_entity(entity, properties)
+            except Exception:  # noqa
+                pass
+
     dxf = to_dxf(path)
     doc = ezdxf.readfile(str(dxf))
     text = Path(dxf).read_bytes().decode("latin-1").replace("\r\n", "\n")   # only handles and hex are needed
@@ -339,6 +505,23 @@ def sheets(path, render=True):
                 box = BoundingBox2d([(0, 0), (w, h)])
                 sh["svg"] = be.get_string(page, settings=layout.Settings(fit_page=False, scale=1), render_box=box)
         out.append(sh)
+    if not out:
+        # no paper-space sheet: an older drawing made in model space with its frame (AutoCAD R14 …)
+        sh = model_sheet(doc)
+        if sh:
+            sh["inventor"] = inventor
+            if render:
+                with _LOCK:
+                    ctx = RenderContext(doc)
+                    be = dsvg.SVGBackend()
+                    cfg = config.Configuration(color_policy=config.ColorPolicy.BLACK,
+                                               background_policy=config.BackgroundPolicy.WHITE)
+                    Frontend(ctx, be, config=cfg).draw_layout(doc.modelspace())
+                    x0, y0, x1, y1 = sh["frame"]
+                    page = layout.Page(sh["w"], sh["h"], layout.Units.mm, margins=layout.Margins.all(MARGIN))
+                    sh["svg"] = be.get_string(page, settings=layout.Settings(fit_page=True),
+                                              render_box=BoundingBox2d([(x0, y0), (x1, y1)]))
+            out.append(sh)
     return out
 
 
@@ -347,7 +530,7 @@ def sheets_cached(path):
     import json
     CACHE.mkdir(parents=True, exist_ok=True)
     _prune()
-    f = CACHE / (_cache_key(path) + ".json")
+    f = CACHE / (_cache_key(path) + f".v{RENDER_VERSION}.json")
     if f.exists():
         try:
             res = json.loads(f.read_text(encoding="utf-8"))
