@@ -290,7 +290,7 @@ class Mcp:
                          "updated": (a.get("updated") or "")[:16], "by": a.get("author"), "url": self._url("artikel", a["id"])}
                         for a in arts[:lim]],
             "orders_found": len(nars),
-            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "status": n["status"],
+            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "due_date": n.get("due_date") or "", "status": n["status"],
                         "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or "")[:16],
                         "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
         }
@@ -333,7 +333,7 @@ class Mcp:
         nid = self._order_id(p.get("id") if p.get("id") is not None else p.get("number"))
         n = self.repo.narocilo_full(nid)
         sk = {s["id"]: s["name"] for s in n.get("sklopi") or []}
-        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "status": n["status"],
+        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "due_date": n.get("due_date") or "", "status": n["status"],
                 "confirmed": (n.get("confirmed_at") or "")[:16] or None, "confirmed_by": n.get("confirmed_by"),
                 "created": (n.get("created") or "")[:16], "created_by": n.get("created_by"),
                 "updated": (n.get("updated") or "")[:16], "updated_by": n.get("author"), "note": n.get("note"),

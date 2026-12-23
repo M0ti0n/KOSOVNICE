@@ -37,7 +37,9 @@ odprejo v brskalniku, brez nameščanja.
   na desni: dodaj sklop, dodeli risbe po vzorcu številke (npr. `1561-03-*`) ali v stolpcu Sklop. Seznam lahko filtriraš
   in razvrstiš po sklopih. V **Poraba materiala** izbereš sklope (nič izbrano = celo naročilo) in natisneš ali izvoziš samo njihovo porabo.
   Sklop na kosovnice ne vpliva, zato ga lahko spreminjaš tudi pri potrjenem naročilu.
-* **NAROČILO**: seznam artiklov s količinami. Postavke se same povežejo z obstoječimi artikli (po številki
+* **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec in **Rok dobave** (klik na
+  koledarček ali vpiši datum; minuli rok je rdeč – tudi v seznamu naročil v Iskanju, kjer se da po roku razvrstiti;
+  rok je tudi na izpisu). Postavke se same povežejo z obstoječimi artikli (po številki
   artikla SAOP, nato po številki risbe). Če artikla ni, nastane prazen artikel. **Potrdi naročilo**
   zamrzne vse kosovnice. **Številka artikla** (SAOP), vpisana v naročilu, se ob shranjevanju vpiše tudi v artikel,
   če ta še nima številke. Če jo že ima, ostane njegova (sporočilo pove, katera); številke, ki jo ima drug artikel,

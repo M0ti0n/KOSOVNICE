@@ -458,6 +458,10 @@ function toast(msg, err = false, ms = 0) {
 // A question in the app's own dialog, above everything (also above an open modal). The browser's confirm() looks
 // like a message from the browser itself – people take it for "leave this page?". Resolves true / false;
 // Esc, a click outside and Prekliči = false. o: { title, ok, cancel, danger }
+// ROK DOBAVE: "2026-12-31" → "31. 12. 2026"; late = the date has passed
+function fmtDue(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ""); return m ? `${+m[3]}. ${+m[2]}. ${m[1]}` : ""; }
+function dueLate(n) { const t = new Date(); const today = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; return !!(n && n.due_date && n.due_date < today); }
+
 function ask(text, o = {}) {
   return new Promise((resolve) => {
     const prev = document.activeElement, el = document.createElement("div");

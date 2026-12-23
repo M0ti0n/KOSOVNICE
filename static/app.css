@@ -619,3 +619,10 @@ table.g th .thsort:focus-visible { outline: 2px solid var(--link); outline-offse
 
 /* app icon (static/icon.svg) beside the name in the top bar and on the sign-in card */
 .brand-ic { display: block; flex: none; border-radius: 22%; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
+
+/* ROK DOBAVE (order due date) */
+.ehead input[type="date"] { font-variant-numeric: tabular-nums; box-sizing: border-box; height: var(--due-h, auto); }
+.ehead input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .7; }
+.ehead input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+.ehead input[type="date"].late:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+.due-late { color: var(--bad); font-weight: 600; }

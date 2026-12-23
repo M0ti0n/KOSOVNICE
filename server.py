@@ -1024,7 +1024,8 @@ class Handler(BaseHTTPRequestHandler):
                                               "sklopi": self.repo._sklopi_of(cur)}, nid, self.user)   # keep the SKLOPI
         else:
             nid, _ = self.repo.save_narocilo({"number": d["number"], "name": d.get("name") or prev.get("machine_name", ""),
-                                              "customer": d.get("customer", ""), "lines": lines}, None, self.user)
+                                              "customer": d.get("customer", ""), "due_date": d.get("due_date", ""),
+                                              "lines": lines}, None, self.user)
         self.ok({"id": nid, "created": created, "filled": filled, "linked": linked, "notes": notes})
 
     # ------------------------------------------------------------ naročila

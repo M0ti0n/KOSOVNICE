@@ -134,8 +134,9 @@ const Nar = {
     $("#view").innerHTML = `
     <section class="ehead">
       <label class="fl" style="flex:0 1 180px">Naročilo *<input class="f big mono" id="n_num" value="${esc(n.number)}" ${fr ? "disabled" : ""} placeholder="N26-0654"></label>
-      <label class="fl" style="flex:1 1 240px">Naziv${n.id ? `<span class="lwho">${whoInfo(n, true)}</span>` : ""}<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
+      <label class="fl" style="flex:1 1 200px;max-width:340px">Naziv${n.id ? `<span class="lwho">${whoInfo(n, true)}</span>` : ""}<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
       <label class="fl" style="flex:0 1 220px">Kupec<input class="f big" id="n_cust" value="${esc(n.customer)}" ${fr ? "disabled" : ""}></label>
+      <label class="fl" style="flex:0 0 172px" title="Rok dobave – klik na koledar ali vpiši datum">Rok dobave<input class="f big ${dueLate(n) ? "late" : ""}" id="n_due" type="date" min="2000-01-01" max="2100-12-31" value="${esc(n.due_date || "")}" ${fr ? "disabled" : ""}></label>
       ${n.id ? `<span class="status ${fr ? "navy" : n.done === real.length && real.length ? "ok" : "warn"}">${fr ? "Potrjeno" : `Kosovnice ${n.done}/${real.length}`}</span>` : `<span class="status">Novo · ni shranjeno</span>`}
       <div class="actions">
         ${n.id ? `<button class="btn" id="n_print">Natisni</button><button class="btn" id="n_xlsx">Izvoz</button>` : `<button class="btn" id="n_cancel">Prekliči</button>`}
@@ -181,7 +182,9 @@ const Nar = {
       </aside>
     </div>`;
     const bindH = (sel, k) => { const el = $(sel); el.oninput = () => { n[k] = el.value; Nar.setDirty(); Docs.refresh(); }; };
-    bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer");
+    bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_due", "due_date");
+    $("#n_due").addEventListener("change", (e) => e.target.classList.toggle("late", dueLate(n)));
+    $("#n_due").style.setProperty("--due-h", $("#n_cust").offsetHeight + "px");   // the calendar field as tall as the others
     if ($("#n_save")) $("#n_save").onclick = Nar.save;
     if ($("#n_cancel")) $("#n_cancel").onclick = () => Docs.close(Docs.active);
     if ($("#n_xlsx")) $("#n_xlsx").onclick = () => download(`/api/narocila/${n.id}/export.xlsx?n=${Nar.count}${exportQuery()}`);
@@ -1153,7 +1156,7 @@ const Nar = {
         await Nar.save();
         if (Nar.dirty || !Nar.n.id) return;
       }
-      const r = await App.api("POST", "/api/import/legacy-order", { preview: p, number: Nar.n.number, name: Nar.n.name, customer: Nar.n.customer,
+      const r = await App.api("POST", "/api/import/legacy-order", { preview: p, number: Nar.n.number, name: Nar.n.name, customer: Nar.n.customer, due_date: Nar.n.due_date || "",
         narocilo_id: Nar.n.id, existing: Nar.impOpts && Nar.impOpts.link_existing === false ? "overwrite" : "link" });
       Nar.dirty = false;
       Nar.imp = null;
@@ -1171,7 +1174,7 @@ const Nar = {
     const n = Nar.n;
     if (Nar.frozen() || Nar.saving) return;
     if (!String(n.number || "").trim()) { toast("Vpiši številko naročila.", true); $("#n_num").focus(); return; }
-    const body = { number: n.number, name: n.name, customer: n.customer, note: n.note, base_updated: n.updated, sklopi: n.sklopi,
+    const body = { number: n.number, name: n.name, customer: n.customer, due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
       lines: Nar.lines.filter((l) => l.drawing_no || l.artikel_no || l.artikel_id).map((l) => ({ pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty, note: l.note, sklop: l.sklop || "" })) };
     const key = Docs.active, oldId = key ? key.split(":")[1] : null, isNew = !n.id;
     Nar.saving = true;

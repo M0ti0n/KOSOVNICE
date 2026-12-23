@@ -59,6 +59,7 @@ TABLES = {
         ("note", "T"), ("confirmed_at", "S"), ("confirmed_by", "S"), ("snapshot", "T"),
         ("created", "S"), ("updated", "S"), ("author", "S"), ("created_by", "S"),
         ("sklopi", "T"),   # SKLOPI: groups of order lines for production (JSON list of {id, name, color})
+        ("due_date", "S"), # ROK DOBAVE: YYYY-MM-DD or ""
     ],
     "nar_lines": [
         ("id", "ID"), ("narocilo_id", "I"), ("sort", "I"), ("pos", "S"), ("artikel_id", "I"),

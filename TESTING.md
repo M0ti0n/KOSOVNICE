@@ -128,6 +128,7 @@ py tools/test/hover_test.py
 py tools/test/legacy_order_test.py
 py tools/test/rename_test.py
 py tools/test/sort_test.py
+py tools/test/due_test.py
 ```
 
 * `api_test.py` – ~95 API checks: sign-in and user rules, materials and recognition, artikli (sheet, ring, bar,
@@ -171,6 +172,8 @@ py tools/test/sort_test.py
 * `sort_test.py` – order list sorted by drawing number and by Poz. from the column headings (A→Z, Z→A, back),
   natural number order, Poz. lock (by Poz. every line keeps its number), sklop filter, saved order, switching
   columns, moving by hand clears the arrow, confirmed order can't be sorted.
+* `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
+  on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 
 Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fine). Report every FAIL with its
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed

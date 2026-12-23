@@ -241,6 +241,8 @@ function srRender(openMenu) {
       title: "Razvrsti po letu in številki (N25-0869 = leto 25, naročilo 869)" },
     { k: "name", label: "Naziv" },
     { k: "customer", label: "Kupec" },
+    { k: "due_date", label: "Rok dobave", cls: "d-c", title: "rok dobave (rdeče = je že minil)", sort: (n) => n.due_date || "9999",
+      html: (n) => n.due_date ? `<span class="${dueLate(n) ? "due-late" : ""}">${esc(fmtDue(n.due_date))}</span>` : "" },
     ...(artF ? [{ k: "hits", label: "Artikli", title: "artikli tega naročila, ki ustrezajo iskanju", sort: (n) => (n.hits || []).join(","),
       html: (n) => `<span class="mono small" title="${esc((n.hits || []).join(", "))}">${esc((n.hits || []).slice(0, 3).join(", "))}${(n.hits || []).length > 3 ? ` +${n.hits.length - 3}` : ""}</span>` }] : []),
     { k: "n_lines", label: "Postavk", cls: "num" },

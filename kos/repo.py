@@ -31,6 +31,25 @@ def clean_text(s, maxlen=400):
     return re.sub(r"\s+", " ", str(s or "")).strip()[:maxlen]
 
 
+def clean_date(s, what="Rok dobave"):
+    """'' or a real calendar date as YYYY-MM-DD (also accepts 31.12.2026 / 31. 12. 2026)."""
+    import datetime
+    s = str(s or "").strip()
+    if not s:
+        return ""
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s) or re.fullmatch(r"(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})", s)
+    try:
+        if not m:
+            raise ValueError
+        y, mo, d = (m.group(1), m.group(2), m.group(3)) if len(m.group(1)) == 4 else (m.group(3), m.group(2), m.group(1))
+        dt = datetime.date(int(y), int(mo), int(d))
+        if not 2000 <= dt.year <= 2100:
+            raise ValueError
+        return dt.isoformat()
+    except ValueError:
+        raise AppError(f"{what} »{s}« ni veljaven datum.") from None
+
+
 _UNIT_RX = re.compile(r"^\s*(?:x|×)?\s*(.*?)\s*(?:mm|kos\.?|kom\.?|pcs\.?|pc\.?|stk\.?|st\.?|stück|stuck|x|×)?\s*$", re.I)
 _THOUSANDS_DOT = re.compile(r"^-?[1-9]\d{0,2}(?:\.\d{3})+$")
 _THOUSANDS_SPACE = re.compile(r"^-?[1-9]\d{0,2}(?:[ \u00a0\u202f']\d{3})+(?:[.,]\d+)?$")
@@ -1223,7 +1242,7 @@ class Repo:
 
     # ================================================================ naročila
     def search_narocila(self, q="", status=""):
-        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.status, n.updated, n.author, n.created, n.created_by,
+        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.due_date, n.status, n.updated, n.author, n.created, n.created_by,
                                    (SELECT COUNT(*) FROM nar_lines l WHERE l.narocilo_id=n.id) AS n_lines
                             FROM narocila n""")
         toks = [nkey(t) for t in str(q or "").split() if nkey(t)]
@@ -1416,6 +1435,7 @@ class Repo:
                           "note": clean_text(ln.get("note"), 500),
                           "sklop": str(ln.get("sklop") or "") if str(ln.get("sklop") or "") in sk_ids else ""})
         head = {"number": number, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
+                "due_date": clean_date(data.get("due_date")),
                 "note": clean_text(data.get("note"), 2000), "sklopi": json.dumps(sklopi, ensure_ascii=False)}
         # an artikel number typed in the order goes to the artikel when that has none yet (SAOP gives the number
         # when the order is opened there); first check that no other artikel has it, before anything is written
@@ -1628,7 +1648,7 @@ class Repo:
                 rep["ws_rules"] = snap["whole_sheet"]      # the Excel formulas use the same frozen rule
         else:
             rep = calc.explode(self.artikel, self.mat_dict(), roots, self.groups)
-        rep["root"] = {k: n[k] for k in ("id", "number", "name", "customer", "status", "confirmed_at")}
+        rep["root"] = {k: n.get(k) for k in ("id", "number", "name", "customer", "due_date", "status", "confirmed_at")}
         rep["count"] = count
         names = {s["id"]: s["name"] for s in all_sk}
         rep["sklopi"] = [names.get(s, "brez sklopa" if s == "-" else s) for s in sel]   # what this report covers

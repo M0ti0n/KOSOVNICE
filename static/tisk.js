@@ -23,7 +23,7 @@ App.route(/^\/tisk\/(artikel|narocilo)\/(\d+)\/(kos|delavnica|poraba)(?:\/([\d.]
 
   const meta = src === "artikel"
     ? [root.artikel_no ? ["Artikel", root.artikel_no] : null, ["Število kosov", fmtIn(count)]]
-    : [root.customer ? ["Kupec", root.customer] : null, skNames ? ["Sklop", skNames] : null, ["Kompletov", fmtIn(count)],
+    : [root.customer ? ["Kupec", root.customer] : null, root.due_date ? ["Rok dobave", fmtDue(root.due_date)] : null, skNames ? ["Sklop", skNames] : null, ["Kompletov", fmtIn(count)],
       root.status === "potrjeno" ? ["Stanje", "potrjeno " + (root.confirmed_at || "").slice(0, 10).split("-").reverse().join(".")] : ["Stanje", "osnutek"]];
   const body = kind === "kos" ? printKos(rep, count, p, src) : kind === "delavnica" ? printShop(rep, count, src) : printUse(rep, count);
   const today = new Date().toLocaleDateString("sl-SI");
