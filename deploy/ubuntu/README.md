@@ -5,8 +5,8 @@ PostgreSQL that is already on the server; other databases on it are not touched.
 under its own Linux user, signs in to PostgreSQL through the local socket (no password stored anywhere), and
 a timer makes a database copy every night.
 
-Like GNEZDO, Kosovnice is installed **straight from the GitHub repository** and updated from it with one command
-(each released version has a tag `vX.Y`; the update takes the newest one, or the one you name).
+Like GNEZDO, Kosovnice is installed **straight from the GitHub repository** and updated from it with one command.
+Every version is one commit on `main` titled `Kosovnice X.Y: …`; the update takes the newest, or the one you name.
 
 Replace `SERVER` with the server's address and `USER` with your login on it.
 
@@ -36,10 +36,10 @@ Another port than 8080 (the installer stops if 8080 is taken by another app):
 sudo PORT=8090 bash KOSOVNICE/deploy/ubuntu/install.sh
 ```
 
-A given version instead of the newest:
+A given version instead of the newest (2.13.2 or newer – older ones can't run this way):
 
 ```
-sudo VERSION=2.13 bash KOSOVNICE/deploy/ubuntu/install.sh
+sudo VERSION=2.13.2 bash KOSOVNICE/deploy/ubuntu/install.sh
 ```
 
 The `KOSOVNICE` folder in your home is only needed for this first step; you can delete it afterwards.
@@ -51,7 +51,7 @@ What it sets up:
 
 | | |
 |---|---|
-| Program | `/opt/kosovnice` – a clone of the repository at a released version, with its own Python environment `venv` |
+| Program | `/opt/kosovnice` – a clone of the repository (history without old file contents, ~2 MB), with its own Python environment `venv` |
 | Settings | `/opt/kosovnice/config.ini` (`[db] postgres = dbname=kosovnice`) |
 | Data folder | `/var/lib/kosovnice` (stock snapshot, caches, copies made before a database upgrade) |
 | Database | PostgreSQL database `kosovnice`, owner role `kosovnice` |
@@ -183,16 +183,16 @@ Is a newer version out?
 sudo bash /opt/kosovnice/deploy/ubuntu/update.sh --check
 ```
 
-Update to the newest released version:
+Update to the newest version:
 
 ```
 sudo bash /opt/kosovnice/deploy/ubuntu/update.sh
 ```
 
-A given version (also to go back to an older one):
+A given version (also to go back to an older one; 2.13.2 or newer):
 
 ```
-sudo bash /opt/kosovnice/deploy/ubuntu/update.sh 2.13
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh 2.13.2
 ```
 
 Each update makes a database copy first (`/var/backups/kosovnice/kosovnice_pred_posodobitvijo_…dump`), keeps

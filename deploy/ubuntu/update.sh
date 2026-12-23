@@ -2,9 +2,8 @@
 # Update Kosovnice on the Ubuntu server straight from the GitHub repository (as GNEZDO's update.sh), after a
 # database backup.
 #
-#   sudo bash /opt/kosovnice/deploy/ubuntu/update.sh          newest released version
+#   sudo bash /opt/kosovnice/deploy/ubuntu/update.sh          the newest version (main)
 #   sudo bash /opt/kosovnice/deploy/ubuntu/update.sh 2.12     that version (also to go back to an older one)
-#   sudo bash /opt/kosovnice/deploy/ubuntu/update.sh main     the newest state of the main branch
 #   sudo bash /opt/kosovnice/deploy/ubuntu/update.sh --check  only say whether a newer version is out
 #
 # config.ini, the Python environment, the data folder and the database are kept. The program upgrades the
@@ -30,20 +29,35 @@ G=(sudo -u "$SVC_USER" git -C "$APP")
 ver() { sudo -u "$SVC_USER" "$APP/venv/bin/python" -c "import sys; sys.path.insert(0, '$APP'); from kos import VERSION; print(VERSION)" 2>/dev/null || echo "?"; }
 port() { sed -n '/^\[server\]/,/^\[/{s/^[[:space:]]*port[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p}' "$APP/config.ini" 2>/dev/null | head -1; }
 
+# version → commit: "" / main = newest on main; 2.13 or v2.13 = that tag if there is one, else the main commit
+# "Kosovnice 2.13: …" (every released version is one commit on main with that title)
+resolve_ref() {
+  local r="${1:-main}" h
+  case "$r" in main|origin/main|latest|"") echo origin/main; return ;; esac
+  r="${r#v}"
+  if "${G[@]}" rev-parse -q --verify "refs/tags/v$r^{commit}" >/dev/null; then echo "tags/v$r"; return; fi
+  h="$("${G[@]}" log origin/main --format='%H %s' | awk -v v="$r" '$2 == "Kosovnice" && $3 == v":" && !f {print $1; f=1}' || true)"
+  [ -n "$h" ] && echo "$h"
+  return 0
+}
+versions() { "${G[@]}" log origin/main --format=%s | sed -n 's/^Kosovnice \([0-9][0-9.]*\):.*/\1/p' | sed -n "1,${1:-10}p" | tr '\n' ' ' || true; }
 "${G[@]}" fetch -q --tags --force origin main || die "repozitorija ni mogoče doseči (internet / GitHub)"
-NEWEST="$("${G[@]}" tag -l 'v*' --sort=-v:refname | head -1)"
+NEWEST="$("${G[@]}" show origin/main:kos/__init__.py 2>/dev/null | sed -n 's/^VERSION = "\(.*\)"/\1/p')"
 NOW="$(ver)"
-echo "zdaj: $NOW · najnovejša objavljena: ${NEWEST:-–}"
+echo "zdaj: $NOW · najnovejša: ${NEWEST:-?}"
 if [ "$WANT" = "--check" ]; then
-  [ "v$NOW" = "$NEWEST" ] && echo "Kosovnice so posodobljene." || echo "Na voljo je $NEWEST:  sudo bash $APP/deploy/ubuntu/update.sh"
+  [ "$("${G[@]}" rev-parse HEAD)" = "$("${G[@]}" rev-parse origin/main)" ] && echo "Kosovnice so posodobljene." \
+    || echo "Na voljo je $NEWEST:  sudo bash $APP/deploy/ubuntu/update.sh"
   exit 0
 fi
+TARGET="$(resolve_ref "$WANT")"
+[ -n "$TARGET" ] || die "različice $WANT ni v repozitoriju (zadnje: $(versions))"
 REF="${WANT:-$NEWEST}"
-[ -z "$REF" ] && REF=main
-case "$REF" in main|origin/main) TARGET=origin/main ;; v*) TARGET="tags/$REF" ;; *) TARGET="tags/v$REF" ;; esac
-"${G[@]}" rev-parse -q --verify "$TARGET^{commit}" >/dev/null || die "različice $REF ni v repozitoriju (na voljo: $("${G[@]}" tag -l 'v*' --sort=-v:refname | head -8 | tr '\n' ' '))"
+# versions from before this kind of server install (no PostgreSQL / no update script) can't run here
+"${G[@]}" cat-file -e "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null && "${G[@]}" cat-file -e "$TARGET:requirements-postgres.txt" 2>/dev/null \
+  || die "različica $REF še ne zna teči na tem strežniku (PostgreSQL, posodobitve iz repozitorija) – najstarejša je 2.13.2"
 if [ "$("${G[@]}" rev-parse HEAD)" = "$("${G[@]}" rev-parse "$TARGET^{commit}")" ]; then
-  echo "Že teče $REF – nič za narediti."; exit 0
+  echo "Že teče ${REF} – nič za narediti."; exit 0
 fi
 BEFORE="$("${G[@]}" rev-parse --short HEAD)"
 

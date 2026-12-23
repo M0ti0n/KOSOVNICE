@@ -5,10 +5,11 @@
 #   git clone --depth 1 https://github.com/M0ti0n/KOSOVNICE.git
 #   sudo bash KOSOVNICE/deploy/ubuntu/install.sh
 #   sudo PORT=8090 bash KOSOVNICE/deploy/ubuntu/install.sh    (another port)
+#   sudo VERSION=2.13.2 bash KOSOVNICE/deploy/ubuntu/install.sh  (a given version, default the newest)
 #
 # What it does – each step is skipped when it is already done, so running it again is safe:
 #   1. system packages: python3-venv, postgresql (already there for GNEZDO), xvfb (for DWG via ODA)
-#   2. Linux user "kosovnice" (no login), program in /opt/kosovnice (a git clone of the newest released version),
+#   2. Linux user "kosovnice" (no login), program in /opt/kosovnice (a git clone of the newest version),
 #      data in /var/lib/kosovnice
 #   3. Python environment /opt/kosovnice/venv with the libraries
 #   4. PostgreSQL: role "kosovnice" and its own database "kosovnice" (signs in through the local socket
@@ -26,7 +27,7 @@ BACKUP="${BACKUP:-/var/backups/kosovnice}"
 DBNAME="${DBNAME:-kosovnice}"
 SVC_USER=kosovnice
 REPO="${REPO:-https://github.com/M0ti0n/KOSOVNICE.git}"
-VERSION="${VERSION:-}"                      # empty = newest released version (tag v*), or e.g. 2.13, or main
+VERSION="${VERSION:-}"                      # empty = newest (main), or e.g. 2.13
 SKIP_SYSTEMD="${SKIP_SYSTEMD:-0}"          # 1 = everything but systemd/ufw (for a test in a container)
 PSQL=(sudo -u postgres psql -v ON_ERROR_STOP=1 -X -q)
 [ -n "${PGPORT:-}" ] && PSQL+=(-p "$PGPORT")
@@ -53,19 +54,33 @@ id -u "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$APP" --shell 
 mkdir -p "$APP" "$DATA" "$BACKUP"
 chown "$SVC_USER:$SVC_USER" "$APP"
 G=(sudo -u "$SVC_USER" git -C "$APP")
+# version → commit: "" / main = newest on main; 2.13 or v2.13 = that tag if there is one, else the main commit
+# "Kosovnice 2.13: …" (every released version is one commit on main with that title)
+resolve_ref() {
+  local r="${1:-main}" h
+  case "$r" in main|origin/main|latest|"") echo origin/main; return ;; esac
+  r="${r#v}"
+  if "${G[@]}" rev-parse -q --verify "refs/tags/v$r^{commit}" >/dev/null; then echo "tags/v$r"; return; fi
+  h="$("${G[@]}" log origin/main --format='%H %s' | awk -v v="$r" '$2 == "Kosovnice" && $3 == v":" && !f {print $1; f=1}' || true)"
+  [ -n "$h" ] && echo "$h"
+  return 0
+}
+versions() { "${G[@]}" log origin/main --format=%s | sed -n 's/^Kosovnice \([0-9][0-9.]*\):.*/\1/p' | sed -n "1,${1:-10}p" | tr '\n' ' ' || true; }
 if [ ! -d "$APP/.git" ]; then
   # also turns an earlier copy (from a zip) into a clone: config.ini, venv and data stay, the program files are replaced
   "${G[@]}" init -q
   "${G[@]}" remote add origin "$REPO"
+  "${G[@]}" config remote.origin.promisor true            # history without old file contents: small and quick
+  "${G[@]}" config remote.origin.partialclonefilter blob:none
 fi
 "${G[@]}" remote set-url origin "$REPO"
 "${G[@]}" fetch -q --tags --force origin main
-REF="$VERSION"
-[ -z "$REF" ] && REF="$("${G[@]}" tag -l 'v*' --sort=-v:refname | head -1)"
-[ -z "$REF" ] && REF=main
-case "$REF" in main|origin/main) TARGET=origin/main ;; v*) TARGET="tags/$REF" ;; *) TARGET="tags/v$REF" ;; esac
-"${G[@]}" checkout -q -f --detach "$TARGET" || die "različice $REF ni v repozitoriju (git tag -l)"
-echo "   program: $REF ($("${G[@]}" log -1 --format='%h %s' | cut -c1-70))"
+TARGET="$(resolve_ref "$VERSION")"
+[ -n "$TARGET" ] || die "različice $VERSION ni v repozitoriju (zadnje: $(versions))"
+"${G[@]}" cat-file -e "$TARGET:deploy/ubuntu/update.sh" 2>/dev/null \
+  || die "različica $VERSION še ne zna teči na tem strežniku (PostgreSQL, posodobitve iz repozitorija) – najstarejša je 2.13.2"
+"${G[@]}" checkout -q -f --detach "$TARGET" || die "različice ${VERSION:-main} ni mogoče prenesti"
+echo "   program: $("${G[@]}" log -1 --format='%h %s' | cut -c1-80)"
 chown -R "$SVC_USER:$SVC_USER" "$APP" "$DATA" "$BACKUP"
 chmod 750 "$DATA" "$BACKUP"
 
