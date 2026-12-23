@@ -60,7 +60,8 @@ const Importer = {
     ["pointerdown", "focusin", "input", "dragenter"].forEach((ev) => panel.addEventListener(ev, keep));
   },
   isPart(name) { return /[\s_-](P|POZ|POS)\.?\s*\d+[A-Za-z]?([\s_-]+\d+\s*(KOS|KOSA|KOSI|KOM|PCS|X)?\.?)?(\s*\(\d+\))?\.(dxf|dwg)$/i.test(name); },
-  bind(root, purpose, onPreview) {
+  /* ctx(): {customer} of the order the import goes into – an order's customer can pick the company profile */
+  bind(root, purpose, onPreview, ctx) {
     const btn = $("[data-dd]", root), panel = $(".ddp", root), drop = $(".drop", root);
     btn.onclick = () => {
       if (!panel.hidden && panel.dataset.hover) { delete panel.dataset.hover; return; }   // opened by hovering: a click keeps it open
@@ -71,7 +72,8 @@ const Importer = {
       panel.hidden = true;
       toast("Berem " + name + " …");
       const nav = App.nav;
-      const prev = await App.api("POST", `/api/import/preview?purpose=${purpose}&filename=${encodeURIComponent(name)}`, blob);
+      const cust = (ctx && ctx().customer) || "";
+      const prev = await App.api("POST", `/api/import/preview?purpose=${purpose}&filename=${encodeURIComponent(name)}&customer=${encodeURIComponent(cust)}`, blob);
       if (nav !== App.nav) { toast(`Uvoz ${name} prekinjen – med branjem si odprl drug zavihek. Uvozi znova.`, true); return; }
       onPreview(prev, Importer.options(root));
     };
@@ -138,11 +140,27 @@ const Importer = {
     return o;
   },
 
-  /* ---------- mapping bar (table imports) */
+  /* ---------- mapping bar (table imports): company profile + columns */
+  REASON: { glava: "po glavi tabele", "podobna glava": "po podobni glavi tabele", kupec: "po kupcu naročila", izbrano: "izbrano" },
   mappingHtml(prev) {
     if (prev.kind !== "table" || !prev.headers || !prev.headers.length) return "";
     const opts = Object.entries(prev.fields || {});
+    const co = prev.company, sel = String(prev.company_sel == null ? "auto" : prev.company_sel), r = co && co.rules;
+    const rules = r ? [r.skip.length ? `preskoči ${r.skip.length}` : "", r.stop.length ? "konec seznama" : "", r.replace.length ? nn(r.replace.length, "besed") : "",
+      r.unit && r.unit !== "mm" ? `mere v ${r.unit}` : ""].filter(Boolean).join(" · ") : "";
     return `<div style="margin-bottom:10px">
+      <div class="impco" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;font-size:12px">
+        <span class="small muted" style="text-transform:uppercase;letter-spacing:.05em">Podjetje</span>
+        <select class="f" data-co style="padding:1px 4px;font-size:12px;max-width:240px" aria-label="Profil podjetja">
+          <option value="auto" ${sel === "auto" ? "selected" : ""}>samodejno${sel === "auto" && co ? ` – ${esc(co.name)}` : ""}</option>
+          ${(prev.companies || []).map((c) => `<option value="${c.id}" ${sel === String(c.id) ? "selected" : ""}>${esc(c.name)}</option>`).join("")}
+          <option value="0" ${sel === "0" ? "selected" : ""}>— brez profila —</option>
+          <option value="new">+ novo podjetje…</option>
+        </select>
+        ${co ? `<span class="muted">${esc(Importer.REASON[co.reason] || "")}${rules ? " · " + esc(rules) : " · brez posebnih pravil"}</span>
+          <a href="#" data-coedit role="button">uredi</a>`
+        : `<span class="muted">${sel === "0" ? "brez pravil podjetja" : "ni prepoznano – izberi podjetje ali dodaj novo"}</span>`}
+      </div>
       <div class="small muted" style="text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Stolpci → polja ${prev.profile_used ? '<span class="badge navy">shranjen profil</span>' : ""}
         ${prev.sheets && prev.sheets.length > 1 ? ` · list <select class="f" data-sheet style="padding:1px 4px;font-size:12px">${prev.sheets.map((s) => `<option ${s === prev.sheet ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : ""}</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px">
@@ -152,20 +170,93 @@ const Importer = {
       </div></div>`;
   },
   bindMapping(box, prev, purpose, rerender) {
-    const remap = async (sheet) => {
+    const remap = async (o = {}) => {
       const mapping = {};
       $$("[data-map]", box).forEach((s) => { if (s.value) mapping[s.dataset.map] = s.value; });
-      const p = await App.api("POST", "/api/import/remap", { token: prev.token, mapping: sheet ? null : mapping, sheet: sheet || prev.sheet, purpose });
+      const p = await App.api("POST", "/api/import/remap", { token: prev.token, purpose, customer: prev.customer || "",
+        company: "company" in o ? o.company : prev.company_sel,
+        mapping: o.sheet || "company" in o ? null : mapping, sheet: o.sheet || prev.sheet });
       rerender(p);
     };
     $$("[data-map]", box).forEach((s) => (s.onchange = () => remap()));
     const sh = $("[data-sheet]", box);
-    if (sh) sh.onchange = () => remap(sh.value);
+    if (sh) sh.onchange = () => remap({ sheet: sh.value });
+    const cs = $("[data-co]", box);
+    if (cs) cs.onchange = async () => {
+      if (cs.value !== "new") return remap({ company: cs.value === "auto" ? "auto" : Number(cs.value) });
+      cs.value = String(prev.company_sel == null ? "auto" : prev.company_sel);
+      await Importer.saveProfile(prev, true);   // the table on screen becomes the new company's first layout
+      const c = await Importer.editCompany(null, { customer: prev.customer || "", signature: prev.signature });
+      if (c) remap({ company: c.id });
+    };
+    const ce = $("[data-coedit]", box);
+    if (ce) ce.onclick = async (e) => {
+      e.preventDefault();
+      const all = await App.api("GET", "/api/import/companies");
+      const c = all.find((x) => x.id === prev.company.id);
+      if (!c) { toast("Tega podjetja ni več.", true); return remap({ company: "auto" }); }
+      const r = await Importer.editCompany(c);
+      if (r === "deleted") return remap({ company: "auto" });
+      if (r) remap({});
+    };
   },
-  saveProfile(prev) {
+  /* confirmed import: remember the table layout (and which company it belongs to) */
+  saveProfile(prev, keepCompany) {
     if (prev.kind === "table" && prev.signature && prev.mapping && Object.keys(prev.mapping).length) {
-      App.api("POST", "/api/import/profile", { signature: prev.signature, mapping: prev.mapping }, { quiet: true }).catch(() => {});
+      const body = { signature: prev.signature, mapping: prev.mapping, headers: prev.headers };
+      if (!keepCompany && prev.company) body.company_id = prev.company.id;       // learnt: this layout is theirs
+      else if (!keepCompany && String(prev.company_sel) === "0") body.company_id = null;   // chosen: no company
+      return App.api("POST", "/api/import/profile", body, { quiet: true }).catch(() => {});
     }
+  },
+  /* company profile editor (import panel and Nastavitve → Uvoz). -> saved company, "deleted" or null */
+  editCompany(c, o = {}) {
+    const r = (c && c.rules) || { skip: [], stop: [], replace: [], unit: "mm" };
+    return new Promise((resolve) => {
+      let done = false;
+      modal(`<h2>${c ? "Profil podjetja" : "Novo podjetje"}</h2>
+        <p class="small muted" style="margin-top:0">Kako Kosovnice bere tabele tega podjetja. Oblike tabel (stolpci) se dodajo same, ko uvoz s tem podjetjem potrdiš.</p>
+        <label class="fl lc">Ime podjetja<input class="f" id="co_name" maxlength="80" value="${esc(c ? c.name : "")}"></label>
+        <label class="fl lc">Kupec v naročilih <span class="muted">– neobvezno; uvoz v naročilo s tem kupcem izbere to podjetje; več imen loči s podpičjem</span>
+          <input class="f" id="co_cust" maxlength="400" value="${esc(c ? c.customer : o.customer || "")}"></label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <label class="fl lc" style="flex:1 1 200px">Preskoči vrstice, ki vsebujejo <span class="muted">– ena beseda v vrsti</span>
+            <textarea class="f" id="co_skip" rows="3" placeholder="npr.&#10;Skupaj&#10;Normalije">${esc(r.skip.join("\n"))}</textarea></label>
+          <label class="fl lc" style="flex:1 1 200px">Seznam se konča pri vrstici z <span class="muted">– ta in vse pod njo se preskočijo</span>
+            <textarea class="f" id="co_stop" rows="3" placeholder="npr.&#10;Kaufteile">${esc(r.stop.join("\n"))}</textarea></label>
+        </div>
+        <label class="fl lc">Njihove besede za materiale <span class="muted">– »njihovo = naše«, ena v vrsti; velja za naziv in material pri uvozu kosovnice</span>
+          <textarea class="f mono" id="co_rep" rows="4" placeholder="npr.&#10;Flachstahl = lama&#10;Bl. = PL&#10;Vierkantrohr = CEV K">${esc(r.replace.map(([a, b]) => `${a} = ${b}`).join("\n"))}</textarea></label>
+        <div class="fl lc">Dolžine in širine v tabeli so v
+          <div class="seg" id="co_unit" style="margin-top:4px">${[["mm", "mm"], ["cm", "cm"], ["m", "m"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.unit || "mm") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+        <div class="mactions">${c ? '<button class="btn danger" id="co_del" style="margin-right:auto">Izbriši podjetje</button>' : ""}
+          <button class="btn" data-close>Prekliči</button><button class="btn primary" id="co_ok">Shrani</button></div>`,
+      (box, close) => {
+        let unit = r.unit || "mm";
+        $$("#co_unit button", box).forEach((b) => (b.onclick = () => { unit = b.dataset.v; $$("#co_unit button", box).forEach((x) => x.classList.toggle("on", x === b)); }));
+        const lines = (id) => $(id, box).value.split("\n").map((x) => x.trim()).filter(Boolean);
+        $("#co_ok", box).onclick = async () => {
+          const bad = lines("#co_rep").filter((x) => !x.includes("="));
+          if (bad.length) { toast(`Vrstica »${bad[0]}« nima znaka = (njihovo = naše).`, true); return; }
+          try {
+            const saved = await App.api("POST", "/api/import/companies", { id: c ? c.id : null, name: $("#co_name", box).value, customer: $("#co_cust", box).value,
+              layout_signature: o.signature || "",
+              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, replace: lines("#co_rep").map((x) => [x.slice(0, x.indexOf("=")).trim(), x.slice(x.indexOf("=") + 1).trim()]) } });
+            done = true; close(); toast(`Podjetje ${saved.name} shranjeno.`); resolve(saved);
+          } catch (e) { /* message shown by App.api */ }
+        };
+        if ($("#co_del", box)) $("#co_del", box).onclick = async () => {
+          done = true; close();
+          if (!(await ask(`Oblike tabel tega podjetja ostanejo shranjene, le brez podjetja.`, { title: `Izbrišem podjetje ${c.name}?`, ok: "Izbriši", danger: true }))) { resolve(null); return; }
+          await App.api("POST", "/api/import/companies/delete", { id: c.id });
+          toast(`Podjetje ${c.name} izbrisano.`);
+          resolve("deleted");
+        };
+      });
+      const m = $("#modal");
+      const obs = new MutationObserver(() => { if (m.hidden) { obs.disconnect(); if (!done) setTimeout(() => { if (!done) resolve(null); }, 0); } });
+      obs.observe(m, { attributes: true, attributeFilter: ["hidden"] });
+    });
   },
   dims(l) {
     if (l.d_out) return `Ø${fmtIn(l.d_out)}/${fmtIn(l.d_in || 0)}`;

@@ -241,7 +241,8 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
   Pokvarjena ali prazna datoteka ne izbriše zaloge – ostane zadnja dobra, z opozorilom. Če je datoteka starejša od
   nastavljene meje, je v glavi stolpca oznaka **stara**. **Odštej potrebe drugih potrjenih naročil** (potrjenih v zadnjih
   N dneh) stolpec preimenuje v **Prosto**: zaloga minus bruto potrebe drugih potrjenih naročil (namig jih našteje).
-* **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), profili uvoza, varnostna kopija.
+* **Uvoz – profili podjetij**: podjetja (ime, kupci v naročilih, pravila branja) in shranjene oblike tabel; glej poglavje 4.
+* **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), varnostna kopija.
 
 ### Premikanje po kosovnici s tipkovnico (kot v Excelu)
 
@@ -260,7 +261,14 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    že uporabili. Če datoteko povlečete na gumb, se meni odpre takoj in datoteko spustite v polje.
 2. Datoteka ima lahko največ 5.000 vrstic s podatki (kosovnica ali seznam naročila jih ima nekaj sto); večja se
    zavrne takoj s sporočilom. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
-   določite sami. Nastavitev se zapomni za naslednjo risbo z enako glavo.
+   določite sami. Ko uvoz potrdite, se oblika tabele zapomni – tudi če podjetje naslednjič doda ali premakne stolpec.
+   Stolpec z debelino (»Debelina«, »Dicke«, »Thickness«) se doda k nazivu: `Blech` + `5` → `Blech 5`.
+   **Profili podjetij:** nad stolpci je izbira **Podjetje**. Podjetje se izbere samo – po glavi tabele ali po kupcu naročila
+   (pri uvozu v artikel po kupcu naročila, v katerem je risba) – lahko pa ga izberete sami, »— brez profila —« ali
+   »+ novo podjetje…«. Podjetje ima svoja pravila: katere vrstice preskoči (npr. `Summe`), pri kateri vrstici se seznam
+   konča (npr. `Kaufteile` – nakupni deli pod njo se ne uvozijo), njihove besede za materiale (`Flachstahl = lama`,
+   `Bl. = PL`; samo pri uvozu kosovnice) in enoto mer (mm, cm, m). Uredite jih s »uredi« ob izbiri ali v
+   **Nastavitve → Uvoz – profili podjetij**, kjer so tudi vse shranjene oblike tabel (premik k drugemu podjetju, brisanje).
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.
    * **Oblike** prevedejo naziv: `pločevina 8` → `PL 8`, `jeklo okroglo 40` → `D 40`, `lama 50x8` → `_50x8`, `RHS 80x40x4` → `CEV P 80x40x4`.

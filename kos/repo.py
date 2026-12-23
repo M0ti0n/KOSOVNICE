@@ -992,7 +992,7 @@ class Repo:
                                    "artikel_no": ch["artikel_no"], "net": rep["net"], "gross": rep["gross"]}
         a["used_in_art"] = self.db.q("""SELECT DISTINCT p.id, p.drawing_no, p.drawing_name, l.qty FROM art_lines l
                                         JOIN artikli p ON p.id=l.artikel_id WHERE l.child_id=?""", (aid,))
-        a["used_in_nar"] = self.db.q("""SELECT DISTINCT n.id, n.number, n.name, n.status, l.qty FROM nar_lines l
+        a["used_in_nar"] = self.db.q("""SELECT DISTINCT n.id, n.number, n.name, n.customer, n.status, l.qty FROM nar_lines l
                                         JOIN narocila n ON n.id=l.narocilo_id WHERE l.artikel_id=?""", (aid,))
         a["attachments"] = self.db.q("SELECT id, filename, uploaded, who FROM attachments WHERE artikel_id=? ORDER BY id DESC", (aid,))
         a["history"] = self.history("artikel", aid)

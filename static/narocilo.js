@@ -222,7 +222,8 @@ const Nar = {
       Nar.selChanged();
     };
     if ($("#nl_add")) $("#nl_add").onclick = () => { Nar.ensureTail(); Nar.drawRows([Nar.lines.length - 1, "drawing_no"]); };   // the empty bottom row
-    if ($("#n_imp")) Importer.bind($("#n_imp"), "narocilo", (prev, opts) => { Nar.imp = prev; Nar.impOpts = opts; Nar.tab = "uvoz"; Nar.render(); });
+    if ($("#n_imp")) Importer.bind($("#n_imp"), "narocilo", (prev, opts) => { Nar.imp = prev; Nar.impOpts = opts; Nar.tab = "uvoz"; Nar.render(); },
+      () => ({ customer: Nar.n.customer || "" }));
     $$(".rtabs button").forEach((b) => (b.onclick = () => { if (b.disabled) return; Nar.tab = b.dataset.tab; $$(".rtabs button").forEach((x) => x.classList.toggle("on", x === b)); Nar.right(); }));
     Nar.drawRows();
     Nar.right();

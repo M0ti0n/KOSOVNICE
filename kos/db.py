@@ -87,7 +87,11 @@ TABLES = {
         ("id", "ID"), ("artikel_id", "I"), ("filename", "S"), ("mime", "S"), ("data", "B"),
         ("uploaded", "S"), ("who", "S"),
     ],
-    "import_profiles": [("id", "ID"), ("signature", "T"), ("mapping", "T"), ("updated", "S")],
+    # one table layout (header row) and its columns; company_id: the company (import_companies) it belongs to
+    "import_profiles": [("id", "ID"), ("signature", "T"), ("mapping", "T"), ("updated", "S"),
+                        ("headers", "T"), ("company_id", "I")],
+    # COMPANY PROFILES for imports: who sends the tables, which order customers they are, and their reading rules
+    "import_companies": [("id", "ID"), ("name", "S"), ("customer", "S"), ("rules", "T"), ("updated", "S"), ("who", "S")],
 }
 
 INDEXES = [

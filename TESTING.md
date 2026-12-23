@@ -136,6 +136,7 @@ py tools/test/sort_test.py
 py tools/test/due_test.py
 py tools/test/audit_test.py
 py tools/test/merge_test.py
+py tools/test/company_test.py
 ```
 
 `test_screens/` (screenshots of `ui_test.py --shots` and `rows_test.py`) is a local output folder – not in git.
@@ -187,6 +188,10 @@ py tools/test/merge_test.py
 * `merge_test.py` – `tools/merge_db.py`: a PC's BOMs and orders into a server database in use – only what is
   missing, the server's own artikli/orders untouched, sub-assemblies, hand-made materials, attachments, confirmed
   orders with frozen kosovnice, artikel-number clashes, `--dry-run`, `--orders`, a second run adds nothing.
+* `company_test.py` – company profiles for imports: a layout learnt from a confirmed import, a header with moved and
+  added columns, rules (skip, end of list, their words for materials, cm/m), the company by the order's customer,
+  chosen by hand or none, order lists (words not applied), a thickness column, layouts from before 2.14; screens:
+  the company picker, a new company from the import panel, Nastavitve → Uvoz.
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

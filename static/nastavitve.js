@@ -8,6 +8,7 @@ const NS_SECTIONS = [
   ["izracun", "Izračun", "skupno"],
   ["pravila", "Posebna pravila", "skupno"],
   ["zaloga", "Zaloga SAOP", "skupno · branje datoteke"],
+  ["uvoz", "Uvoz – profili podjetij", "skupno · oblike tabel"],
   ["sistem", "Sistem", "skupno"],
 ];
 
@@ -30,13 +31,13 @@ function nsRender() {
     </nav>
     <section class="ns-body">
       ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${Auth.required ? (Auth.isAdmin() ? "" : " Spremeni jih lahko samo skrbnik.") : App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
-      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, sistem: nsSistem })[sec]()}</div>
-      ${shared && sec !== "sistem" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
+      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, uvoz: nsUvoz, sistem: nsSistem })[sec]()}</div>
+      ${shared && sec !== "sistem" && sec !== "uvoz" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
     </section>
   </div>`;
   $$(".ns-nav a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); NS.sec = a.dataset.sec; lsSet("kos_ns_sec", NS.sec); nsRender(); }));
   if ($("#ns_save")) $("#ns_save").onclick = nsSave;
-  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, sistem: bindSistem })[sec]();
+  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, uvoz: bindUvoz, sistem: bindSistem })[sec]();
 }
 function nsTouch() { NS.dirty = true; const b = $("#ns_save"); if (b) b.classList.add("primary"); }
 async function nsSave() {
@@ -458,6 +459,48 @@ function bindZaloga() {
   ZS.timer = setInterval(() => { if (NS.sec === "zaloga" && $("#zs_status")) zsLoad(); else clearInterval(ZS.timer); }, 15000);
 }
 
+// ================================================================ Uvoz – profili podjetij
+function nsUvoz() {
+  return `<h2>Uvoz – profili podjetij</h2>
+    <p class="small muted" style="margin-top:0">Podjetja, ki pošiljajo kosovnice ali sezname: kako jih Kosovnice prepozna in prebere.
+      Pri uvozu se podjetje izbere samo – po glavi tabele (tudi če se je malo spremenila) ali po kupcu naročila – ali ga izbereš sam nad stolpci.
+      Spremembe se shranijo takoj in veljajo za vse.</p>
+    <div style="margin:10px 0"><button class="btn sm primary" id="u_new">+ Novo podjetje</button></div>
+    <div id="u_co" class="muted small">Nalagam…</div>
+    <h3>Shranjene oblike tabel</h3>
+    <p class="small muted">Nastanejo same, ko pri uvozu potrdiš stolpce. Če uvoz bere napačne stolpce, obliko izbriši – ali pri uvozu popravi stolpce in potrdi.</p>
+    <div id="u_lay" class="muted small">Nalagam…</div>`;
+}
+async function bindUvoz() {
+  const [cos, lays] = await Promise.all([App.api("GET", "/api/import/companies"), App.api("GET", "/api/import/profiles")]);
+  if (!$("#u_co")) return;
+  const F = { pos: "Poz.", naziv: "Naziv", mat: "Material", qty: "Kos", length: "Dolžina", width: "Širina", dims: "Mere", corr: "Korekcija",
+    drawing_no: "Št. risbe", artikel_no: "Artikel", note: "Opomba", mass: "Masa", thick: "Debelina" };
+  const sum = (r) => [r.skip.length ? `preskoči: ${r.skip.join(", ")}` : "", r.stop.length ? `konec pri: ${r.stop.join(", ")}` : "",
+    r.replace.length ? `${nn(r.replace.length, "besed")} za materiale` : "", r.unit !== "mm" ? `mere v ${r.unit}` : ""].filter(Boolean).join(" · ");
+  $("#u_co").innerHTML = cos.length ? `<table class="t"><tr><th>Podjetje</th><th>Kupec v naročilih</th><th>Pravila</th><th class="num">Oblik tabel</th><th></th></tr>
+    ${cos.map((c, i) => `<tr><td><b>${esc(c.name)}</b></td><td class="small">${esc(c.customer || "—")}</td><td class="small">${esc(sum(c.rules) || "—")}</td>
+      <td class="num">${c.layouts}</td><td><button class="btn sm" data-cedit="${i}">Uredi</button></td></tr>`).join("")}</table>`
+    : `<p>Še ni nobenega podjetja. Dodaj ga tu ali pri uvozu (nad stolpci: Podjetje → + novo podjetje).</p>`;
+  $("#u_lay").innerHTML = lays.length ? `<table class="t"><tr><th>Glava tabele</th><th>Stolpci</th><th>Podjetje</th><th>Zadnjič</th><th></th></tr>
+    ${lays.map((p, i) => `<tr><td class="mono small" style="max-width:340px;white-space:normal">${esc(p.headers.filter(Boolean).join(" · ").slice(0, 120))}</td>
+      <td class="small">${Object.entries(p.mapping).map(([k, v]) => `${esc(String(p.headers[k] || Number(k) + 1).slice(0, 14))}→${esc(F[v] || v)}`).join(", ")}</td>
+      <td><select class="f" data-lco="${i}" style="font-size:12px;padding:2px 4px;max-width:180px"><option value="">—</option>
+        ${cos.map((c) => `<option value="${c.id}" ${p.company_id === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></td>
+      <td class="small muted">${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td>
+      <td><button class="rowx" data-pdel="${i}" title="izbriši obliko tabele" aria-label="izbriši obliko tabele">✕</button></td></tr>`).join("")}</table>` : "Ni shranjenih oblik tabel.";
+  $("#u_new").onclick = async () => { if (await Importer.editCompany(null)) bindUvoz(); };
+  $$("[data-cedit]").forEach((b) => (b.onclick = async () => { if (await Importer.editCompany(cos[Number(b.dataset.cedit)])) bindUvoz(); }));
+  $$("[data-lco]").forEach((s) => (s.onchange = async () => {
+    await App.api("POST", "/api/import/profiles/assign", { id: lays[Number(s.dataset.lco)].id, company_id: s.value ? Number(s.value) : null });
+    toast("Shranjeno."); bindUvoz();
+  }));
+  $$("[data-pdel]").forEach((b) => (b.onclick = async () => {
+    await App.api("POST", "/api/import/profiles/delete", { id: lays[Number(b.dataset.pdel)].id });
+    bindUvoz();
+  }));
+}
+
 // ================================================================ Sistem
 function nsSistem() {
   return `<h2>Sistem</h2>
@@ -468,10 +511,7 @@ function nsSistem() {
         ${App.company.has_password ? '<button class="btn sm" id="s_pw_rm">Odstrani geslo</button>' : ""}`,
       "neobvezno – ščiti skupne nastavitve in Prepoznavanje (oblike, pripone). Pozabljeno geslo: na strežniku v mapi aplikacije zaženi ponastavi_geslo.bat (podatki ostanejo)")}
     ${row("Baza", `${dbName(App.meta.dialect)} · ${App.meta.materials} materialov
-        ${(App.meta.dialect || "sqlite") === "sqlite" && Auth.isAdmin() ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}
-    <h3>Shranjeni profili stolpcev pri uvozu</h3>
-    <p class="small muted">Nastanejo sami, ko pri uvozu potrdiš stolpce. Če se je oblika tabele spremenila in uvoz bere napačne stolpce, profil izbriši.</p>
-    <div id="s_prof" class="muted small">Nalagam…</div>`;
+        ${(App.meta.dialect || "sqlite") === "sqlite" && Auth.isAdmin() ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}`;
 }
 async function bindSistem() {
   $("#s_floor_ok").onclick = async () => { await App.api("PUT", "/api/settings", { ident_floor: $("#s_floor").value }); await App.refreshMeta(); toast("Shranjeno."); };
@@ -489,16 +529,4 @@ async function bindSistem() {
     toast("Geslo odstranjeno.");
     nsRender();
   };
-  const prof = await App.api("GET", "/api/import/profiles");
-  const fl = App.meta ? null : null;
-  $("#s_prof").innerHTML = prof.length ? `<table class="t"><tr><th>Glava tabele</th><th>Stolpci</th><th>Zadnjič</th><th></th></tr>
-    ${prof.map((p, i) => `<tr><td class="mono small">${esc(p.signature.slice(0, 60))}</td>
-      <td class="small">${Object.entries(p.mapping).map(([k, v]) => `${Number(k) + 1}→${esc(v)}`).join(", ")}</td>
-      <td class="small muted">${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td>
-      <td><button class="rowx" data-pdel="${i}" title="izbriši profil">✕</button></td></tr>`).join("")}</table>` : "Ni shranjenih profilov.";
-  $$("[data-pdel]").forEach((b) => (b.onclick = async () => {
-    await App.api("POST", "/api/import/profiles/delete", { signature: prof[Number(b.dataset.pdel)].signature });
-    bindSistem();
-  }));
-  void fl;
 }

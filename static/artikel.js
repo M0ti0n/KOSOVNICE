@@ -285,7 +285,11 @@ function renderArtikel() {
     $$("#grid [data-chk]").forEach((c) => (c.checked = ED.sel.has(ED.lines[Number(c.dataset.chk)])));
     selChanged();
   };
-  Importer.bind($("#a_imp"), "artikel", (prev, opts) => { ED.imp = prev; ED.impOpts = opts; ED.tab = "uvoz"; renderArtikel(); });
+  Importer.bind($("#a_imp"), "artikel", (prev, opts) => { ED.imp = prev; ED.impOpts = opts; ED.tab = "uvoz"; renderArtikel(); }, () => {
+    // the customer of the order(s) this drawing is in – when it is one customer, its company profile is used
+    const cs = [...new Set((ED.a.used_in_nar || []).map((n) => String(n.customer || "").trim()).filter(Boolean))];
+    return { customer: cs.length === 1 ? cs[0] : "" };
+  });
   $$(".rtabs button").forEach((b) => (b.onclick = () => { if (b.disabled) return; ED.tab = b.dataset.tab; renderRight(); $$(".rtabs button").forEach((x) => x.classList.toggle("on", x === b)); }));
   drawRows();
   renderRight();

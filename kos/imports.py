@@ -3,7 +3,7 @@ into proposals for review.
 
 Every source ends up as a plain table (list of rows of cell texts). Then:
   1. find the header row by keywords (SLO / DE / EN),
-  2. map columns to fields (a saved profile per header layout wins),
+  2. map columns to fields (a saved layout wins – also one that changed a little; a company profile adds rules),
   3. parse dimensions, match material names with the recognition table.
 """
 import csv
@@ -37,10 +37,12 @@ FIELDS = {
     "artikel_no": ["ARTIKEL", "ŠIFRA", "SIFRA", "SAOP", "ŠIFRAARTIKLA", "ARTIKELNR"],
     "note": ["OPOMBA", "BEMERKUNG", "REMARK", "REMARKS", "NOTE", "NOTES"],
     "mass": ["MASA", "GEWICHT", "WEIGHT", "KG"],
+    "thick": ["DEBELINA", "DEB", "DICKE", "BLECHDICKE", "STÄRKE", "STARKE", "THICKNESS", "THK"],
 }
 FIELD_LABELS = {"pos": "Poz.", "naziv": "Naziv", "mat": "Material", "qty": "Kos", "length": "Dolžina",
                 "width": "Širina", "dims": "Mere", "corr": "Korekcija", "drawing_no": "Št. risbe",
-                "artikel_no": "Artikel (SAOP)", "note": "Opomba", "mass": "Masa (prezri)", "": "— prezri —"}
+                "artikel_no": "Artikel (SAOP)", "note": "Opomba", "mass": "Masa (prezri)",
+                "thick": "Debelina (k nazivu)", "": "— prezri —"}
 
 UPLOADS = {}  # token -> (filename, bytes); kept in memory between preview and apply
 _UPLOADS_LOCK = __import__("threading").Lock()
@@ -801,15 +803,69 @@ def parse_dims(text):
     return {}
 
 
-def table_to_lines(rows, header_i, mapping):
+def _row_has(r, words):
+    """Does any cell of the row contain one of the words (case, spaces and dots ignored)?"""
+    if not words:
+        return False
+    t = hnorm(" ".join(c if isinstance(c, str) else cell(c) for c in r))
+    return any(w and w in t for w in words)
+
+
+def _replacer(pairs):
+    """Company words -> ours ('Flachstahl = lama'): whole words, case ignored. -> function(text) or None"""
+    subs = []
+    for a, b in pairs or []:
+        a = str(a or "").strip()
+        if not a:
+            continue
+        rx = re.escape(a)
+        if re.match(r"\w", a):
+            rx = r"(?<!\w)" + rx
+        if re.search(r"\w$", a):
+            rx += r"(?!\w)"
+        subs.append((re.compile(rx, re.I), str(b or "").strip()))
+    if not subs:
+        return None
+
+    def run(text):
+        t = str(text or "")
+        for rx, b in subs:
+            t = rx.sub(lambda _m: b, t)
+        return re.sub(r"\s+", " ", t).strip()
+    return run
+
+
+UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
+
+
+def table_to_lines(rows, header_i, mapping, rules=None, purpose="artikel"):
+    rules = rules or {}
+    skip = [hnorm(w) for w in rules.get("skip") or [] if hnorm(w)]
+    stop = [hnorm(w) for w in rules.get("stop") or [] if hnorm(w)]
+    words = _replacer(rules.get("replace")) if purpose == "artikel" else None
+    unit = UNITS.get(rules.get("unit") or "mm", 1.0)
     out = []
     for r in rows[header_i + 1:]:
+        if _row_has(r, stop):
+            break
+        if _row_has(r, skip):
+            continue
         d = {}
         for k, f in mapping.items():
             if f and k < len(r):
                 d[f] = r[k] if isinstance(r[k], str) else cell(r[k])   # readers give text; numbers from elsewhere too
         if not any(str(v).strip() for v in d.values()):
             continue
+        th = str(d.get("thick") or "").strip()
+        if th and purpose == "artikel" and d.get("naziv"):
+            # thickness in its own column: 'Blech' + '5' -> 'Blech 5' (not when the name already has that number)
+            tn = th.replace(",", ".")
+            if not re.search(r"(?<![\d.,])" + re.escape(tn).replace(r"\.", "[.,]") + r"(?![\d.,])", str(d["naziv"])):
+                d["naziv"] = f"{d['naziv']} {th}"
+        if words:
+            for f in ("naziv", "mat"):
+                if d.get(f):
+                    d[f] = words(d[f])
         if not (d.get("naziv") or d.get("drawing_no") or d.get("artikel_no")):
             continue
         qraw = str(d.get("qty") if d.get("qty") is not None else "").strip()
@@ -837,6 +893,10 @@ def table_to_lines(rows, header_i, mapping):
         for k, v in dims.items():
             if line.get(k) is None:
                 line[k] = v
+        if unit != 1.0:
+            for k in ("length", "width", "d_out", "d_in"):
+                if line.get(k) is not None:
+                    line[k] = round(line[k] * unit, 6)
         out.append(line)
     return out
 
@@ -893,22 +953,167 @@ def store_upload(filename, data):
     return tok
 
 
-def load_profile(db, sig):
-    r = db.one("SELECT mapping FROM import_profiles WHERE signature=?", (sig,))
-    return {int(k): v for k, v in json.loads(r["mapping"]).items()} if r else None
+# ---------------------------------------------------------------- company profiles and table layouts
+# A LAYOUT (import_profiles) is one header row with its columns, saved when an import is confirmed. A COMPANY
+# (import_companies) groups the layouts of one sender with its customer names (an order for that customer picks
+# it) and its reading rules: rows to skip, where the list ends, their words for materials, the length unit.
+KEY_FIELDS = ("naziv", "drawing_no", "artikel_no")
+FIT_AUTO = 0.8       # share of a layout's named columns found in a header row to use it on its own
+FIT_CHOSEN = 0.5     # … when the company is known (chosen by hand or by the order's customer)
 
 
-def save_profile(db, sig, mapping):
+def clean_rules(r):
+    r = r if isinstance(r, dict) else {}
+
+    def words(v):
+        v = v.splitlines() if isinstance(v, str) else (v or [])
+        out = []
+        for w in v:
+            w = re.sub(r"\s+", " ", str(w or "")).strip()[:60]
+            if w and w not in out:
+                out.append(w)
+        return out[:50]
+    rep = []
+    for x in (r.get("replace") or [])[:200]:
+        if isinstance(x, str):
+            x = x.split("=", 1) if "=" in x else None
+        if x and len(x) >= 2 and str(x[0]).strip():
+            rep.append([str(x[0]).strip()[:60], str(x[1]).strip()[:80]])
+    unit = r.get("unit") if r.get("unit") in UNITS else "mm"
+    return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit}
+
+
+def load_companies(db):
+    out = {}
+    for r in db.q("SELECT id, name, customer, rules, updated, who FROM import_companies"):
+        try:
+            rules = clean_rules(json.loads(r["rules"] or "{}"))
+        except ValueError:
+            rules = clean_rules({})
+        out[r["id"]] = {"id": r["id"], "name": r["name"] or "", "customer": r["customer"] or "", "rules": rules,
+                        "updated": r["updated"], "who": r["who"] or ""}
+    return out
+
+
+def load_layouts(db):
+    out = []
+    for r in db.q("SELECT id, signature, mapping, headers, company_id, updated FROM import_profiles"):
+        try:
+            mapping = {int(k): v for k, v in json.loads(r["mapping"] or "{}").items() if v}
+            headers = json.loads(r["headers"]) if r["headers"] else None
+        except ValueError:
+            continue
+        if not isinstance(headers, list):   # saved before 2.14: only the signature (the header cells joined)
+            headers = (r["signature"] or "").split("|")
+        out.append({"id": r["id"], "signature": r["signature"] or "", "mapping": mapping,
+                    "headers": [hnorm(h) for h in headers], "company_id": r["company_id"] or None, "updated": r["updated"]})
+    return out
+
+
+def customer_company(companies, customer):
+    """The company whose customer names match the order's customer ('Strojna d.o.o.' ~ 'STROJNA')."""
+    k = re.sub(r"[^0-9A-ZČŠŽĆĐ]", "", str(customer or "").upper())
+    if len(k) < 3:
+        return None
+    best = None
+    for c in companies.values():
+        for n in re.split(r"[;\n]", c["customer"] or ""):
+            nk = re.sub(r"[^0-9A-ZČŠŽĆĐ]", "", n.upper())
+            if len(nk) >= 3 and (nk in k or k in nk) and (best is None or len(nk) > best[0]):
+                best = (len(nk), c)
+    return best[1] if best else None
+
+
+def layout_fit(layout, row_norm, sig):
+    """How well a saved layout fits a header row: 1.01 the same header, else the share of its named columns found
+    (by header text, wherever they are now). -> (score, mapping for this row) or (0, None)"""
+    if layout["signature"] and sig == layout["signature"]:
+        return 1.01, dict(layout["mapping"])
+    lh, m, used = layout["headers"], {}, set()
+    named = [(i, f) for i, f in layout["mapping"].items() if i < len(lh) and lh[i]]
+    if not named:
+        return 0, None
+    for i, f in named:
+        cands = [j for j, x in enumerate(row_norm) if x == lh[i] and j not in used]
+        if cands:
+            j = min(cands, key=lambda j: abs(j - i))
+            m[j] = f
+            used.add(j)
+    found = len(m)
+    for i, f in layout["mapping"].items():   # a column without a header keeps its place if it is empty here too
+        if (i >= len(lh) or not lh[i]) and i < len(row_norm) and not row_norm[i] and i not in used:
+            m[i] = f
+    if found < min(2, len(named)) or not any(f in KEY_FIELDS for f in m.values()):
+        return 0, None
+    return found / len(named), m
+
+
+def plan_sheet(rows, layouts, companies, company=None, customer=""):
+    """Header row, columns and company for one sheet.
+    company: None = automatic (layout by header, else the order's customer), 0 = none, id = that company."""
+    hi, kmap = detect_header(rows)
+    kscore = _header_score(rows[hi])[0] if hi is not None else 0
+    plan = {"header_i": hi if hi is not None else 0, "mapping": kmap, "layout": None, "fit": 0, "company": None,
+            "reason": "", "kscore": kscore}
+    if company == 0:
+        return plan
+    cust = customer_company(companies, customer) if company is None else None
+    want = company if company is not None else (cust["id"] if cust else None)
+    norm = [[hnorm(c if isinstance(c, str) else cell(c)) for c in r] for r in rows[:40]]
+    best = None
+    for L in layouts:
+        if company is not None and L["company_id"] != company:
+            continue
+        for i, rn in enumerate(norm):
+            sc, m = layout_fit(L, rn, "|".join(rn))
+            if not m:
+                continue
+            rank = sc + (0.15 if want and L["company_id"] == want else 0)
+            if best is None or rank > best[0]:
+                best = (rank, sc, L, i, m)
+    if best:
+        _, sc, L, i, m = best
+        mine = want is not None and L["company_id"] == want
+        if sc >= FIT_AUTO or (mine and sc >= FIT_CHOSEN):
+            if sc <= 1:   # not the same header: columns the layout never had get their field from the header word
+                kf = _header_score(rows[i])[1]
+                for j, f in enumerate(kf):
+                    if f and j not in m and norm[i][j] not in L["headers"] and f not in m.values():
+                        m[j] = f
+            plan.update(header_i=i, mapping=m, layout=L, fit=sc)
+            co = companies.get(L["company_id"]) if L["company_id"] else None
+            if company is not None:
+                plan["reason"] = "izbrano"
+            elif co and cust and co["id"] == cust["id"] and sc < FIT_AUTO:
+                plan["reason"] = "kupec"
+            else:
+                plan["reason"] = "glava" if sc > 1 else "podobna glava"
+            plan["company"] = co if company is None else companies.get(company)
+            return plan
+    if want is not None and companies.get(want):
+        plan["company"] = companies[want]
+        plan["reason"] = "izbrano" if company is not None else "kupec"
+    return plan
+
+
+def save_profile(db, sig, mapping, headers=None, company_id=False):
+    """Remember a confirmed layout; company_id False = leave its company as it is."""
     js = json.dumps({str(k): v for k, v in mapping.items()})
+    data = {"mapping": js, "updated": now()}
+    if headers is not None:
+        data["headers"] = json.dumps([cell(h) if not isinstance(h, str) else h for h in headers])
+    if company_id is not False:
+        data["company_id"] = company_id or None
     r = db.one("SELECT id FROM import_profiles WHERE signature=?", (sig,))
     if r:
-        db.update("import_profiles", r["id"], {"mapping": js, "updated": now()})
+        db.update("import_profiles", r["id"], data)
     else:
-        db.insert("import_profiles", {"signature": sig, "mapping": js, "updated": now()})
+        db.insert("import_profiles", dict(data, signature=sig))
     db.commit()
 
 
-def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None, purpose="artikel"):
+def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None, purpose="artikel",
+            company=None, customer=""):
     """-> dict for the review panel."""
     sheets = read_sheets(filename, data)
     title = {}
@@ -934,25 +1139,26 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             d["exists_empty"] = bool(ex) and bool(repo.empty_artikel_for(d["drawing_no"]))
         return {"kind": "legacy_order", "machine_name": parsed["machine_name"], "drawings": parsed["drawings"],
                 "machine_lines": propose(parsed["machine_lines"], matcher, repo.groups), "warnings": parsed["warnings"]}
-    sh = sheets[0]
+    layouts, companies = load_layouts(db), load_companies(db)
+    plans = {}
     if sheet:
-        sh = next((s for s in sheets if s[0] == sheet), sh)
-    else:  # sheet with the best header
-        sh = max(sheets, key=lambda s: max((_header_score(r)[0] for r in s[1][:40]), default=0))
+        sh = next((s for s in sheets if s[0] == sheet), sheets[0])
+    else:  # the sheet a saved layout fits, else the one with the best header
+        def rank(s):
+            plans[id(s)] = pl = plan_sheet(s[1], layouts, companies, company, customer)
+            return (pl["fit"], pl["kscore"])
+        sh = max(sheets, key=rank)
+    plan = plans.get(id(sh)) or plan_sheet(sh[1], layouts, companies, company, customer)
     rows = sh[1]
     if len(sh) > 2:
         title = sh[2] or {}
-    header_i, mapping = detect_header(rows)
-    if header_i is None:
-        header_i, mapping = 0, {}
+    header_i, mapping = plan["header_i"], plan["mapping"]
     headers = rows[header_i] if rows else []
     sig = signature(headers)
-    prof = load_profile(db, sig) if headers else None
+    co = plan["company"]
     if mapping_override is not None:
         mapping = {int(k): v for k, v in mapping_override.items() if v}
-    elif prof:
-        mapping = prof
-    lines = table_to_lines(rows, header_i, mapping) if mapping else []
+    lines = table_to_lines(rows, header_i, mapping, co["rules"] if co else None, purpose) if mapping else []
     if purpose == "artikel":
         lines = propose([l for l in lines if l["naziv_raw"]], matcher, repo.groups)
     else:
@@ -976,7 +1182,12 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             l["warn"] = [w.replace("številka: ", "", 1) for w in l.pop("qwarn", []) if w.startswith(("količina", "številka: "))]
             l.pop("cells", None)
     return {"kind": "table", "sheet": sh[0], "sheets": [s[0] for s in sheets], "headers": headers,
-            "mapping": {str(k): v for k, v in mapping.items()}, "profile_used": bool(prof) and mapping_override is None,
+            "mapping": {str(k): v for k, v in mapping.items()},
+            "profile_used": bool(plan["layout"]) and mapping_override is None,
+            "company": {"id": co["id"], "name": co["name"], "reason": plan["reason"], "rules": co["rules"]} if co else None,
+            "company_sel": "auto" if company is None else company, "customer": customer or "",
+            "companies": sorted(({"id": c["id"], "name": c["name"], "customer": c["customer"]} for c in companies.values()),
+                                key=lambda c: c["name"].upper()),
             "signature": sig, "lines": lines, "warnings": [] if mapping else
             ["Glave tabele nisem prepoznal – določi stolpce ročno."], "title": title,
             "fields": FIELD_LABELS}

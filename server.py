@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, risbe, xlsx  # noqa: F401  (kos.mcp)
 from kos.stock import Stock, clean_settings as stock_clean
-from kos.db import Database
+from kos.db import Database, now
 from kos.migrate import MigrationError
 from kos.match import Matcher
 from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
@@ -83,6 +83,16 @@ class App:
             self._matcher = Matcher(self.repo.materials(), self.repo.groups)
             self._matcher_key = key
         return self._matcher
+
+
+def _company_arg(v):
+    """Company for an import: None = automatic, 0 = none, else its id."""
+    if v in (None, "", "auto"):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def mat_pub(m, groups=None):
@@ -491,13 +501,79 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"count": self.repo.apply_scrap(d["category"], sc, self.user)})
 
     def profiles_list(self, qs):
-        rows = self.app.db.q("SELECT signature, mapping, updated FROM import_profiles")
-        self.ok([{"signature": r["signature"], "mapping": json.loads(r["mapping"] or "{}"), "updated": r["updated"]}
-                 for r in sorted(rows, key=lambda r: r["updated"] or "", reverse=True)])
+        comp = imports.load_companies(self.app.db)
+        rows = self.app.db.q("SELECT id, signature, mapping, headers, company_id, updated FROM import_profiles")
+        out = []
+        for r in sorted(rows, key=lambda r: r["updated"] or "", reverse=True):
+            try:
+                heads = json.loads(r["headers"]) if r["headers"] else (r["signature"] or "").split("|")
+                mapping = json.loads(r["mapping"] or "{}")
+            except ValueError:
+                heads, mapping = (r["signature"] or "").split("|"), {}
+            co = comp.get(r["company_id"]) if r["company_id"] else None
+            out.append({"id": r["id"], "signature": r["signature"], "headers": heads, "mapping": mapping, "updated": r["updated"],
+                        "company_id": co["id"] if co else None, "company": co["name"] if co else ""})
+        self.ok(out)
 
     def profile_delete(self, qs):
+        d = self.js()
         with self.app.db.transaction():
-            self.app.db.exec("DELETE FROM import_profiles WHERE signature=?", (self.js().get("signature", ""),))
+            if d.get("id"):
+                self.app.db.exec("DELETE FROM import_profiles WHERE id=?", (int(d["id"]),))
+            else:
+                self.app.db.exec("DELETE FROM import_profiles WHERE signature=?", (d.get("signature", ""),))
+        self.ok({"ok": True})
+
+    def profile_assign(self, qs):
+        """A saved table layout goes to a company (or to none)."""
+        d = self.js()
+        cid = int(d.get("company_id") or 0) or None
+        if cid and not self.app.db.one("SELECT id FROM import_companies WHERE id=?", (cid,)):
+            raise AppError("Tega podjetja ni več.")
+        with self.app.db.transaction():
+            self.app.db.exec("UPDATE import_profiles SET company_id=? WHERE id=?", (cid, int(d.get("id") or 0)))
+        self.ok({"ok": True})
+
+    def companies_list(self, qs):
+        comp = imports.load_companies(self.app.db)
+        n = {}
+        for r in self.app.db.q("SELECT company_id FROM import_profiles WHERE company_id IS NOT NULL"):
+            n[r["company_id"]] = n.get(r["company_id"], 0) + 1
+        self.ok(sorted((dict(c, layouts=n.get(c["id"], 0)) for c in comp.values()), key=lambda c: c["name"].upper()))
+
+    def company_save(self, qs):
+        """New or changed company profile: name, customer names (an order for them picks it) and reading rules."""
+        d = self.js()
+        name = re.sub(r"\s+", " ", str(d.get("name") or "")).strip()[:80]
+        if not name:
+            raise AppError("Vpiši ime podjetja.")
+        cust = "; ".join(x for x in (re.sub(r"\s+", " ", p).strip()[:80] for p in re.split(r"[;\n]", str(d.get("customer") or ""))) if x)[:400]
+        rules = imports.clean_rules(d.get("rules"))
+        cid = int(d.get("id") or 0)
+        db = self.app.db
+        same = [r for r in db.q("SELECT id, name FROM import_companies") if r["name"].strip().upper() == name.upper() and r["id"] != cid]
+        if same:
+            raise AppError(f"Podjetje »{name}« že obstaja.")
+        data = {"name": name, "customer": cust, "rules": json.dumps(rules, ensure_ascii=False), "updated": now(), "who": self.user}
+        with db.transaction():
+            if cid:
+                if not db.one("SELECT id FROM import_companies WHERE id=?", (cid,)):
+                    raise AppError("Tega podjetja ni več.")
+                db.update("import_companies", cid, data)
+            else:
+                cid = db.insert("import_companies", data)
+            if d.get("layout_signature"):
+                # created from the import panel: the table on screen becomes this company's layout right away
+                r = db.one("SELECT id FROM import_profiles WHERE signature=?", (d["layout_signature"],))
+                if r:
+                    db.exec("UPDATE import_profiles SET company_id=? WHERE id=?", (cid, r["id"]))
+        self.ok(dict(imports.load_companies(db)[cid]))
+
+    def company_delete(self, qs):
+        cid = int(self.js().get("id") or 0)
+        with self.app.db.transaction():
+            self.app.db.exec("UPDATE import_profiles SET company_id=NULL WHERE company_id=?", (cid,))
+            self.app.db.exec("DELETE FROM import_companies WHERE id=?", (cid,))
         self.ok({"ok": True})
 
     def settings_put(self, qs):
@@ -897,7 +973,8 @@ class Handler(BaseHTTPRequestHandler):
         data = self.body()
         tok = imports.store_upload(fname, data)
         prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
-                               purpose=qs.get("purpose", "artikel"))
+                               purpose=qs.get("purpose", "artikel"), company=_company_arg(qs.get("company")),
+                               customer=qs.get("customer", ""))
         prev["token"] = tok
         prev["filename"] = fname
         self.ok(prev)
@@ -925,14 +1002,21 @@ class Handler(BaseHTTPRequestHandler):
             raise AppError("Datoteka ni več na voljo – naloži jo znova.")
         prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
                                mapping_override=d.get("mapping"), sheet=d.get("sheet"),
-                               purpose=d.get("purpose", "artikel"))
+                               purpose=d.get("purpose", "artikel"), company=_company_arg(d.get("company")),
+                               customer=d.get("customer") or "")
         prev["token"] = d["token"]
         prev["filename"] = fname
         self.ok(prev)
 
     def import_profile(self, qs):
         d = self.js()
-        imports.save_profile(self.app.db, d["signature"], {int(k): v for k, v in d["mapping"].items() if v})
+        cid = d.get("company_id", False)
+        if cid not in (False, None):
+            cid = int(cid or 0) or None
+            if cid and not self.app.db.one("SELECT id FROM import_companies WHERE id=?", (cid,)):
+                cid = False
+        imports.save_profile(self.app.db, d["signature"], {int(k): v for k, v in d["mapping"].items() if v},
+                             headers=d.get("headers") if isinstance(d.get("headers"), list) else None, company_id=cid)
         self.ok({"ok": True})
 
     def import_attach(self, qs):
@@ -1218,6 +1302,10 @@ ROUTES = [
     (r"/api/materials/apply-scrap", "POST", H.materials_apply_scrap),
     (r"/api/import/profiles", "GET", H.profiles_list),
     (r"/api/import/profiles/delete", "POST", H.profile_delete),
+    (r"/api/import/profiles/assign", "POST", H.profile_assign),
+    (r"/api/import/companies", "GET", H.companies_list),
+    (r"/api/import/companies", "POST", H.company_save),
+    (r"/api/import/companies/delete", "POST", H.company_delete),
     (r"/api/materials", "GET", H.materials_list),
     (r"/api/materials", "POST", H.material_save),
     (r"/api/materials/propose", "GET", H.material_propose),
