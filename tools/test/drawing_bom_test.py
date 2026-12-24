@@ -97,6 +97,8 @@ with suite("Kosovnice – kosovnice na risbah (DXF), okrogli kosi, vzorci v prof
     chk.ok("'PL 10 x Ø180', 'Pl. 10xfi40', 'Pločevina fi 300 x 8'", I._disc("PL 10 x Ø180")["d_out"] == 180 and I._disc("Pl. 10xfi40")["d_out"] == 40
            and I._disc("Pločevina fi 300 x 8")["naziv"] == "Pločevina 8")
     chk.ok("a ring 'Pl. fi200/fi60x5'", I._disc("Pl. fi200/fi60x5") == {"naziv": "Pl. 5", "d_out": 200.0, "d_in": 60.0})
+    chk.ok("'Pl. D240x8' (D for the diameter) -> Pl. 8, Ø240; 'Pl. D200/D60x5' a ring", I._disc("Pl. D240x8") == {"naziv": "Pl. 8", "d_out": 240.0, "d_in": 0.0}
+           and I._disc("Pl. D200/D60x5") == {"naziv": "Pl. 5", "d_out": 200.0, "d_in": 60.0} and I._disc("PL D 5x100") is None)
     chk.ok("not a disc: 'Pl. 5x132x147', 'PL fi5x10', 'Cev fi 33,7x2'", I._disc("Pl. 5x132x147") is None and I._disc("PL fi5x10") is None and I._disc("Cev fi 33,7x2") is None)
     c = srv.client()
     code, p = upload(c, "risba.dxf", dxf(base + TITLE_SMALL))

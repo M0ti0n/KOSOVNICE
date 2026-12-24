@@ -270,7 +270,7 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    zavrne takoj s sporočilom. Aplikacija poišče glavo tabele (POZ, NAZIV, MATERIAL, KOS, mere …). Če stolpcev ne prepozna, jih
    določite sami. Ko uvoz potrdite, se oblika tabele zapomni – tudi če podjetje naslednjič doda ali premakne stolpec.
    Stolpec z debelino (»Debelina«, »Dicke«, »Thickness«) se doda k nazivu: `Blech` + `5` → `Blech 5`.
-   Okrogel kos pločevine v nazivu (`Pl. fi180x10`, `PL 10 x Ø180`, obroč `Pl. fi200/fi60x5`) se uvozi kot PL debelina z
+   Okrogel kos pločevine v nazivu (`Pl. fi180x10`, `Pl. D240x8`, `PL 10 x Ø180`, obroč `Pl. fi200/fi60x5`) se uvozi kot PL debelina z
    zunanjim (in notranjim) premerom. Če je debelina zapisana zadnja ali v sredini (`Pl. 120x58x6`), velja za debelino
    najmanjša številka, kadar je običajna debelina (1, 1,5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 50).
    Manganovo jeklo (X120Mn12, 50Mn7, Mn 12, mangan …) je vedno MN (npr. PL 8 MN).

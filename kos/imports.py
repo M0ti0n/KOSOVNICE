@@ -938,7 +938,7 @@ UNITS = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
 
 _N = r"(\d+(?:[.,]\d+)?)"
 _SHEET = r"(PL\.?|PLOČEVINA|PLOCEVINA|PLOŠČA|PLOSCA|BL\.?|BLECH|PLATE)"
-_DISC_DT = re.compile(r"^" + _SHEET + r"\s*(?:FI|Ø|⌀)\s*" + _N + r"(?:\s*/\s*(?:FI|Ø|⌀)?\s*" + _N + r")?\s*[X×*]\s*(?:T\s*=\s*)?" + _N + r"\s*$", re.I)
+_DISC_DT = re.compile(r"^" + _SHEET + r"\s*(?:FI|Ø|⌀|D(?=\s*\d))\s*" + _N + r"(?:\s*/\s*(?:FI|Ø|⌀|D)?\s*" + _N + r")?\s*[X×*]\s*(?:T\s*=\s*)?" + _N + r"\s*$", re.I)
 _DISC_TD = re.compile(r"^" + _SHEET + r"\s*(?:T\s*=\s*)?" + _N + r"\s*[X×*]\s*(?:FI|Ø|⌀)\s*" + _N + r"(?:\s*/\s*(?:FI|Ø|⌀)?\s*" + _N + r")?\s*$", re.I)
 
 
