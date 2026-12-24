@@ -139,6 +139,7 @@ py tools/test/merge_test.py
 py tools/test/company_test.py
 py tools/test/drawing_bom_test.py
 py tools/test/printing_test.py
+py tools/test/mcp_agent_test.py
 ```
 
 `test_screens/` (screenshots of `ui_test.py --shots` and `rows_test.py`) is a local output folder – not in git.
@@ -207,6 +208,10 @@ py tools/test/printing_test.py
   format -> printer in Nastavitve, one PDF per job (copies, media, no scaling), refusals (no printer for the
   format, a printer that is gone, a sheet of another format, a file outside RISBE), no CUPS; screens: the printer
   choice and the '→ printer' buttons.
+* `mcp_agent_test.py` – AI agents (MCP, sign-in on): company profiles, an order's files, reading a file as the
+  import does (from the order's folder or as base64; company by customer, by name or none; order lists; refusals),
+  an order's drawings (files, status, sheets), printing (offered only when allowed, dry run first, formats without a
+  printer left for the browser, history entry; lp / lpstat stand-ins).
 * `due_test.py` – Rok dobave: saved, `1. 4. 2027` accepted, nonsense refused, in the order list (red when past),
   on the print; on screen a date field right after Kupec, Naziv narrower, disabled when confirmed.
 

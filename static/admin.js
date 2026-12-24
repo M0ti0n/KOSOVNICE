@@ -112,12 +112,18 @@ async function mcpLoad() {
     "env": {"KOSOVNICE_KEY": "${nk ? nk.token : "kos_…"}"}}}}`;
   el.innerHTML = `
     <h2>AI dostop (MCP)</h2>
-    <p class="admhelp" style="margin-top:0">AI pomočnik (npr. Claude Desktop ali lokalni model) se poveže na Kosovnice in lahko <b>samo bere</b>:
+    <p class="admhelp" style="margin-top:0">AI pomočnik (npr. Claude Desktop ali lokalni model) se poveže na Kosovnice in <b>bere</b>:
       išče artikle in naročila, odpre kosovnico, sešteje porabo materiala, pove, kaj je treba preveriti, in kako bi
-      se prepoznal material. Ničesar ne spreminja. Dela kot uporabnik, ki mu daš ključ; vsak klic se zapiše v dnevnik strežnika.</p>
-    <div class="admin-inl" style="gap:12px;margin:10px 0 14px">
+      se prepoznal material; vidi profile podjetij, datoteke in risbe naročila ter prebere risbo ali seznam tako kot uvoz
+      (predlaga vrstice kosovnice – shrani se nič). Ničesar ne spreminja. Dela kot uporabnik, ki mu daš ključ; vsak klic se zapiše v dnevnik strežnika.</p>
+    <div class="admin-inl" style="gap:12px;margin:10px 0 6px">
       <label class="chk"><input type="checkbox" id="mcp_on" ${st.enabled ? "checked" : ""}> <b>MCP vklopljen</b></label>
       <span class="muted small">Naslov: <code>${esc(st.url)}</code></span>
+    </div>
+    <div class="admin-inl" style="gap:12px;margin:0 0 14px">
+      <label class="chk"><input type="checkbox" id="mcp_print" ${st.print ? "checked" : ""}> <b>AI sme tiskati risbe naročil</b></label>
+      <span class="muted small">na tiskalnike strežnika (Nastavitve → Tiskanje → Tiskalniki); AI najprej pove, kaj bi natisnil, in vpraša.
+        Vsak tisk se zapiše v zgodovino naročila.</span>
     </div>
     ${nk ? `<div class="mcpnew" role="status">
       <p><b>Nov ključ »${esc(nk.name)}«</b> – kopiraj ga zdaj, pozneje ga ne bo več mogoče videti.</p>
@@ -142,11 +148,15 @@ async function mcpLoad() {
       <select class="f" id="mcp_user" aria-label="Uporabnik">${users.map((u) => `<option value="${u.id}" ${u.id === (Auth.user || {}).id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}</select>
       <button class="btn primary" type="submit">Ustvari ključ</button>
     </form>
-    <p class="admhelp">Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic. Daj ga samo za en program in ga
+    <p class="admhelp">Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic (in tiska, če je to dovoljeno). Daj ga samo za en program in ga
       prekliči, ko ga ne potrebuješ več. Če odstraniš uporabnika, se odstranijo tudi njegovi ključi. Spletni AI (npr. Claude)
       pošlje vprašanja in prebrane podatke ponudniku – preveri, kaj to pomeni za vaše podatke.</p>`;
   $("#mcp_on").onchange = async (e) => {
     try { await App.api("PUT", "/api/mcp", { enabled: e.target.checked }); toast(e.target.checked ? "MCP je vklopljen." : "MCP je izklopljen – AI se ne more povezati."); }
+    finally { mcpLoad(); }
+  };
+  $("#mcp_print").onchange = async (e) => {
+    try { await App.api("PUT", "/api/mcp", { print: e.target.checked }); toast(e.target.checked ? "AI sme tiskati risbe." : "AI ne sme več tiskati."); }
     finally { mcpLoad(); }
   };
   $("#mcp_add").onsubmit = async (e) => {

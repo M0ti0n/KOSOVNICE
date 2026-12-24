@@ -385,7 +385,7 @@ def mcp_cases(a, base, signin):
     check("MCP: notification -> 202", rpc(key, {"jsonrpc": "2.0", "method": "notifications/initialized"})[0] == 202)
     c, r = rpc(key, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [x["name"] for x in r["result"]["tools"]]
-    check("MCP: 8 read-only tools", len(names) == 8 and all(x["annotations"]["readOnlyHint"] for x in r["result"]["tools"]), names)
+    check("MCP: 12 read-only tools", len(names) == 12 and all(x["annotations"]["readOnlyHint"] for x in r["result"]["tools"]), names)
 
     def call(name, args):
         c, r = rpc(key, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": name, "arguments": args}})

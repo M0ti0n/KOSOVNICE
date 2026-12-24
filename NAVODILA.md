@@ -189,10 +189,17 @@ AI pomočnik se lahko poveže na Kosovnice in odgovarja na vprašanja o vaših p
 »Katera naročila uporabljajo PL 15?«, »Koliko IPE 180 rabimo za 3 stroje N26-0654?«. Povezava uporablja standard
 **MCP** (Model Context Protocol), ki ga podpirajo npr. Claude Desktop, Claude Code in številni programi za lokalne modele.
 
-**AI lahko samo bere.** Na voljo ima 8 orodij: iskanje artiklov in naročil (tudi po materialu), artikel s kosovnico,
+**AI bere.** Na voljo ima 12 orodij: iskanje artiklov in naročil (tudi po materialu), artikel s kosovnico,
 naročilo s postavkami, seznam naročil, poraba materiala (artikel ali naročilo, po sklopih, za N kosov), iskanje po bazi
-materialov, prepoznavanje imena materiala (kot pri uvozu) in seznam stvari za preveriti. Ničesar ne shrani in ne
-spremeni, v SAOP pa sploh ne seže.
+materialov, prepoznavanje imena materiala (kot pri uvozu), seznam stvari za preveriti, **profili podjetij**,
+**datoteke v mapi naročila**, **branje risbe ali seznama tako kot uvoz** (predlagane vrstice kosovnice s prepoznanimi
+materiali – iz mape naročila ali datoteka, ki jo AI pošlje; shrani se nič, uvozite sami) in **risbe naročila**
+(katera datoteka, format, merilo, ali se natisne in zakaj ne). Ničesar ne shrani in ne spremeni, v SAOP pa sploh ne seže.
+
+**Tiskanje risb (neobvezno):** če skrbnik obkljuka **AI sme tiskati risbe naročil**, dobi AI še 13. orodje: natisne
+risbe naročila na tiskalnike strežnika (format → tiskalnik iz Nastavitve → Tiskanje → Tiskalniki). AI najprej pove,
+kaj bi natisnil in kam, in natisne šele, ko potrdite; formati brez tiskalnika ostanejo za brskalnik. Vsak tisk se
+zapiše v zgodovino naročila (»AI (MCP) natisnil risbe A3 …«).
 
 **Vklop** (samo skrbnik, potrebna je prijava z uporabniki): KOSOVNICE → Administracija → **AI dostop (MCP)**:
 1. Obkljukaj **MCP vklopljen**.
@@ -205,7 +212,7 @@ spremeni, v SAOP pa sploh ne seže.
    * **Program, ki se poveže na naslov** (HTTP): naslov `http://STREŽNIK:8080/mcp`, glava
      `Authorization: Bearer kos_…`.
 
-Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic. Za vsak program naredi svoj ključ in ga prekliči
+Ključ je kot geslo: kdor ga ima, lahko bere vse podatke Kosovnic (in tiska risbe, če je to dovoljeno). Za vsak program naredi svoj ključ in ga prekliči
 (**Prekliči**), ko ga ne potrebuješ. Izklop »MCP vklopljen« takoj ustavi vse povezave. Pri spletnem AI (npr. Claude)
 gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse v podjetju.
 

@@ -2,17 +2,24 @@
 one – connects to http://<server>/mcp and uses the tools below.
 
 * Streamable HTTP transport, JSON responses (no server-sent events): POST /mcp with one JSON-RPC message.
-* Only READ tools in this version: the agent can look up artikli, orders, materials, material usage, warnings and
-  how a material name is recognised. It can't change anything in Kosovnice, and Kosovnice never writes to SAOP.
+* READ tools: the agent can look up artikli, orders, materials, material usage, warnings, how a material name is
+  recognised, company profiles, an order's files and drawings (which file prints, format, scale), and read a drawing
+  or a list the way the import does (proposed BOM lines – nothing is saved). It can't change anything in Kosovnice,
+  and Kosovnice never writes to SAOP.
+* One tool acts: print_order_drawings sends an order's drawings to the server's printers. It is offered only when
+  an admin allows it (KOSOVNICE → Administracija → AI dostop → »AI sme tiskati risbe«).
 * Access: an admin turns MCP on in KOSOVNICE → Administracija and gives a user an access key (Bearer token). The
   agent then works as that user; each call is written to the server log.
 """
+import base64
+import binascii
 import hashlib
 import json
 import math
 import secrets
+from pathlib import Path
 
-from . import VERSION
+from . import VERSION, imports, orderdrw, risbe
 from .db import now
 from .repo import AppError, nkey
 
@@ -29,7 +36,13 @@ INSTRUCTIONS = """Kosovnice is the bill-of-materials (BOM) program of a Slovenia
 - net ("neto") mass is what ends up in the product; gross ("bruto") adds scrap/cutting loss and is what to buy.
 - states of an artikel in an order: ok, preveri (to check: unknown material, missing size, …), nov (no BOM yet),
   manjka (no artikel).
-All tools only read. Sizes are in mm, masses in kg. Answer the user in the language they use (often Slovenian).
+- company profile ("profil podjetja"): how the shop reads the BOM tables of one customer company (its table layouts,
+  rows to skip, its words for materials) and how its drawings print. An order's files are in its folder on the
+  file server; the drawings in its RISBE subfolder.
+All tools only read, except print_order_drawings (offered only when an admin allows it): it prints on the shop's
+printers – always say what will print (run it with dry_run first) and ask the user before printing for real.
+preview_import reads a file and proposes BOM lines; nothing is saved – the user imports it in Kosovnice.
+Sizes are in mm, masses in kg. Answer the user in the language they use (often Slovenian).
 Give the "url" of an artikel or order when the user may want to open it."""
 
 
@@ -130,15 +143,243 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}}},
 ]
+TOOLS += [
+    {"name": "list_company_profiles",
+     "title": "Company profiles",
+     "description": "The company profiles for imports and printing: company name, the order customers it belongs "
+                    "to, its reading rules (rows to skip, end of the list, its words for materials as 'theirs = ours', "
+                    "length unit), its own drawing print settings, and how many table layouts it has.",
+     "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "words in the name or customers"}}}},
+    {"name": "list_order_files",
+     "title": "Files in an order's folder",
+     "description": "Files in the order's folder on the file server (BOM lists, Excel files, drawings in RISBE …), "
+                    "as paths to give to preview_import. Give the order (id or number).",
+     "inputSchema": {"type": "object", "required": ["order"], "properties": {
+         "order": {"type": "string"}, "pattern": {"type": "string", "description": "only names containing this, e.g. '.xlsx' or '1651-11'"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 200}}}},
+    {"name": "preview_import",
+     "title": "Read a drawing or list as the import does",
+     "description": "Reads a file the way Kosovnice's import does and returns the proposed lines – for a BOM "
+                    "(purpose 'artikel'): position, name, material text, pieces, sizes, the recognised material "
+                    "(status ok / ambiguous / unknown, with candidates); for an order list (purpose 'narocilo'): "
+                    "drawing numbers, names, pieces. Uses the company profile (by the table header, the order's "
+                    "customer, or `company`). Nothing is saved. The file: `file` = a path in the order's folder "
+                    "(from list_order_files) with `order`, or `content_base64` + `filename` for a file you have "
+                    "(xlsx, xls, ods, csv, pdf, dxf, dwg; at most 15 MB).",
+     "inputSchema": {"type": "object", "properties": {
+         "order": {"type": "string", "description": "id or number of the order whose folder holds the file"},
+         "file": {"type": "string", "description": "path in the order's folder, e.g. 'RISBE/1651-11-02.dwg'"},
+         "filename": {"type": "string"}, "content_base64": {"type": "string"},
+         "purpose": {"type": "string", "enum": ["artikel", "narocilo"], "default": "artikel"},
+         "company": {"type": "string", "description": "company profile name; 'none' = no profile; empty = automatic"},
+         "customer": {"type": "string", "description": "order customer (picks the company); default: the order's"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 300}}}},
+    {"name": "get_order_drawings",
+     "title": "An order's drawings and how they print",
+     "description": "For an order's drawings (all, or the given drawing numbers; with sub-assembly drawings): "
+                    "the file found in the order's RISBE folder, mirrored parts printed with their base drawing, "
+                    "and whether and why each prints. With sheets=true also each sheet's format, orientation and "
+                    "scale (slower: drawings are read). Also the print settings in effect (shared or the company's "
+                    "of the customer) and which printer each format goes to.",
+     "inputSchema": {"type": "object", "required": ["order"], "properties": {
+         "order": {"type": "string"}, "drawings": {"type": "array", "items": {"type": "string"}},
+         "subs": {"type": "boolean", "default": True}, "sheets": {"type": "boolean", "default": False}}}},
+]
+PRINT_TOOL = {
+    "name": "print_order_drawings",
+    "title": "Print an order's drawings",
+    "description": "Prints an order's drawings (all, or the given drawing numbers; with sub-assembly drawings) on "
+                   "the shop's printers: each format goes to the printer set for it, with the print settings in "
+                   "effect. `formats` limits it (e.g. ['A3']), `copies` overrides the copies. Formats without a "
+                   "printer are not printed (the user prints them from the browser). ALWAYS call with dry_run=true "
+                   "first, tell the user what would print where, and print only when the user agrees.",
+    "inputSchema": {"type": "object", "required": ["order"], "properties": {
+        "order": {"type": "string"}, "drawings": {"type": "array", "items": {"type": "string"}},
+        "formats": {"type": "array", "items": {"type": "string", "enum": ["A4", "A3", "A2", "A1", "A0"]}},
+        "copies": {"type": "integer", "minimum": 1, "maximum": 20}, "subs": {"type": "boolean", "default": True},
+        "dry_run": {"type": "boolean", "default": True}}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+}
 for _t in TOOLS:
     _t["annotations"] = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+MAX_UPLOAD = 15 * 1024 * 1024
 
 
 class ToolError(Exception):
     """Shown to the model as a tool result with isError (a wrong id, nothing found …)."""
 
 
-class Mcp:
+class _Tools2:
+    """Company profiles, an order's files and drawings, reading a file as the import does, printing (mixed into Mcp)."""
+
+    def _order(self, v):
+        nid = self._order_id(v)
+        return nid, self.repo.narocilo_full(nid)
+
+    def t_list_company_profiles(self, p):
+        toks = [nkey(t) for t in _str(p, "query").split() if nkey(t)]
+        comp = imports.load_companies(self.app.db)
+        n = {}
+        for r in self.app.db.q("SELECT company_id FROM import_profiles WHERE company_id IS NOT NULL"):
+            n[r["company_id"]] = n.get(r["company_id"], 0) + 1
+        out = []
+        for c in sorted(comp.values(), key=lambda c: c["name"].upper()):
+            if toks and not all(t in nkey(c["name"] + " " + c["customer"]) for t in toks):
+                continue
+            r = c["rules"]
+            out.append({"name": c["name"], "customers": [x.strip() for x in c["customer"].split(";") if x.strip()],
+                        "skip_rows_with": r["skip"], "list_ends_at": r["stop"],
+                        "material_words": [f"{a} = {b}" for a, b in r["replace"]][:100], "length_unit": r["unit"],
+                        "print": ({k: v for k, v in r["print"].items() if k != "own"} if r["print"].get("own") else "shared settings"),
+                        "table_layouts": n.get(c["id"], 0), "updated": (c.get("updated") or "")[:16]})
+        return {"found": len(out), "companies": out}
+
+    def _folder(self, order):
+        if not str(order.get("number") or "").strip():
+            raise ToolError("The order has no number – its folder is found by the number.")
+        root = (self.repo.company().get("drawings") or {}).get("root") or ""
+        od = risbe.order_folder(root, order["number"]) if root and Path(root).is_dir() else None
+        if not od:
+            orderdrw.risbe_dir(self.app, order["number"])   # the reason, as the drawings page says it
+            raise ToolError(f"No folder for order {order['number']}.")
+        return od
+
+    def t_list_order_files(self, p):
+        nid, n = self._order(_str(p, "order"))
+        od = self._folder(n)
+        pat, lim = _str(p, "pattern").lower(), _int(p, "limit", 200, 1, 500)
+        files = []
+        for f in sorted(od.rglob("*")):
+            if len(files) >= 5000:
+                break
+            if f.is_file() and not any(x.startswith(".") or x.startswith("~$") for x in f.relative_to(od).parts):
+                rel = f.relative_to(od).as_posix()
+                if not pat or pat in rel.lower():
+                    files.append(rel)
+        return {"order": n["number"], "folder": str(od), "found": len(files),
+                "files": [{"path": f, "can_preview": Path(f).suffix.lower() in IMPORT_EXT} for f in files[:lim]]}
+
+    def t_preview_import(self, p):
+        purpose = _str(p, "purpose") or "artikel"
+        if purpose not in ("artikel", "narocilo"):
+            raise ToolError("purpose is 'artikel' (a BOM) or 'narocilo' (an order list).")
+        cust = _str(p, "customer")
+        if _str(p, "file"):
+            nid, n = self._order(_str(p, "order"))
+            od = self._folder(n)
+            path = (od / _str(p, "file", 400)).resolve()
+            if od.resolve() not in path.parents or not path.is_file():
+                raise ToolError("The file is not in the order's folder (see list_order_files).")
+            if path.stat().st_size > MAX_UPLOAD:
+                raise ToolError("The file is larger than 15 MB.")
+            fname, data = path.name, path.read_bytes()
+            cust = cust or n.get("customer") or ""
+        elif p.get("content_base64"):
+            fname = _str(p, "filename") or "uvoz.xlsx"
+            try:
+                data = base64.b64decode(str(p["content_base64"]), validate=False)
+            except (binascii.Error, ValueError):
+                raise ToolError("content_base64 is not base64.")
+            if len(data) > MAX_UPLOAD:
+                raise ToolError("The file is larger than 15 MB.")
+            if p.get("order") and not cust:
+                cust = self._order(_str(p, "order"))[1].get("customer") or ""
+        else:
+            raise ToolError("Give the file: `file` with `order`, or `content_base64` with `filename`.")
+        if Path(fname).suffix.lower() not in IMPORT_EXT:
+            raise ToolError(f"Kosovnice does not import {Path(fname).suffix or 'this'} files ({', '.join(sorted(IMPORT_EXT))}).")
+        co = _str(p, "company")
+        if co.lower() in ("none", "brez", "0"):
+            cid = 0
+        elif co:
+            comp = imports.load_companies(self.app.db)
+            hit = [c for c in comp.values() if nkey(c["name"]) == nkey(co)] or [c for c in comp.values() if nkey(co) in nkey(c["name"])]
+            if not hit:
+                raise ToolError(f"No company profile '{co}' (see list_company_profiles).")
+            cid = hit[0]["id"]
+        else:
+            cid = None
+        try:
+            prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data, purpose=purpose, company=cid, customer=cust)
+        except ValueError as e:
+            raise ToolError(str(e))
+        lim = _int(p, "limit", 300, 1, 1000)
+        lines = [_line(l, purpose) for l in prev.get("lines") or []]
+        heads = prev.get("headers") or []
+        st = {}
+        for l in lines:
+            st[l.get("status") or "-"] = st.get(l.get("status") or "-", 0) + 1
+        co_used = prev.get("company") or None
+        return {"file": fname, "kind": prev.get("kind"), "sheet": prev.get("sheet"), "sheets": prev.get("sheets"),
+                "title_block": prev.get("title") or None,
+                "company_profile": {"name": co_used["name"], "chosen_by": {"glava": "table header", "podobna glava": "similar table header",
+                                                                         "kupec": "order customer", "izbrano": "given"}.get(co_used["reason"], co_used["reason"])}
+                if co_used else None,
+                "columns": {str(heads[int(k)]) if int(k) < len(heads) else k: v for k, v in (prev.get("mapping") or {}).items()} or None,
+                "warnings": prev.get("warnings") or None, "lines_found": len(lines), "by_status": st or None,
+                "lines": lines[:lim], "note": "Nothing was saved. The user imports the file in Kosovnice (UVOZ)."}
+
+    def t_get_order_drawings(self, p):
+        nid, n = self._order(_str(p, "order"))
+        only = [str(x) for x in p.get("drawings") or [] if str(x).strip()] if isinstance(p.get("drawings"), list) else None
+        P = orderdrw.order_drawings(self.app, n, p.get("subs", True) is not False, only, bool(p.get("sheets")))
+        cond = P["print"]
+        prn = (self.repo.company().get("drawings") or {}).get("printers") or {}
+        return {"order": n["number"], "customer": n.get("customer"), "folder": P["risbe"], "files_in_risbe": P["n_files"],
+                "print_settings": {"from": f"company profile {cond['company']}" if cond.get("company") else "shared settings",
+                                   "formats": [k for k in ("A4", "A3") if cond.get(k.lower()) is not False] + (["A2", "A1", "A0"] if cond.get("other") else []),
+                                   "inventor_only": cond.get("inventor_only") is not False, "copies": cond.get("copies"),
+                                   "mirrored_suffix": cond.get("mirror_suffix") if cond.get("mirror") else None},
+                "printers": {k: v or "browser (no printer on the server)" for k, v in prn.items()},
+                "drawings": [{"drawing_no": r["drawing_no"], "name": r.get("name") or None, "sklop": r.get("sklop") or None,
+                              "sub_of": r.get("parent") or None, "file": r.get("file") or None,
+                              "other_files": r["files"][1:] or None, "also_for": r.get("also"), "status": r.get("status"),
+                              "sheets": r.get("sheets")} for r in P["rows"]],
+                "files_no_drawing_uses": P["extra"][:100] or None}
+
+    def t_print_order_drawings(self, p):
+        if not self.print_allowed():
+            raise ToolError("Printing by AI is not allowed (KOSOVNICE → Administracija → AI dostop).")
+        nid, n = self._order(_str(p, "order"))
+        only = [str(x) for x in p.get("drawings") or [] if str(x).strip()] if isinstance(p.get("drawings"), list) else None
+        fmts = {str(x).upper() for x in p.get("formats") or []} if isinstance(p.get("formats"), list) else set()
+        P = orderdrw.order_drawings(self.app, n, p.get("subs", True) is not False, only, True)
+        cond = P["print"]
+        copies = _int(p, "copies", int(cond.get("copies") or 1), 1, 20)
+        groups, skipped = {}, []
+        for r in P["rows"]:
+            if r.get("status") != "za tisk":
+                skipped.append({"drawing_no": r["drawing_no"], "why": r.get("status")})
+                continue
+            for s in r.get("sheets") or []:
+                if not s["prints"]:
+                    continue
+                if fmts and s["paper"] not in fmts:
+                    continue
+                groups.setdefault(s["paper"], []).append({"file": r["file"], "sheet": s["index"], "drawing_no": r["drawing_no"]})
+        jobs, browser = [], []
+        for paper, items in sorted(groups.items()):
+            q = orderdrw.printer_for(self.app, paper)
+            entry = {"format": paper, "sheets": len(items), "copies": copies, "drawings": sorted({i["drawing_no"] for i in items})}
+            if not q:
+                browser.append(dict(entry, why="no printer set for this format – print it from the browser"))
+                continue
+            entry["printer"] = q
+            if p.get("dry_run", True) is not False:
+                entry["would_print"] = True
+            else:
+                r = orderdrw.print_items(self.app, n["number"], paper, [{"file": i["file"], "sheet": i["sheet"]} for i in items], copies)
+                entry["job"] = r["job"]
+                self.repo.log("narocilo", nid, (self.user or {}).get("name") or "AI",
+                              f"AI (MCP) natisnil risbe {paper}: {len(items)} listov × {copies} → {q}")
+                self.app.db.commit()
+            jobs.append(entry)
+        return {"order": n["number"], "dry_run": p.get("dry_run", True) is not False, "printed" if p.get("dry_run", True) is False else "would_print": jobs,
+                "not_on_a_printer": browser or None, "skipped_drawings": skipped or None,
+                "print_settings_from": f"company profile {cond['company']}" if cond.get("company") else "shared settings"}
+
+
+class Mcp(_Tools2):
     def __init__(self, app):
         self.app = app
 
@@ -154,6 +395,17 @@ class Mcp:
         self.repo.set_setting("mcp_enabled", "1" if on else "0")
         self.repo.log("mcp", 0, who, "MCP " + ("vklopljen" if on else "izklopljen"))
         self.app.db.commit()
+
+    def print_allowed(self):
+        return self.repo.setting("mcp_print", "0") == "1"
+
+    def set_print(self, on, who):
+        self.repo.set_setting("mcp_print", "1" if on else "0")
+        self.repo.log("mcp", 0, who, "AI " + ("sme tiskati risbe" if on else "ne sme več tiskati risb"))
+        self.app.db.commit()
+
+    def tools(self):
+        return TOOLS + ([PRINT_TOOL] if self.print_allowed() else [])
 
     @staticmethod
     def _hash(token):
@@ -223,15 +475,16 @@ class Mcp:
         if method == "ping":
             return _ok(mid, {})
         if method == "tools/list":
-            return _ok(mid, {"tools": TOOLS})
+            return _ok(mid, {"tools": self.tools()})
         if method == "tools/call":
             name, args = params.get("name"), params.get("arguments") or {}
-            fn = getattr(self, "t_" + str(name), None) if any(t["name"] == name for t in TOOLS) else None
+            fn = getattr(self, "t_" + str(name), None) if any(t["name"] == name for t in self.tools()) else None
             if not fn:
                 return _err(mid, -32602, f"Unknown tool: {name}")
             if not isinstance(args, dict):
                 return _err(mid, -32602, "arguments must be an object")
             self.base = base_url
+            self.user = user
             try:
                 out = _clean(fn(args))
                 return _ok(mid, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}],
@@ -416,6 +669,23 @@ class Mcp:
                 "artikli_in_orders_without_bom_found": att["empty_total"],
                 "artikli_in_orders_without_bom": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"],
                                                    "url": self._url("artikel", a["id"])} for a in att["empty"][:lim]]}
+
+
+IMPORT_EXT = {".xlsx", ".xlsm", ".xls", ".ods", ".csv", ".pdf", ".dxf", ".dwg"}
+
+
+def _line(l, purpose):
+    m = l.get("material") or {}
+    out = {"pos": l.get("pos")}
+    if purpose == "narocilo":
+        out.update(drawing_no=l.get("drawing_no"), name=l.get("name"), artikel_no=l.get("artikel_no"), qty=l.get("qty"), note=l.get("note"))
+    else:
+        out.update(name=l.get("naziv_raw"), material_text=l.get("mat_raw") or None, qty=l.get("qty"),
+                   length_mm=l.get("length"), width_mm=l.get("width"), diameter_mm=l.get("d_out") or None,
+                   inner_diameter_mm=l.get("d_in") or None, note=l.get("note") or None, status=l.get("status"),
+                   material={"name": m.get("name"), "ident": m.get("ident"), "grade": m.get("mat_short") or m.get("grade")} if m else None,
+                   candidates=[c.get("name") for c in (l.get("candidates") or [])[:4]] or None)
+    return out
 
 
 def _ok(mid, result):
