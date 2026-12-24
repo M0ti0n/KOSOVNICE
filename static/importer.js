@@ -246,7 +246,7 @@ const Importer = {
             <label class="small">končnica zrcaljenega dela <input class="f mono" id="co_msuf" value="${esc(pr.mirror_suffix || "ZR")}" style="width:110px" title="več končnic loči s podpičjem, npr. ZR; SP"></label>
             <label class="small">kopij vsake risbe <input class="f num" id="co_copies" value="${pr.copies || 1}" style="width:50px"></label>
           </div></div>
-        <div class="mactions">${c ? '<button class="btn danger" id="co_del" style="margin-right:auto">Izbriši podjetje</button>' : ""}
+        <div class="mactions">${c && Auth.isAdmin() ? '<button class="btn danger" id="co_del" style="margin-right:auto">Izbriši podjetje</button>' : ""}
           <button class="btn" data-close>Prekliči</button><button class="btn primary" id="co_ok">Shrani</button></div>`,
       (box, close) => {
         let unit = r.unit || "mm";
@@ -273,7 +273,9 @@ const Importer = {
         if ($("#co_del", box)) $("#co_del", box).onclick = async () => {
           done = true; close();
           if (!(await ask(`Oblike tabel tega podjetja ostanejo shranjene, le brez podjetja.`, { title: `Izbrišem podjetje ${c.name}?`, ok: "Izbriši", danger: true }))) { resolve(null); return; }
-          await App.api("POST", "/api/import/companies/delete", { id: c.id });
+          try {
+            await App.api("POST", "/api/import/companies/delete", { id: c.id });
+          } catch (e) { resolve(null); return; }   // message shown by App.api (only an admin deletes)
           toast(`Podjetje ${c.name} izbrisano.`);
           resolve("deleted");
         };

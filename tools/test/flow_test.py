@@ -130,3 +130,58 @@ with suite("Kosovnice – profili podjetij: tok podatkov in ohranjanje") as (chk
     for p_, want in (("(a+)+", True), ("(\\d+x)*", True), ("([a-z]*)*", True), ("(\\d{2,})+", True), ("(\\d{3})+", False),
                      ("(a|b)+", False), ("Kotnik enak\\. 0*(\\d+)x(\\d+)", False), ("VIJAK M(\\d+)x(\\d+)", False)):
         chk.ok(f"nested repeat {p_!r}: {want}", bool(imports._nested_repeat(p_)) == want)
+
+    chk.head("only an admin deletes or replaces companies (sign-in on)")
+    from harness import Server
+    with Server(signin=True) as s2:
+        adm = s2.client("Admin")
+        adm.post("/api/users", {"name": "Janez", "password": "j4nez", "is_admin": False})
+        u = s2.client("Janez", "j4nez")
+        code, co = u.post("/api/import/companies", {"name": "Janezova", "customer": "JK", "rules": {"unit": "cm"}})
+        chk.ok("a user creates a company", code == 200, (code, co))
+        code, co2 = u.post("/api/import/companies", {"id": co["id"], "name": "Janezova", "customer": "JK d.o.o.", "rules": {"unit": "m"}})
+        chk.ok("a user edits it", code == 200 and co2["rules"]["unit"] == "m", (code, co2))
+        code, r = u.post("/api/import/companies/delete", {"id": co["id"]})
+        chk.ok("a user can't delete it (403, admin only)", code == 403 and r.get("admin_only"), (code, r))
+        chk.ok("still there", any(x["id"] == co["id"] for x in u.get("/api/import/companies")[1]))
+        _, ex = u.call("GET", "/api/import/companies/export")
+        exb = ex if isinstance(ex, bytes) else json.dumps(ex).encode()
+        exj = json.loads(exb)
+        exj["companies"][0]["rules"]["unit"] = "mm"
+        exj["companies"].append({"name": "Nova iz datoteke", "rules": {}})
+        body2 = json.dumps(exj).encode()
+        code, r = u.call("POST", "/api/import/companies/import?mode=replace", raw=body2, ctype="application/json")
+        chk.ok("a user can't replace existing companies from a file", code == 403, (code, r))
+        code, r = u.call("POST", "/api/import/companies/import?mode=new", raw=body2, ctype="application/json")
+        cos2 = {x["name"]: x for x in u.get("/api/import/companies")[1]}
+        chk.ok("a user adds only what is new (ours kept)", code == 200 and "Nova iz datoteke" in cos2 and cos2["Janezova"]["rules"]["unit"] == "m", (code, r))
+        code, r = adm.call("POST", "/api/import/companies/import?mode=replace", raw=body2, ctype="application/json")
+        chk.ok("the admin replaces", code == 200 and {x["name"]: x for x in adm.get("/api/import/companies")[1]}["Janezova"]["rules"]["unit"] == "mm", (code, r))
+        code, r = adm.post("/api/import/companies/delete", {"id": co["id"]})
+        chk.ok("the admin deletes", code == 200 and not any(x["id"] == co["id"] for x in adm.get("/api/import/companies")[1]), (code, r))
+
+        from playwright.sync_api import sync_playwright
+        errs = []
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            for name, pwd, want in (("Janez", "j4nez", False), ("Admin", "", True)):
+                pg = br.new_page()
+                pg.on("pageerror", lambda e: errs.append(str(e)))
+                pg.goto(s2.base + "/")
+                pg.fill("#si_name", name)
+                pg.fill("#si_pw", pwd)
+                pg.keyboard.press("Enter")
+                pg.wait_for_timeout(600)
+                pg.goto(s2.base + "/#/nastavitve")
+                pg.wait_for_timeout(1000)
+                if pg.is_visible(".askbox"):
+                    pg.click(".askbox [data-alt], .askbox [data-yes]")
+                    pg.wait_for_timeout(600)
+                pg.click('.ns-nav a[data-sec="uvoz"]')
+                pg.wait_for_selector("[data-cedit]")
+                pg.click("[data-cedit]")
+                pg.wait_for_selector("#co_name")
+                chk.ok(f"{name}: 'Izbriši podjetje' {'shown' if want else 'hidden'}", (pg.locator("#co_del").count() == 1) == want)
+                pg.close()
+            br.close()
+        chk.ok("no JS errors", not errs, errs)

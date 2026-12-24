@@ -535,6 +535,8 @@ class Handler(BaseHTTPRequestHandler):
         mode = qs.get("mode", "check")
         if mode not in ("check", "new", "replace"):
             raise AppError("Neznan način uvoza.")
+        if mode == "replace":
+            self.require_admin()  # overwriting companies that exist (rules, print settings) is for an admin
         try:
             data = json.loads(self.body().decode("utf-8-sig"))
         except (ValueError, UnicodeDecodeError):
@@ -547,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(rep)
 
     def company_delete(self, qs):
+        self.require_admin()      # deleting a company (its rules and print settings) is for an admin
         cid = int(self.js().get("id") or 0)
         with self.app.db.transaction():
             self.app.db.exec("UPDATE import_profiles SET company_id=NULL WHERE company_id=?", (cid,))

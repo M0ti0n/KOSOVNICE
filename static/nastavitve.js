@@ -529,10 +529,11 @@ async function bindUvoz() {
       nOld ? `Že obstajajo (${nOld}): ${chk.companies_existing.join(", ")}` : "",
       nL ? `Oblike tabel: ${nL}` : "",
       (chk.rules_dropped || []).length ? `Izpuščeni vzorci (pokvarjeni ali prepočasni): ${chk.rules_dropped.join("; ")}` : ""].filter(Boolean).join("\n");
-    const a = nOld
+    const a = nOld && Auth.isAdmin()
       ? await ask(`${what}\n\n»Zamenjaj obstoječe« prepiše pravila in stolpce obstoječih podjetij s tistimi iz datoteke. »Dodaj samo novo« jih pusti in doda, česar še ni.`,
         { title: `Uvozim profile iz ${f.name}?`, ok: "Zamenjaj obstoječe", alt: "Dodaj samo novo" })
-      : await ask(what, { title: `Uvozim profile iz ${f.name}?`, ok: "Uvozi" });
+      : await ask(nOld ? `${what}\n\nObstoječa podjetja ostanejo, kot so (zamenja jih lahko samo skrbnik); doda se, česar še ni.` : what,
+        { title: `Uvozim profile iz ${f.name}?`, ok: "Uvozi" });
     if (!a) return;
     const r = await App.api("POST", `/api/import/companies/import?mode=${a === true && nOld ? "replace" : "new"}`, body);
     toast(`Uvoženo – nova podjetja: ${r.companies_new.length}, nove oblike tabel: ${r.layouts_new}${r.layouts_changed ? `, posodobljene: ${r.layouts_changed}` : ""}.`);

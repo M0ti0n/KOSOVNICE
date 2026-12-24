@@ -293,6 +293,8 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    in iz nje – npr. iz Kosovnic na računalniku na strežnik. Pri uvozu podjetja, ki že obstaja, izberete
    »Zamenjaj obstoječe« (pravila iz datoteke) ali »Dodaj samo novo« (vaša ostanejo, dodajo se manjkajoče oblike tabel).
    Pokvarjeni ali prepočasni vzorci iz datoteke se izpustijo (vprašanje pred uvozom jih našteje).
+   Podjetje ustvari in ureja vsak uporabnik; **izbriše** ga in pri uvozu **zamenja obstoječa** podjetja samo skrbnik
+   (brez prijave: z geslom za skupne nastavitve, če je nastavljeno).
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.
    * **Oblike** prevedejo naziv: `pločevina 8` → `PL 8`, `jeklo okroglo 40` → `D 40`, `lama 50x8` → `_50x8`, `RHS 80x40x4` → `CEV P 80x40x4`.

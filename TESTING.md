@@ -201,7 +201,8 @@ py tools/test/mcp_agent_test.py
 * `flow_test.py` – company profiles end to end: which company an order's customer picks (whole words, SISTEM is not
   STEM, longest and closest name, no customer names), rules on BOM and order-list imports, layouts learnt for
   both, print settings by customer, rename and delete, patterns refused on save (broken, nested repeat, too slow,
-  missing group), bad patterns left out of an imported file, export → import keeps every rule, header words.
+  missing group), bad patterns left out of an imported file, export → import keeps every rule, header words;
+  with sign-in only an admin deletes a company or replaces companies from a file (button hidden for others).
 * `upgrade_test.py` – a 2.13.5 database (made by that version, from git history) opened by this one: schema
   upgraded, manganese words, data and old layouts kept; new profiles, layouts, printers and settings survive a
   restart. Skipped without git history.
