@@ -134,7 +134,11 @@ def print_items(app, number, paper, items, copies=1):
             raise AppError(f"List {k + 1} risbe {rel} ni formata {paper}.")
         svgs.append(sh[k]["svg"])
     try:
-        job = printing.print_svgs(svgs, paper, queue, copies or 1, f"{number} {paper}")
+        copies = max(1, min(20, int(float(copies or 1))))
+    except (TypeError, ValueError):
+        copies = 1
+    try:
+        job = printing.print_svgs(svgs, paper, queue, copies, f"{number} {paper}")
     except printing.PrintError as e:
         raise AppError(str(e))
     return {"queue": queue, "job": job, "pages": len(svgs)}

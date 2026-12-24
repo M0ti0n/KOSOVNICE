@@ -18,6 +18,9 @@ What is taken:
   * materials: matched by name and IDENT; a material the target does not have (added by hand on the PC) is added
   * history and attachments of what is copied come along; users, settings and the material base are not touched
   * an artikel number the target already uses for another drawing is left out on the copy (listed)
+  * without --orders / --drawings also the company profiles for imports (Profili podjetij) and their table layouts
+    the target lacks; a company the target already has keeps its rules and only gets the layouts it lacks
+    (--no-profiles leaves them out)
 Everything is one transaction: either all of it or nothing. --dry-run shows the plan and changes nothing.
 """
 import argparse
@@ -31,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kos import imports  # noqa: E402
 from kos.db import Database  # noqa: E402
 
 
@@ -46,9 +50,9 @@ class _DryRun(Exception):
     pass
 
 
-def merge(src, dst, orders=None, drawings=None, dry=False, log=print):
+def merge(src, dst, orders=None, drawings=None, dry=False, log=print, profiles=True):
     rep = {"artikli_new": [], "artikli_kept": [], "orders_new": [], "orders_kept": [], "materials_new": [],
-           "artikel_no_dropped": [], "missing": []}
+           "artikel_no_dropped": [], "missing": [], "companies_new": [], "layouts_new": []}
     # ---------------- what to take
     s_art = {r["id"]: r for r in src.q("SELECT * FROM artikli")}
     s_by_key = {nkey(a["drawing_no"]): a["id"] for a in s_art.values()}
@@ -179,6 +183,11 @@ def merge(src, dst, orders=None, drawings=None, dry=False, log=print):
                 dst.insert("history", {"entity": "narocilo", "entity_id": new, "at": n.get("updated") or "", "who": "",
                                        "text": "preneseno z druge namestitve Kosovnic"})
                 rep["orders_new"].append(n["number"])
+            if profiles and not orders and not drawings:
+                # company profiles and table layouts of the PC: the ones the server lacks (its own stay as they are)
+                pr = imports.import_profiles(dst, imports.export_profiles(src), "new", "prenos")
+                rep["companies_new"] = pr["companies_new"]
+                rep["layouts_new"] = [f"{pr['layouts_new'] + pr['layouts_changed']} oblik tabel"] if pr["layouts_new"] + pr["layouts_changed"] else []
             if dry:
                 raise _DryRun()
     except _DryRun:
@@ -219,7 +228,8 @@ def report(rep, dry):
     for title, key in (("Novi artikli", "artikli_new"), ("Artikli, ki jih strežnik že ima (ostanejo, kot so)", "artikli_kept"),
                        ("Nova naročila", "orders_new"), ("Naročila, ki jih strežnik že ima (preskočena)", "orders_kept"),
                        ("Novi materiali (ročno dodani na računalniku)", "materials_new"),
-                       ("Številka artikla izpuščena", "artikel_no_dropped"), ("Ni v izvorni bazi", "missing")):
+                       ("Številka artikla izpuščena", "artikel_no_dropped"), ("Ni v izvorni bazi", "missing"),
+                       ("Novi profili podjetij (uvoz)", "companies_new"), ("Nove oblike tabel pri uvozu", "layouts_new")):
         items = rep[key]
         if items:
             p(f"  {title}: {len(items)}")
@@ -227,7 +237,7 @@ def report(rep, dry):
                 p(f"    - {x}")
             if len(items) > 60:
                 p(f"    … še {len(items) - 60}")
-    if not rep["artikli_new"] and not rep["orders_new"]:
+    if not rep["artikli_new"] and not rep["orders_new"] and not rep["companies_new"] and not rep["layouts_new"]:
         p("  Ni česa prenesti – strežnik že ima vse izbrano.")
 
 
@@ -241,6 +251,7 @@ def main():
     ap.add_argument("--orders", default="", help="only these orders (numbers, comma-separated) with their artikli")
     ap.add_argument("--drawings", default="", help="only these artikli (drawing numbers, comma-separated)")
     ap.add_argument("--dry-run", action="store_true", help="show what would be copied, change nothing")
+    ap.add_argument("--no-profiles", action="store_true", help="leave the company profiles and table layouts of imports")
     a = ap.parse_args()
     if not Path(a.src).is_file():
         raise SystemExit(f"Datoteke {a.src} ni.")
@@ -260,7 +271,7 @@ def main():
         raise SystemExit(f"Različici baz se ne ujemata (vir {src.schema_version}, cilj {dst.schema_version}). "
                          "Najprej obe namestitvi posodobi na isto različico Kosovnic.")
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
-    rep = merge(src, dst, split(a.orders) or None, split(a.drawings) or None, a.dry_run)
+    rep = merge(src, dst, split(a.orders) or None, split(a.drawings) or None, a.dry_run, profiles=not a.no_profiles)
     report(rep, a.dry_run)
 
 

@@ -119,7 +119,9 @@ history, attachments).
 (and sub-assemblies), orders (confirmed ones stay confirmed with their frozen kosovnice), hand-made materials,
 attachments and history. The server's own artikli and orders are never changed: an artikel the server already
 has (same drawing number) stays as it is and the copied orders use it; an order number it already has is
-skipped. All in one go or nothing.
+skipped. Company profiles for imports (Profili podjetij) and their table layouts come along too: the ones the server
+lacks; a company it already has keeps its rules (`--no-profiles` leaves them out; with `--orders` / `--drawings`
+they are not taken). All in one go or nothing.
 
 On the PC: close Kosovnice (its window *and* the black server window, so everything is written into the file),
 then from the Kosovnice folder in PowerShell:

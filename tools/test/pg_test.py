@@ -45,6 +45,11 @@ try:
         net_src = c.get(f"/api/narocila/{N['id']}/report")[1]["net"]
         n_mat = len(c.get("/api/materials?all=1")[1]["items"])
         chk.ok("source ready", net_src > 0, net_src)
+        from harness import upload, xlsx
+        c.post("/api/import/companies", {"name": "PG Firma", "customer": "KUPEC", "rules": {"unit": "cm", "print": {"own": True, "copies": 2}}})
+        co = c.get("/api/import/companies")[1][0]
+        _, pp = upload(c, "pg.xlsx", xlsx([["Pos.", "Benennung", "Menge"], ["1", "lama 8x50", "2"]]))
+        c.post("/api/import/profile", {"signature": pp["signature"], "mapping": pp["mapping"], "headers": pp["headers"], "company_id": co["id"]})
         srv.stop()
 
         chk.head("tools/copy_db.py SQLite → PostgreSQL")
@@ -83,6 +88,13 @@ try:
             chk.ok("same number of materials", len(c2.get("/api/materials?all=1")[1]["items"]) == n_mat)
             code, C = c2.post("/api/artikli", {"drawing_no": "PG-3", "lines": []})
             chk.ok("a new artikel gets the next free id (no clash with copied ids)", code == 200 and C["id"] > B["id"], (code, C))
+            cos = c2.get("/api/import/companies")[1]
+            chk.ok("company profile copied with its layout, rules and id", len(cos) == 1 and cos[0]["id"] == co["id"] and cos[0]["layouts"] == 1
+                   and cos[0]["rules"]["unit"] == "cm" and cos[0]["rules"]["print"]["copies"] == 2, cos)
+            code, C2 = c2.post("/api/import/companies", {"name": "Nova po kopiji"})
+            chk.ok("a new company profile gets the next free id", code == 200 and len(c2.get("/api/import/companies")[1]) == 2, (code, C2))
+            _, p2 = upload(c2, "pg.xlsx", xlsx([["Pos.", "Benennung", "Menge"], ["1", "lama 8x50", "2"]]))
+            chk.ok("the copied layout is used for the same table", (p2.get("company") or {}).get("name") == "PG Firma", p2.get("company"))
 
             chk.head("upgrade of an older PostgreSQL database")
             with psycopg.connect(dsn, autocommit=True) as cc:

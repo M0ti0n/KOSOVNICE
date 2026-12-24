@@ -102,6 +102,11 @@ with suite("Kosovnice – tiskanje risb naravnost na tiskalnik") as (chk, srv):
                 chk.ok("PDF: 2 pages, A3 landscape each", mm == [(420, 297), (420, 297)], mm)
         except ImportError:
             print("SKIP pypdf not installed – pages not counted")
+        for cp, want in (("abc", 1), ("3.0", 3), (99, 20), (-4, 1), (None, 1)):
+            code, r = c.post("/api/risbe/print", {"number": "N26-0901", "paper": "A3", "copies": cp, "items": [{"file": "Z-1.dxf", "sheet": 0}]})
+            chk.ok(f"copies {cp!r} -> {want}", code == 200 and f"-n {want} " in LOG.read_text(encoding="utf-8").splitlines()[-1], (code, r))
+        code, r = c.post("/api/risbe/print", {"number": "N26-0901", "paper": "A3", "items": [{"file": "Z-1.dxf", "sheet": "x"}]})
+        chk.ok("a sheet that is not a number refused, not a crash", code == 400, (code, r))
         code, r = c.post("/api/risbe/print", {"number": "N26-0901", "paper": "A2", "items": [{"file": "Z-4.dxf", "sheet": 0}]})
         chk.ok("A2 -> PLOTTER", code == 200 and r["queue"] == "PLOTTER" and "-d PLOTTER -n 1" in LOG.read_text(encoding="utf-8").splitlines()[-1], (code, r))
         code, r = c.post("/api/risbe/print", {"number": "N26-0901", "paper": "A4", "items": [{"file": "Z-1.dxf", "sheet": 0}]})

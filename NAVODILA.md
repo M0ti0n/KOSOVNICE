@@ -284,12 +284,15 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    **Nastavitve → Profili podjetij**, kjer so tudi vse shranjene oblike tabel (premik k drugemu podjetju, brisanje).
    Za cele zapise, ki jih ni mogoče zamenjati z besedo, je vzorec: vrstica se začne z `re:`, na desni so skupine `\1`, `\2` …,
    npr. `re:^Kotnik enak\. 0*(\d+)x(\d+)x(\d+) = L \1x\1x\2 L=\3` (»Kotnik enak. 030x3x1300« → L 30x30x3, dolžina 1300).
-   Napačen vzorec se ne shrani – sporočilo pove zakaj.
+   Napačen vzorec se ne shrani – sporočilo pove zakaj (tudi vzorec, ki bi bil pri dolgem nazivu prepočasen, npr. `(\d+)+`).
+   Kupec naročila spada k podjetju po celih besedah imena brez pravne oblike: »STEM d.o.o.« zajame »Stem d.o.o.,
+   Ljubljana«, ne pa »SISTEM d.o.o.«; če ustreza več podjetij, velja najdaljše in najbolj enako ime.
    Podjetje ima lahko tudi **lastne nastavitve tiskanja risb** (formati, samo Inventor, končnica zrcaljenega dela, npr.
    `ZR; SP`, število kopij); veljajo za naročila, katerih kupec spada k temu podjetju.
    **Izvozi vse… / Izvozi / Uvozi iz datoteke…** prenese profile (podjetja, pravila, oblike tabel) v datoteko .json
    in iz nje – npr. iz Kosovnic na računalniku na strežnik. Pri uvozu podjetja, ki že obstaja, izberete
    »Zamenjaj obstoječe« (pravila iz datoteke) ali »Dodaj samo novo« (vaša ostanejo, dodajo se manjkajoče oblike tabel).
+   Pokvarjeni ali prepočasni vzorci iz datoteke se izpustijo (vprašanje pred uvozom jih našteje).
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.
    V obe lahko dodajate svoje besede.
    * **Oblike** prevedejo naziv: `pločevina 8` → `PL 8`, `jeklo okroglo 40` → `D 40`, `lama 50x8` → `_50x8`, `RHS 80x40x4` → `CEV P 80x40x4`.

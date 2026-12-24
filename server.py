@@ -498,10 +498,10 @@ class Handler(BaseHTTPRequestHandler):
         if not name:
             raise AppError("Vpiši ime podjetja.")
         cust = "; ".join(x for x in (re.sub(r"\s+", " ", p).strip()[:80] for p in re.split(r"[;\n]", str(d.get("customer") or ""))) if x)[:400]
-        rules = imports.clean_rules(d.get("rules"))
-        bad = next((e for e in map(imports.rule_error, rules["replace"]) if e), "")
+        bad = next((e for e in map(imports.rule_error, imports.clean_rules(d.get("rules"), keep_bad=True)["replace"]) if e), "")
         if bad:
             raise AppError(f"Besede za materiale: {bad}.")
+        rules = imports.clean_rules(d.get("rules"))
         cid = int(d.get("id") or 0)
         db = self.app.db
         same = [r for r in db.q("SELECT id, name FROM import_companies") if r["name"].strip().upper() == name.upper() and r["id"] != cid]

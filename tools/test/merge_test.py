@@ -38,6 +38,13 @@ with suite("Kosovnice – merging a PC's BOMs and orders into the server") as (c
     net_n1 = s.get(f"/api/narocila/{N1['id']}/report")[1]["net"]
     _, N2 = s.post("/api/narocila", {"number": "N26-0102", "lines": [{"pos": "1", "drawing_no": "M-300", "qty": 4}]})
     _, N3 = s.post("/api/narocila", {"number": "N26-0103", "lines": [{"pos": "1", "drawing_no": "M-300", "qty": 1}]})
+    # company profiles made on the PC
+    from harness import upload, xlsx
+    s.post("/api/import/companies", {"name": "PC Firma", "customer": "PC kupec", "rules": {"skip": ["Summe"], "unit": "cm"}})
+    s.post("/api/import/companies", {"name": "Skupna", "rules": {"unit": "m"}})
+    pcc = {c["name"]: c["id"] for c in s.get("/api/import/companies")[1]}
+    _, pp = upload(s, "pc.xlsx", xlsx([["Pos.", "Benennung", "Menge"], ["1", "lama 8x50", "2"]]))
+    s.post("/api/import/profile", {"signature": pp["signature"], "mapping": pp["mapping"], "headers": pp["headers"], "company_id": pcc["PC Firma"]})
     pc.stop()
     src = pc.tmp / "data" / "kosovnice.sqlite"
 
@@ -45,6 +52,7 @@ with suite("Kosovnice – merging a PC's BOMs and orders into the server") as (c
     _, Bd = d.post("/api/artikli", {"drawing_no": "m 200", "drawing_name": "STREŽNIK", "lines": [{"pos": "1", "material_id": mat(d, "IPE 200")["id"], "qty": 1, "length": 100}]})
     d.post("/api/artikli", {"drawing_no": "X-1", "artikel_no": "300500", "lines": []})
     d.post("/api/narocila", {"number": "N26-0102", "name": "STREŽNIKOVO", "lines": []})
+    d.post("/api/import/companies", {"name": "skupna", "customer": "strežnikov", "rules": {"unit": "mm", "skip": ["x"]}})
     dst_srv.stop()
     if os.environ.get("KOS_TEST_PG"):
         from psycopg.conninfo import make_conninfo
@@ -96,6 +104,13 @@ with suite("Kosovnice – merging a PC's BOMs and orders into the server") as (c
     _, n2 = d.get(f"/api/narocila/{nars['N26-0102']['id']}")
     chk.ok("the server's own N26-0102 untouched (skipped)", n2.get("name") == "STREŽNIKOVO" and not n2["lines"] and "N26-0102" in out, n2.get("name"))
     chk.ok("history notes the transfer", any("preneseno" in h["text"] for h in n1.get("history", [])), n1.get("history"))
+    cos = {c["name"]: c for c in d.get("/api/import/companies")[1]}
+    chk.ok("the PC's company profile came along with its layout and rules", "PC Firma" in cos and cos["PC Firma"]["layouts"] == 1
+           and cos["PC Firma"]["rules"]["unit"] == "cm" and cos["PC Firma"]["customer"] == "PC kupec" and "PC Firma" in out, (list(cos), out[-600:]))
+    chk.ok("a company the server already has (same name) keeps the server's rules", cos["skupna"]["rules"]["unit"] == "mm"
+           and cos["skupna"]["customer"] == "strežnikov" and "Skupna" not in cos, cos.get("skupna"))
+    _, pd = upload(d, "pc.xlsx", xlsx([["Pos.", "Benennung", "Menge"], ["1", "lama 8x50", "2"]]))
+    chk.ok("the server now reads the PC's table with that profile", (pd.get("company") or {}).get("name") == "PC Firma", pd.get("company"))
     dst_srv.stop()
 
     chk.head("second run")

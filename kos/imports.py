@@ -753,11 +753,12 @@ def _field_for(text):
     # a header word inside a longer cell: at the start of one of its words ('Masa 1 kos', 'Naziv - oblika …'),
     # or anywhere in a short cell ('Blechdicke'); a sentence beside the table ('purpose is NOT PERMITTED') is no header
     words = [hnorm(w) for w in re.split(r"[\s.\-_/:()\[\],;]+", str(text).upper()) if w]
-    for w in words:            # the first word that names a field decides ('Masa 1 kos' is a mass)
+    for i in range(len(words)):   # the first word that names a field decides ('Masa 1 kos' is a mass);
+        rest = "".join(words[i:])    # a name of several words counts too ('Standard / Št. risbe')
         for f, keys in FIELDS.items():
             for k in keys:
                 kk = hnorm(k)
-                if len(kk) >= 3 and w.startswith(kk):
+                if len(kk) >= 3 and rest.startswith(kk):
                     return f
     if len(t) <= 14:
         for f, keys in FIELDS.items():
@@ -896,6 +897,8 @@ def _replacer(pairs):
 
     def run(text):
         t = str(text or "")
+        if len(t) > 300:         # a name, not a page of text: the rules are for short names
+            return t
         for rx, b in subs:
             try:
                 t = rx.sub(b, t)
@@ -917,7 +920,77 @@ def _rule_tpl(b):
     return lambda m: m.expand(b)
 
 
-def rule_error(pair):
+def _nested_repeat(p):
+    """A repeated group that repeats inside ('(a+)+', '(\\d*x)*'): such patterns can take forever on a long name."""
+    stack, i, n = [], 0, len(p)
+    rep = lambda j: j < n and (p[j] in "*+" or (p[j] == "{" and re.match(r"\{\d*,\d*\}", p[j:]) and not re.match(r"\{\d+\}", p[j:])))
+    inner = []          # per open group: does it repeat something inside
+    while i < n:
+        c = p[i]
+        if c == "\\":
+            i += 2
+            if inner and rep(i):
+                inner[-1] = True
+            continue
+        if c == "[":
+            j = p.find("]", i + 2)
+            i = j + 1 if j > 0 else n
+            if inner and rep(i):
+                inner[-1] = True
+            continue
+        if c == "(":
+            stack.append(i)
+            inner.append(False)
+        elif c == ")" and stack:
+            stack.pop()
+            had = inner.pop()
+            if had and rep(i + 1):
+                return True
+            if inner and (had or rep(i + 1)):
+                inner[-1] = True
+        elif inner and rep(i + 1) and c not in "|":
+            inner[-1] = True
+        i += 1
+    return False
+
+
+_PROBE = r"""
+import json, re, sys
+units = ["a", "1", "a1", "1x", "a ", "1,", "x1 ", "8x50 ", "\u00d8", " -", "..", "aA", "1.", "x", "-1", "L 5"]
+probes = []
+for u in units:
+    t = u * (300 // len(u))
+    probes += [t, t[:-1] + "!", t[:-1] + "\n"]
+for i, p in enumerate(json.loads(sys.stdin.read())):
+    rx = re.compile(p, re.I)
+    for t in probes:
+        rx.search(t)
+    print(i, flush=True)
+"""
+
+
+def slow_patterns(pats, budget=2.0):
+    """Patterns that take too long on a long name (tried on worst-case texts in a separate process, so a pattern that
+    never ends does not stop the server). -> set of the slow ones"""
+    import subprocess
+    import sys
+    slow, todo = set(), [p for p in dict.fromkeys(pats) if p]
+    while todo:
+        try:
+            subprocess.run([sys.executable, "-I", "-c", _PROBE], input=json.dumps(todo), capture_output=True, text=True,
+                           timeout=budget, check=True)
+            break
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+            k = len(out.split())
+            slow.add(todo[k])
+            todo = todo[k + 1:]
+        except (OSError, subprocess.CalledProcessError):
+            break           # no way to try them here: the other checks stay
+    return slow
+
+
+def rule_error(pair, probe=True):
     """Why a 're:' rule can't be used (shown when the company is saved), or ''."""
     a, b = pair
     if str(a)[:3].lower() != "re:":
@@ -927,6 +1000,10 @@ def rule_error(pair):
     rx = _rule_rx(a)
     if not rx:
         return f"»{a}« ni veljaven vzorec"
+    if _nested_repeat(str(a)[3:]):
+        return f"»{a}« ponavlja skupino, ki se že sama ponavlja (npr. (\\d+)+) – tak vzorec lahko ustavi strežnik"
+    if probe and slow_patterns([str(a)[3:].strip()]):
+        return f"»{a}« je pri dolgem nazivu prepočasen – tak vzorec lahko ustavi strežnik"
     for k in re.findall(r"\\(\d+)|\\g<(\d+)>", str(b)):
         n = int(k[0] or k[1])
         if n > rx.groups:
@@ -1110,7 +1187,8 @@ FIT_AUTO = 0.8       # share of a layout's named columns found in a header row t
 FIT_CHOSEN = 0.5     # … when the company is known (chosen by hand or by the order's customer)
 
 
-def clean_rules(r):
+def clean_rules(r, keep_bad=False):
+    """Rules of a company profile as they are kept. keep_bad: leave broken patterns in, so saving can say why."""
     r = r if isinstance(r, dict) else {}
 
     def words(v):
@@ -1127,6 +1205,8 @@ def clean_rules(r):
             x = x.split(" = ", 1) if " = " in x else x.split("=", 1) if "=" in x else None
         if isinstance(x, (list, tuple)) and len(x) >= 2 and str(x[0]).strip():
             a = str(x[0]).strip()
+            if not keep_bad and a[:3].lower() == "re:" and (_nested_repeat(a[3:]) or not _rule_rx(a)):
+                continue           # never kept: broken, or can take forever (an imported file is not checked by hand)
             rep.append([a[:200] if a[:3].lower() == "re:" else a[:60], str(x[1]).strip()[:120]])
     unit = r.get("unit") if r.get("unit") in UNITS else "mm"
     return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit,
@@ -1189,7 +1269,20 @@ def import_profiles(db, data, mode="new", who=""):
         raise ValueError("Datoteka ima preveč profilov.")
     have = {r["name"].strip().upper(): r["id"] for r in db.q("SELECT id, name FROM import_companies")}
     lay = {r["signature"]: r for r in db.q("SELECT id, signature, company_id FROM import_profiles")}
-    rep = {"companies_new": [], "companies_existing": [], "layouts_new": 0, "layouts_changed": 0}
+    rep = {"companies_new": [], "companies_existing": [], "layouts_new": 0, "layouts_changed": 0, "rules_dropped": []}
+    rules_of = {}
+    for i, c in enumerate(cos):
+        if isinstance(c, dict):
+            raw = clean_rules(c.get("rules"), keep_bad=True)["replace"]
+            rules_of[i] = clean_rules(c.get("rules"))
+            kept = {a for a, _ in rules_of[i]["replace"]}
+            rep["rules_dropped"] += [f"{c.get('name')}: {a}" for a, _ in raw if a not in kept]
+    slow = slow_patterns([a[3:].strip() for r in rules_of.values() for a, _ in r["replace"] if a[:3].lower() == "re:"])
+    for i, r in rules_of.items():
+        for a, _ in r["replace"]:
+            if a[:3].lower() == "re:" and a[3:].strip() in slow:
+                rep["rules_dropped"].append(f"{cos[i].get('name')}: {a}")
+        r["replace"] = [x for x in r["replace"] if not (x[0][:3].lower() == "re:" and x[0][3:].strip() in slow)]
 
     def layout(L, cid):
         if not isinstance(L, dict):
@@ -1214,7 +1307,7 @@ def import_profiles(db, data, mode="new", who=""):
         save_profile(db, sig, mapping, headers=[str(h) for h in heads] if heads else None, company_id=cid, commit=False)
         lay[sig] = {"id": None, "signature": sig, "company_id": cid}
 
-    for c in cos:
+    for i, c in enumerate(cos):
         if not isinstance(c, dict):
             continue
         name = re.sub(r"\s+", " ", str(c.get("name") or "")).strip()[:80]
@@ -1226,7 +1319,7 @@ def import_profiles(db, data, mode="new", who=""):
             cid = -1                       # only counting: a company that would be created
         if mode != "check":
             row = {"name": name, "customer": str(c.get("customer") or "")[:400], "updated": now(), "who": who,
-                   "rules": json.dumps(clean_rules(c.get("rules")), ensure_ascii=False)}
+                   "rules": json.dumps(rules_of[i], ensure_ascii=False)}
             if not cid:
                 cid = have[name.upper()] = db.insert("import_companies", row)
             elif mode == "replace":
@@ -1265,17 +1358,46 @@ def load_layouts(db):
     return out
 
 
+_LEGAL = re.compile(r"(?<![0-9A-ZČŠŽĆĐ])(D\.?\s*O\.?\s*O|D\.?\s*D|S\.?\s*P|K\.?\s*D|GMBH|AG|KG|LTD|LLC|INC|S\.?\s*R\.?\s*L|"
+                    r"S\.?\s*P\.?\s*A|D\.?\s*O\.?\s*O\.?\s*E\.?\s*L|SE|BV|SAS)\.?(?![0-9A-ZČŠŽĆĐ])")
+
+
+def _cust_words(s):
+    """'Strojna d.o.o. Maribor' -> ['STROJNA', 'MARIBOR']: words of a customer name without the legal form."""
+    return re.findall(r"[0-9A-ZČŠŽĆĐ]+", _LEGAL.sub(" ", str(s or "").upper()))
+
+
+def _cust_in(short, long):
+    """Are the words of one name a run of words of the other ('BO DA' ~ 'BODA' too)? -> matched length or 0"""
+    j = "".join(short)
+    if len(j) < 3:
+        return 0
+    for a in range(len(long)):
+        acc = ""
+        for b in range(a, len(long)):
+            acc += long[b]
+            if acc == j:
+                return len(j)
+            if len(acc) >= len(j) or not j.startswith(acc):
+                break
+    return 0
+
+
 def customer_company(companies, customer):
-    """The company whose customer names match the order's customer ('Strojna d.o.o.' ~ 'STROJNA')."""
-    k = re.sub(r"[^0-9A-ZČŠŽĆĐ]", "", str(customer or "").upper())
-    if len(k) < 3:
+    """The company whose customer names match the order's customer ('Strojna d.o.o. Maribor' ~ 'STROJNA'), by whole
+    words – 'SISTEM d.o.o.' is not 'STEM d.o.o.'. The longest match wins, then the closest name."""
+    k = _cust_words(customer)
+    if len("".join(k)) < 3:
         return None
     best = None
-    for c in companies.values():
+    for c in sorted(companies.values(), key=lambda c: c["id"]):
         for n in re.split(r"[;\n]", c["customer"] or ""):
-            nk = re.sub(r"[^0-9A-ZČŠŽĆĐ]", "", n.upper())
-            if len(nk) >= 3 and (nk in k or k in nk) and (best is None or len(nk) > best[0]):
-                best = (len(nk), c)
+            nk = _cust_words(n)
+            m = max(_cust_in(nk, k), _cust_in(k, nk))
+            # the longest match, then the one with fewest other words ('Strojna d.o.o.' is Strojna, not Strojna group)
+            score = (m, -abs(len("".join(nk)) - len("".join(k))))
+            if m and (best is None or score > best[0]):
+                best = (score, c)
     return best[1] if best else None
 
 

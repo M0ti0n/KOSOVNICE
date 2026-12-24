@@ -190,13 +190,21 @@ py tools/test/mcp_agent_test.py
   export, password guessing, 900 px layout) and the auditor's own import files in `samples/qa_2026_12_23/`.
 * `merge_test.py` – `tools/merge_db.py`: a PC's BOMs and orders into a server database in use – only what is
   missing, the server's own artikli/orders untouched, sub-assemblies, hand-made materials, attachments, confirmed
-  orders with frozen kosovnice, artikel-number clashes, `--dry-run`, `--orders`, a second run adds nothing.
+  orders with frozen kosovnice, artikel-number clashes, `--dry-run`, `--orders`, a second run adds nothing,
+  company profiles (new ones come, the server's own keep their rules).
 * `company_test.py` – company profiles for imports: a layout learnt from a confirmed import, a header with moved and
   added columns, rules (skip, end of list, their words for materials, cm/m), the company by the order's customer,
   chosen by hand or none, order lists (words not applied), a thickness column, layouts from before 2.14, the
   company's own drawing-print settings (formats, copies, mirror suffixes), export and import of profiles (check,
   add only new, replace, odd files); screens: the company picker, a new company from the import panel,
   Nastavitve → Profili podjetij (print settings, download, import from a file).
+* `flow_test.py` – company profiles end to end: which company an order's customer picks (whole words, SISTEM is not
+  STEM, longest and closest name, no customer names), rules on BOM and order-list imports, layouts learnt for
+  both, print settings by customer, rename and delete, patterns refused on save (broken, nested repeat, too slow,
+  missing group), bad patterns left out of an imported file, export → import keeps every rule, header words.
+* `upgrade_test.py` – a 2.13.5 database (made by that version, from git history) opened by this one: schema
+  upgraded, manganese words, data and old layouts kept; new profiles, layouts, printers and settings survive a
+  restart. Skipped without git history.
 * `drawing_bom_test.py` – parts lists on CAD drawings: a name on several lines, the title block under the list
   (smaller text, its own labels, or a company's end word), another header row, centred material texts, a sentence
   on the header line, two-digit positions under centred headers; header words; round sheet parts in the name;

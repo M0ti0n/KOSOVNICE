@@ -527,7 +527,8 @@ async function bindUvoz() {
     if (!nNew && !nOld && !nL) { toast("V datoteki ni ničesar novega."); return; }
     const what = [nNew ? `Nova podjetja (${nNew}): ${chk.companies_new.join(", ")}` : "",
       nOld ? `Že obstajajo (${nOld}): ${chk.companies_existing.join(", ")}` : "",
-      nL ? `Oblike tabel: ${nL}` : ""].filter(Boolean).join("\n");
+      nL ? `Oblike tabel: ${nL}` : "",
+      (chk.rules_dropped || []).length ? `Izpuščeni vzorci (pokvarjeni ali prepočasni): ${chk.rules_dropped.join("; ")}` : ""].filter(Boolean).join("\n");
     const a = nOld
       ? await ask(`${what}\n\n»Zamenjaj obstoječe« prepiše pravila in stolpce obstoječih podjetij s tistimi iz datoteke. »Dodaj samo novo« jih pusti in doda, česar še ni.`,
         { title: `Uvozim profile iz ${f.name}?`, ok: "Zamenjaj obstoječe", alt: "Dodaj samo novo" })
