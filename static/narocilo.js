@@ -185,6 +185,8 @@ const Nar = {
     const bindH = (sel, k) => { const el = $(sel); el.oninput = () => { n[k] = el.value; Nar.setDirty(); Docs.refresh(); }; };
     bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_cref", "customer_ref"); bindH("#n_due", "due_date");
     $("#n_due").addEventListener("change", (e) => e.target.classList.toggle("late", dueLate(n)));
+    $("#n_cust").addEventListener("change", () => Nar.loadSug());    // another customer: its company's sklopi
+    Nar.loadSug();
     $("#n_due").style.setProperty("--due-h", $("#n_cust").offsetHeight + "px");   // the calendar field as tall as the others
     if ($("#n_save")) $("#n_save").onclick = Nar.save;
     if ($("#n_cancel")) $("#n_cancel").onclick = () => Docs.close(Docs.active);
@@ -290,11 +292,42 @@ const Nar = {
 
   // ---------------------------------------------------------------- SKLOPI (groups of order lines)
   skById(id) { return (Nar.n.sklopi || []).find((x) => x.id === id) || null; },
+  // suggested sklopi (Nastavitve → Profili podjetij: shared ones and the order's company's by its customer)
+  skSug: { key: null, list: [], company: null },
+  async loadSug() {
+    const n = Nar.n, key = `${n.id || "new"}|${n.customer || ""}`;
+    if (Nar.skSug.key === key) return;
+    Nar.skSug.key = key;
+    let r;
+    try { r = await App.api("GET", "/api/sklopi/predlogi?customer=" + encodeURIComponent(n.customer || ""), undefined, { quiet: true }); }
+    catch { return; }
+    if (Nar.n !== n || Nar.skSug.key !== key) return;
+    const before = JSON.stringify(Nar.skSug.list);
+    Nar.skSug = { key, list: r.sklopi || [], company: r.company };
+    if (JSON.stringify(Nar.skSug.list) !== before) Nar.render();
+  },
+  // suggestions not yet in this order
+  skFree() { const have = new Set((Nar.n.sklopi || []).map((x) => x.name.toUpperCase())); return Nar.skSug.list.filter((s) => !have.has(s.name)); },
+  // add suggested sklopi and put the lines without a sklop that fit them in (names: those sklopi; all = every one with hits)
+  skApplySug(names, lines, order, list) {
+    const o = order || Nar.n, L = lines || Nar.lines, out = { made: [], placed: 0 };
+    for (const s of (list || Nar.skSug.list).filter((x) => !names || names.includes(x.name))) {
+      const hit = L.filter((l) => !l.sklop && (l.drawing_no || l.artikel_no) && Importer.skMatches(s, l));
+      const have = (o.sklopi || []).find((x) => x.name.toUpperCase() === s.name);
+      if (!hit.length && !have && !names) continue;      // "all": only the ones that have lines
+      const k = have || Nar.skAdd(s.name, o);
+      if (!have) out.made.push(s.name);
+      hit.forEach((l) => (l.sklop = k.id));
+      out.placed += hit.length;
+    }
+    return out;
+  },
   skColor(l) { const k = l.sklop && Nar.skById(l.sklop); return k ? k.color : ""; },
   skSelect(l, i) {
     const sk = Nar.n.sklopi || [], k = l.sklop && Nar.skById(l.sklop);
     return `<select class="c sksel" data-sk="${i}" tabindex="-1" title="Sklop – razdelitev naročila za proizvodnjo" style="${k && k.color ? `border-left:4px solid ${k.color}` : ""}">
       <option value="">—</option>${sk.map((x) => `<option value="${esc(x.id)}" ${x.id === l.sklop ? "selected" : ""}>${esc(x.name)}</option>`).join("")}
+      ${(() => { const f = Nar.frozen() && !Nar.n.id ? [] : Nar.skFree(); return f.length ? `<optgroup label="Predlagani">${f.map((s) => `<option value="__sug:${esc(s.name)}">${esc(s.name)}</option>`).join("")}</optgroup>` : ""; })()}
       <option value="__new">+ nov sklop…</option></select>`;
   },
   skToolbar() {
@@ -426,7 +459,11 @@ const Nar = {
   },
   async setSklop(i, v, sel) {
     const l = Nar.lines[i];
-    if (v === "__new") {
+    if (v.startsWith("__sug:")) {
+      const k = Nar.skAdd(v.slice(6), Nar.n);      // the order is given: an existing one of that name is reused
+      if (!k) { sel.value = l.sklop || ""; return; }
+      v = k.id;
+    } else if (v === "__new") {
       const name = (prompt("Ime novega sklopa (npr. TRANSPORTERJI, POGON, NAKLADALNIK):") || "").trim();
       if (!name) { sel.value = l.sklop || ""; return; }
       const k = Nar.skAdd(name);
@@ -512,11 +549,20 @@ const Nar = {
     const cnt = (id) => L.filter((l) => (l.sklop || "") === id);
     const kg = (ls) => ls.reduce((s, l) => s + (l.net || 0) * (l.qty || 0), 0);
     const none = cnt("");
+    await Nar.loadSug();
+    const free = Nar.frozen() && !Nar.n.id ? [] : Nar.skFree();
+    const auto = L.filter((l) => !l.sklop && Nar.skSug.list.some((s) => Importer.skMatches(s, l))).length;
     box.innerHTML = `
       <p class="small muted" style="margin:0 0 10px">Sklop je oznaka za proizvodnjo (npr. transporterji, pogon, nakladalnik) – na kosovnice ne vpliva.
         Risbo dodeliš v stolpcu <b>Sklop</b> na levi ali tukaj po številki risbe. ${Nar.frozen() ? "Pri potrjenem naročilu se sklopi shranijo takoj." : "Shrani naročilo, ko končaš."}</p>
-      <div style="display:flex;gap:6px;margin-bottom:12px"><input class="f" id="sk_new" placeholder="Nov sklop, npr. TRANSPORTERJI" style="flex:1">
+      <div style="display:flex;gap:6px;margin-bottom:${free.length ? 6 : 12}px"><input class="f" id="sk_new" placeholder="Nov sklop, npr. TRANSPORTERJI" style="flex:1" list="sk_sug">
         <button class="btn sm primary" id="sk_add">+ Dodaj sklop</button></div>
+      <datalist id="sk_sug">${free.map((s) => `<option value="${esc(s.name)}">`).join("")}</datalist>
+      ${free.length ? `<div class="sk-sug" style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:12px">
+        <span class="small muted" title="Nastavitve → Profili podjetij${Nar.skSug.company ? ` · podjetje ${esc(Nar.skSug.company)}` : ""}">Predlagani${Nar.skSug.company ? ` (${esc(Nar.skSug.company)})` : ""}:</span>
+        ${free.map((s) => { const n = L.filter((l) => !l.sklop && Importer.skMatches(s, l)).length;
+          return `<button class="btn sm" data-sksug="${esc(s.name)}" title="${s.match.length ? `dodaj sklop in vanj postavke brez sklopa, ki ustrezajo: ${esc(s.match.join("; "))}` : "dodaj sklop"}">+ ${esc(s.name)}${n ? ` <span class="muted">(${n})</span>` : ""}</button>`; }).join("")}
+        ${auto ? `<button class="btn sm primary" id="sk_auto" title="dodaj predlagane sklope, ki imajo postavke, in vanje postavke brez sklopa">Razporedi po predlogih (${auto})</button>` : ""}</div>` : ""}
       <div class="sk-printbar">
         <span class="small muted">${sk.length ? "Označi sklope in natisni naslovnice map (A3)." : "Naslovnica mape za celo naročilo (A3)."} Predloga: Nastavitve → Tiskanje.</span>
         <span style="flex:1"></span><button class="btn sm" id="sk_draw" title="natisni risbe izbranih sklopov (Inventor A4/A3)">Tiskaj risbe</button><button class="btn sm primary" id="sk_print" ${sk.length ? "" : "data-one"}>Tiskaj mapo</button></div>
@@ -561,6 +607,12 @@ const Nar = {
     };
     selSync();
     $("#sk_add", box).onclick = add;
+    const sugDone = (r) => {
+      toast(r.made.length || r.placed ? `${r.made.length ? `Dodan${r.made.length > 1 ? "i" : ""}: ${r.made.join(", ")}` : ""}${r.placed ? `${r.made.length ? " · " : ""}razporejenih ${nn(r.placed, "postavk")}` : ""}.` : "Ni postavk za predlagane sklope.");
+      if (r.made.length || r.placed) Nar.skChanged();
+    };
+    $$("[data-sksug]", box).forEach((b) => (b.onclick = () => sugDone(Nar.skApplySug([b.dataset.sksug]))));
+    if ($("#sk_auto", box)) $("#sk_auto", box).onclick = () => sugDone(Nar.skApplySug(null));
     $("#sk_new", box).onkeydown = (e) => { if (e.key === "Enter") add(); };
     $$("[data-skn]", box).forEach((inp) => (inp.onchange = () => {
       const v = inp.value.trim().toUpperCase(), k = sk[Number(inp.dataset.skn)];
@@ -1098,6 +1150,16 @@ const Nar = {
     const lines = p.lines.filter((l) => l.drawing_no || l.artikel_no);
     const notes = lines.some((l) => l.note);
     if (p.note_sklop && Nar.impNoteSkFor !== p.token) { Nar.impNoteSk = true; Nar.impNoteSkFor = p.token; }   // the company's profile says: sklopi
+    // suggested sklopi of the company the import found (else of the order's customer) – fetched once per import
+    if (Nar.impSugFor !== p.token) {
+      Nar.impSugFor = p.token; Nar.impSug = [];
+      const q = p.company && p.company.id ? "company=" + p.company.id : "customer=" + encodeURIComponent(Nar.n.customer || "");
+      App.api("GET", "/api/sklopi/predlogi?" + q, undefined, { quiet: true }).then((r) => {
+        if (Nar.imp !== p || !(r.sklopi || []).length) return;
+        Nar.impSug = r.sklopi; Nar.renderImport(box);
+      }).catch(() => {});
+    }
+    const sugHits = (Nar.impSug || []).length ? p.lines.filter((l) => (l.drawing_no || l.artikel_no) && Nar.impSug.some((s) => Importer.skMatches(s, l))).length : 0;
     // what the customer's order says about the order itself: offered for the order's fields (empty ones ticked)
     const o = p.order || {}, n = Nar.n;
     const fmtD = (d) => (d ? d.split("-").reverse().map((x, i) => (i < 2 ? String(Number(x)) : x)).join(". ") : "");
@@ -1112,6 +1174,7 @@ const Nar = {
       ${headHtml}
       ${Importer.mappingHtml(p)}
       ${notes ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="npr. »B10x10S - Obloge« pod nazivom postavke"><input type="checkbox" id="ni_sk" ${Nar.impNoteSk ? "checked" : ""}> opombe uporabi kot SKLOPE (postavke z isto opombo v isti sklop)</label>` : ""}
+      ${sugHits ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="Nastavitve → Profili podjetij: predlagani sklopi z vzorci"><input type="checkbox" id="ni_sug" ${Nar.impSugOff ? "" : "checked"}> razporedi po predlaganih sklopih (${nn(sugHits, "postavk")} ustreza)</label>` : ""}
       <table class="t" style="font-size:12px">
         <tr><th><input type="checkbox" id="ni_all" checked aria-label="vse"></th><th>Poz.</th><th>Risba / artikel</th><th>Naziv</th><th class="num">Kos</th>${notes ? "<th>Opomba</th>" : ""}<th>Povezava</th></tr>
         ${lines.map((l, k) => `<tr><td><input type="checkbox" data-inc="${k}" checked></td><td>${esc(l.pos)}</td>
@@ -1125,6 +1188,7 @@ const Nar = {
     Importer.bindMapping(box, p, "narocilo", (np) => { Nar.imp = np; Nar.renderImport(box); });
     $("#ni_all", box).onchange = (e) => $$("[data-inc]", box).forEach((c) => (c.checked = e.target.checked));
     if ($("#ni_sk", box)) $("#ni_sk", box).onchange = (e) => { Nar.impNoteSk = e.target.checked; };
+    if ($("#ni_sug", box)) $("#ni_sug", box).onchange = (e) => { Nar.impSugOff = !e.target.checked; };
     $("#ni_drop", box).onclick = () => { Nar.imp = null; Nar.render(); };
     $("#ni_ok", box).onclick = () => {
       const inc = $$("[data-inc]", box).filter((c) => c.checked).map((c) => lines[Number(c.dataset.inc)]);
@@ -1132,6 +1196,7 @@ const Nar = {
         name: l.name || (l.artikel ? l.artikel.drawing_name : ""), artikel_no: l.artikel_no || "", artikel_id: l.artikel ? l.artikel.id : null, qty: l.qty || 1,
         note: String(l.note || "").slice(0, 500) }));
       if (notes && Nar.impNoteSk) add.forEach((l) => { const t = l.note.trim(); if (t) { const k = Nar.skAdd(t.slice(0, 60), Nar.n); if (k) l.sklop = k.id; } });
+      const sg = sugHits && $("#ni_sug", box) && $("#ni_sug", box).checked ? Nar.skApplySug(null, add, Nar.n, Nar.impSug) : null;
       const filled = [];
       $$("[data-oh]", box).filter((c) => c.checked).forEach((c) => {
         const h = head.find(([k]) => k === c.dataset.oh);
@@ -1142,7 +1207,7 @@ const Nar = {
       Nar.imp = null; Nar.tab = "uvoz";
       Nar.setDirty();
       Nar.render();
-      toast(`Dodanih ${add.length} postavk${filled.length ? ` · vpisano: ${filled.join(", ")}` : ""} – shrani, da se povežejo.`);
+      toast(`Dodanih ${add.length} postavk${sg && sg.placed ? ` · v predlagane sklope: ${sg.placed}` : ""}${filled.length ? ` · vpisano: ${filled.join(", ")}` : ""} – shrani, da se povežejo.`);
     };
   },
   renderLegacy(box, p) {

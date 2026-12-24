@@ -165,6 +165,8 @@ COMPANY_DEFAULT = {
              "rounding": [{"category": "Okroglo polno", "kind": "bar", "length": 6},
                           {"category": "Lame", "kind": "bar", "length": 6},
                           {"category": "Pločevina", "kind": "sheet", "w": 2000, "h": 1000}]},
+    # suggested sklopi for every order (a company profile adds its own): [{"name", "match": [patterns]}]
+    "sklopi": [],
     # printing an order's drawings: where the order folders are, which drawings are printed
     "drawings": {"root": "", "inventor_only": True, "a4": True, "a3": True, "other": False, "copies": 1, "subs": True, "mirror": True,
                  "printers": {"A4": "", "A3": "", "A2": "", "A1": "", "A0": ""}},
@@ -310,6 +312,8 @@ class Repo:
             raise AppError("Logotip mora biti slika (PNG/JPG/SVG), največ ~1 MB.")
         from .stock import clean_settings   # (here: kos.stock imports this module)
         new["stock"] = clean_settings(new.get("stock"))
+        from .imports import parse_sklopi
+        new["sklopi"] = parse_sklopi(new.get("sklopi"))
         dr = new["drawings"] if isinstance(new.get("drawings"), dict) else dict(COMPANY_DEFAULT["drawings"])
         new["drawings"] = {"root": clean_text(dr.get("root"), 400),
                            **{k: bool(dr.get(k, COMPANY_DEFAULT["drawings"][k])) for k in ("inventor_only", "a4", "a3", "other", "subs", "mirror")},

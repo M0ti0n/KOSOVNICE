@@ -38,6 +38,13 @@ odprejo v brskalniku, brez nameščanja.
   na desni: dodaj sklop, dodeli risbe po vzorcu številke (npr. `1561-03-*`) ali v stolpcu Sklop. Seznam lahko filtriraš
   in razvrstiš po sklopih. V **Poraba materiala** izbereš sklope (nič izbrano = celo naročilo) in natisneš ali izvoziš samo njihovo porabo.
   Sklop na kosovnice ne vpliva, zato ga lahko spreminjaš tudi pri potrjenem naročilu.
+  **Predlagani sklopi**: sklope, ki se ponavljajo med naročili in stroji, vpišeš v Nastavitve → Profili podjetij
+  (skupni za vse kupce – shrani jih skrbnik) ali pri podjetju (Uredi → Naročila – samo za naročila tega kupca).
+  Vsak v svoji vrstici; za **=** lahko dodaš, katere postavke spadajo vanj, ločeno s **;** – vzorec številke risbe
+  z `*` ali besede iz naziva ali opombe postavke, npr. `POGON = 1561-03-*; ET-2`. Naročilo jih ponudi v stolpcu
+  Sklop (skupina »Predlagani«) in na zavihku Sklopi: klik na predlog doda sklop in vanj postavke brez sklopa, ki
+  ustrezajo; **Razporedi po predlogih** naredi to za vse predloge, ki imajo postavke. Pri uvozu seznama v naročilo
+  je kljukica »razporedi po predlaganih sklopih«. Postavke, ki so že v sklopu, ostanejo, kjer so.
 * **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec, **Naročilo kupca** (številka
   njihove naročilnice, npr. 26/0123; po njej se tudi išče) in **Rok dobave** (klik na
   koledarček ali vpiši datum; minuli rok je rdeč – tudi v seznamu naročil v Iskanju, kjer se da po roku razvrstiti;

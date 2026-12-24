@@ -207,6 +207,10 @@ py tools/test/mcp_agent_test.py
   over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
   the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
   learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
+* `sklopi_test.py` – suggested sklopi: the shared list (admin only with sign-in) and a company's own (kept through
+  export → import and restarts), which ones an order of a customer gets, the Sklop column's 'Predlagani', the Sklopi
+  tab (one, or all with lines – note, name words, drawing patterns; lines in a sklop stay), import into them,
+  editing both lists on screen.
 * `upgrade_test.py` – a 2.13.5 database (made by that version, from git history) opened by this one: schema
   upgraded, manganese words, data and old layouts kept; new profiles, layouts, printers and settings survive a
   restart. Skipped without git history.

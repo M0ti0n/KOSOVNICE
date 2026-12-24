@@ -1268,11 +1268,46 @@ def clean_rules(r, keep_bad=False):
     unit = r.get("unit") if r.get("unit") in UNITS else "mm"
     on = r.get("order_note") if r.get("order_note") in ORDER_NOTE else "note"
     return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit,
-            "order_note": on, "print": clean_print(r.get("print"))}
+            "order_note": on, "sklopi": parse_sklopi(r.get("sklopi")), "print": clean_print(r.get("print"))}
 
 
 # where the second line under an order line's name goes (a customer's order): its note, the name, or a sklop
 ORDER_NOTE = ("note", "name", "sklop")
+
+
+def parse_sklopi(v):
+    """Suggested sklopi as kept: [{"name": "POGON", "match": ["1561-03-*", "ET-2"]}]. Takes that list, or lines of
+    text 'POGON = 1561-03-*; ET-2' (a pattern with * or ? is a drawing number, other text is found in the line's
+    note or name as whole words)."""
+    if isinstance(v, str):
+        v = v.splitlines()
+    out, seen = [], set()
+    for x in (v if isinstance(v, list) else [])[:300]:
+        if isinstance(x, dict):
+            name, match = x.get("name"), x.get("match")
+        else:
+            name, _, rest = str(x or "").partition("=")
+            match = rest.split(";")
+        name = re.sub(r"\s+", " ", str(name or "")).strip().upper()[:60]
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        m = [re.sub(r"\s+", " ", str(p or "")).strip()[:60] for p in (match if isinstance(match, list) else [])]
+        out.append({"name": name, "match": list(dict.fromkeys(p for p in m if p))[:20]})
+    return out
+
+
+def sklop_suggestions(companies, shared, customer="", company=None):
+    """The sklopi offered on an order: the order's company's own first (by its customer, or the given company id),
+    then the shared ones it doesn't have. -> {"company": name or None, "sklopi": [{name, match, from}]}"""
+    co = companies.get(company) if company else customer_company(companies, customer)
+    out, have = [], set()
+    for src, lst in (("podjetje", (co or {}).get("rules", {}).get("sklopi") or []), ("skupno", parse_sklopi(shared))):
+        for s in lst:
+            if s["name"] not in have:
+                have.add(s["name"])
+                out.append(dict(s, **{"from": src}))
+    return {"company": co["name"] if co else None, "sklopi": out}
 
 
 PRINT_KEYS = ("a4", "a3", "other", "inventor_only", "mirror")

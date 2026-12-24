@@ -484,6 +484,12 @@ class Handler(BaseHTTPRequestHandler):
             self.app.db.exec("UPDATE import_profiles SET company_id=? WHERE id=?", (cid, int(d.get("id") or 0)))
         self.ok({"ok": True})
 
+    def sklop_suggestions(self, qs):
+        """Sklopi offered on an order: its company's (by the customer) and the shared ones."""
+        cid = str(qs.get("company") or "")
+        self.ok(imports.sklop_suggestions(imports.load_companies(self.app.db), self.app.repo.company().get("sklopi"),
+                                          str(qs.get("customer") or ""), int(cid) if cid.isdigit() else None))
+
     def companies_list(self, qs):
         comp = imports.load_companies(self.app.db)
         n = {}
@@ -1290,6 +1296,7 @@ ROUTES = [
     (r"/api/import/profiles/delete", "POST", H.profile_delete),
     (r"/api/import/profiles/assign", "POST", H.profile_assign),
     (r"/api/import/companies", "GET", H.companies_list),
+    (r"/api/sklopi/predlogi", "GET", H.sklop_suggestions),
     (r"/api/import/companies", "POST", H.company_save),
     (r"/api/import/companies/delete", "POST", H.company_delete),
     (r"/api/import/companies/export", "GET", H.companies_export),

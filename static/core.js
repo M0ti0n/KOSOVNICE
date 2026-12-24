@@ -21,7 +21,7 @@ const SL_FORMS = {
   vrstic: ["vrstica", "vrstici", "vrstice", "vrstic"], risb: ["risba", "risbi", "risbe", "risb"],
   naročil: ["naročilo", "naročili", "naročila", "naročil"], materialov: ["material", "materiala", "materiali", "materialov"],
   datotek: ["datoteka", "datoteki", "datoteke", "datotek"], pozicij: ["pozicija", "poziciji", "pozicije", "pozicij"],
-  kosovnic: ["kosovnica", "kosovnici", "kosovnice", "kosovnic"],
+  kosovnic: ["kosovnica", "kosovnici", "kosovnice", "kosovnic"], sklopov: ["sklop", "sklopa", "sklopi", "sklopov"],
 };
 function nn(n, word, shown) {
   const f = SL_FORMS[word], k = Math.abs(Math.round(Number(n) || 0)) % 100;

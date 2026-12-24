@@ -489,6 +489,12 @@ function nsUvoz() {
       <button class="btn sm" id="u_exp" title="vsa podjetja in vse oblike tabel v datoteko .json – za drugo Kosovnice ali za shranitev">Izvozi vse…</button>
       <label class="btn sm" title="profile iz datoteke, ki jo je izvozila Kosovnice">Uvozi iz datoteke…<input type="file" hidden id="u_imp" accept=".json,application/json"></label></div>
     <div id="u_co" class="muted small">Nalagam…</div>
+    <h3>Predlagani sklopi za vse kupce</h3>
+    <p class="small muted">Sklopi, ki jih naročilo ponudi (v stolpcu Sklop in na zavihku Sklopi), ker se ponavljajo med naročili in stroji.
+      Vsak v svoji vrstici. Za <b>=</b> lahko dodaš, katere postavke spadajo vanj (ločeno s <b>;</b>): vzorec številke risbe z <b>*</b> ali besede iz naziva ali opombe
+      postavke – npr. <span class="mono">POGON = 1561-03-*; ET-2</span>. Podjetje ima lahko še svoje (Uredi podjetje → Naročila); ta veljajo za vse.</p>
+    <textarea class="f mono" id="u_sk" rows="6" style="width:100%;max-width:720px" placeholder="TRANSPORTERJI&#10;POGON = 1561-03-*&#10;NAKLADALNIK = nakladalnik">${esc(Importer.skText(NS.c.sklopi))}</textarea>
+    <div style="margin:6px 0 16px"><button class="btn sm primary" id="u_sksave">Shrani sklope</button> <span class="small muted">skupna nastavitev${App.company.has_password || Auth.required ? " – shrani jo skrbnik" : ""}</span></div>
     <h3>Shranjene oblike tabel</h3>
     <p class="small muted">Nastanejo same, ko pri uvozu potrdiš stolpce. Če uvoz bere napačne stolpce, obliko izbriši – ali pri uvozu popravi stolpce in potrdi.</p>
     <div id="u_lay" class="muted small">Nalagam…</div>`;
@@ -500,6 +506,7 @@ async function bindUvoz() {
     drawing_no: "Št. risbe", artikel_no: "Artikel", note: "Opomba", mass: "Masa", thick: "Debelina" };
   const sum = (r) => [r.skip.length ? `preskoči: ${r.skip.join(", ")}` : "", r.stop.length ? `konec pri: ${r.stop.join(", ")}` : "",
     r.replace.length ? `${nn(r.replace.length, "besed")} za materiale` : "", r.unit !== "mm" ? `mere v ${r.unit}` : "",
+    (r.sklopi || []).length ? `${nn(r.sklopi.length, "sklopov")}` : "",
     r.print && r.print.own ? `tisk: ${["a4", "a3", "other"].filter((k) => r.print[k]).map((k) => (k === "other" ? "večji" : k.toUpperCase())).join("/") || "nič"}${r.print.inventor_only ? "" : ", vse risbe"}${r.print.mirror ? ` · zrcaljeni ${r.print.mirror_suffix}` : ""}${r.print.copies > 1 ? ` · ${r.print.copies}×` : ""}` : ""]
     .filter(Boolean).join(" · ");
   $("#u_co").innerHTML = cos.length ? `<table class="t"><tr><th>Podjetje</th><th>Kupec v naročilih</th><th>Pravila</th><th class="num">Oblik tabel</th><th></th></tr>
@@ -515,6 +522,12 @@ async function bindUvoz() {
       <td class="small muted">${esc((p.updated || "").replace("T", " ").slice(0, 16))}</td>
       <td><button class="rowx" data-pdel="${i}" title="izbriši obliko tabele" aria-label="izbriši obliko tabele">✕</button></td></tr>`).join("")}</table>` : "Ni shranjenih oblik tabel.";
   $("#u_new").onclick = async () => { if (await Importer.editCompany(null)) bindUvoz(); };
+  $("#u_sksave").onclick = async () => {
+    try { App.company = await App.api("PUT", "/api/company", { sklopi: $("#u_sk").value }); } catch { return; }
+    NS.c.sklopi = App.company.sklopi;
+    $("#u_sk").value = Importer.skText(App.company.sklopi);
+    toast(`Shranjeno: ${nn(App.company.sklopi.length, "sklopov")}.`);
+  };
   $("#u_exp").onclick = () => download("/api/import/companies/export");
   $$("[data-cexp]").forEach((b) => (b.onclick = () => download(`/api/import/companies/export?id=${b.dataset.cexp}`)));
   $("#u_imp").onchange = async (e) => {

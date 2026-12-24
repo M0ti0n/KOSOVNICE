@@ -141,6 +141,17 @@ const Importer = {
   },
 
   /* ---------- mapping bar (table imports): company profile + columns */
+  // suggested sklopi as text, one per line: 'POGON = 1561-03-*; ET-2'
+  skText(list) { return (list || []).map((s) => s.name + (s.match && s.match.length ? " = " + s.match.join("; ") : "")).join("\n"); },
+  // does an order line belong to a suggested sklop? * or ? = drawing number pattern; other text = whole words of name or note
+  skMatches(s, l) {
+    const norm = (t) => String(t || "").toUpperCase().replace(/\s+/g, " ").trim();
+    return (s.match || []).some((p) => {
+      if (/[*?]/.test(p)) return new RegExp("^" + p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$", "i").test(String(l.drawing_no || "").trim());
+      const w = norm(p), hay = ` ${norm(l.note)} | ${norm(l.name)} `.replace(/[^0-9A-ZČŠŽĆĐ\-]+/g, " ");
+      return w && ` ${hay} `.includes(` ${w.replace(/[^0-9A-ZČŠŽĆĐ\-]+/g, " ").trim()} `);
+    });
+  },
   REASON: { glava: "po glavi tabele", "podobna glava": "po podobni glavi tabele", kupec: "po kupcu naročila", dokument: "po imenu v dokumentu", izbrano: "izbrano" },
   mappingHtml(prev) {
     if (prev.kind !== "table" || !prev.headers || !prev.headers.length) return "";
@@ -239,6 +250,8 @@ const Importer = {
         <h3 style="margin:14px 0 4px">Naročila</h3>
         <div class="fl lc">Druga vrstica pod nazivom postavke <span class="muted">– npr. ime stroja ali dodatek k nazivu v vrstici pod nazivom</span>
           <div class="seg" id="co_onote" style="margin-top:4px">${[["note", "v opombo"], ["name", "k nazivu"], ["sklop", "v sklop"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.order_note || "note") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+        <label class="fl lc" style="margin-top:8px">Predlagani sklopi <span class="muted">– vsak v svoji vrstici; za = vzorec risbe (1561-03-*) ali besede iz naziva/opombe, ločeno s ;</span>
+          <textarea class="f mono" id="co_sk" rows="4" placeholder="ELEVATOR = ET-1; ET-2&#10;POLŽ = polž&#10;OKVIR = 1663-01-*">${esc(Importer.skText(r.sklopi))}</textarea></label>
         <h3 style="margin:14px 0 4px">Tiskanje risb</h3>
         <label class="ns-ck"><input type="checkbox" id="co_pown" ${pr.own ? "checked" : ""}> lastne nastavitve za risbe tega podjetja
           <span class="muted small">– velja za naročila s kupcem tega podjetja; sicer skupne (Nastavitve → Tiskanje)</span></label>
@@ -270,7 +283,7 @@ const Importer = {
           try {
             const saved = await App.api("POST", "/api/import/companies", { id: c ? c.id : null, name: $("#co_name", box).value, customer: $("#co_cust", box).value,
               layout_signature: o.signature || "",
-              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, order_note: onote, print: printRules(), replace: lines("#co_rep").map(cut) } });
+              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, order_note: onote, sklopi: $("#co_sk", box).value, print: printRules(), replace: lines("#co_rep").map(cut) } });
             done = true; close(); toast(`Podjetje ${saved.name} shranjeno.`); resolve(saved);
           } catch (e) { /* message shown by App.api */ }
         };
