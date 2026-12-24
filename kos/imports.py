@@ -149,7 +149,8 @@ def _read_sheets(filename, data):
     if ext == ".pdf":
         if not data.lstrip()[:5].startswith(b"%PDF"):
             raise ValueError(f"Datoteka {filename} ni PDF – je poškodovana ali ima napačno končnico.")
-        return [("pdf", read_pdf(data))]
+        rows, info = read_pdf(data)
+        return [("pdf", rows, info)]
     if ext == ".dxf":
         rows, title = read_dxf(data)
         return [("dxf", rows, title)]
@@ -244,8 +245,8 @@ def read_pdf_list(pdf):
         '1.1018-02-11B  ROČICA  2kos  14. 09. 2026'   (+ a second line under the name -> note)
     Columns come from the header words (Naziv …, Količina …). The drawing number may run into the name
     column, so the split is where the name's own text starts (the PDF draws each cell as its own text).
-    -> table rows [header, …] or None"""
-    hdr, rows, last = None, [], None
+    -> (table rows [header, …], {"list": True, "header_top", "dates": due date of each line}) or None"""
+    hdr, rows, last, hdr_first = None, [], None, None
     for page in pdf.pages[:60]:
         words = page.extract_words()
         for w in words:
@@ -255,6 +256,7 @@ def read_pdf_list(pdf):
                 q = next((o for o in same if _field_for(o["text"]) == "qty" and o["x0"] > w["x0"]), None)
                 if q:
                     hdr = {"name": w["x0"], "qty": q["x0"], "top": w["top"], "page": page.page_number}
+                    hdr_first = hdr_first or hdr
                     break
         if not hdr:
             continue
@@ -289,17 +291,24 @@ def read_pdf_list(pdf):
                 if not m or not qm:
                     last = None
                     continue
-                last = [m.group(1), m.group(2).strip(), rest[:qm[-1].start()].strip(" /,;-"), qm[-1].group("q"), "", top]
+                after = rest[qm[-1].end():]
+                dm = DATE_RX.search(after)
+                last = [m.group(1), m.group(2).strip(), rest[:qm[-1].start()].strip(" /,;-"), qm[-1].group("q"), "", top,
+                        _date(dm.group(0)) if dm else ""]
                 rows.append(last)
             elif last is not None and abs(first["x0"] - hdr["name"]) < 1 and top - last[5] < 25 and not last[4]:
                 last[4] = _text_of([c for c in ch if c["x0"] < hdr["qty"] - 1])   # second line under the name
             else:
                 last = None
-    if len(rows) < 2:
+    if not rows:
         return None
+    if len(rows) < 2 and not re.search(r"naro[čc]il|bestell|order|auftrag", pdf.pages[0].extract_text() or "", re.I):
+        return None        # one line that looks like a position is not enough, unless the paper is an order
     six = sum(1 for r in rows if re.fullmatch(r"\d{6}", r[1]))
     head = ["Poz.", "Artikel" if six > len(rows) * 0.8 else "Št. risbe", "Naziv", "Kos", "Opomba"]
-    return [head] + [r[:5] for r in rows]
+    out = [head] + [r[:5] for r in rows]
+    out_info = {"list": True, "header_top": hdr_first["top"] if hdr_first else None, "dates": [r[6] for r in rows]}
+    return out, out_info
 
 
 def _pdf_continued(best, at, tables):
@@ -342,12 +351,60 @@ def read_pdf(data):
                 words_all.append({"x": w["x0"], "y": -w["top"] - page.page_number * 10000, "h": w["bottom"] - w["top"],
                                   "text": w["text"], "page": page.page_number})
         if best and best_score >= 200:
-            return _pdf_continued(best, best_at, tables)
+            return _pdf_continued(best, best_at, tables), pdf_info(pdf)
         listed = read_pdf_list(pdf)
         if listed:
-            return listed
+            return listed[0], pdf_info(pdf, listed[1])
+        info = pdf_info(pdf)
     rows = rows_from_positioned(words_all, merge_words=True, paged=True)
-    return rows or (best or [])
+    return rows or (best or []), info
+
+
+DATE_RX = re.compile(r"(?<!\d)(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4})(?!\d)")
+ORDER_RX = re.compile(r"(?:naro[čc]ilnica|naro[čc]ilo|bestellung|purchase\s+order|order)\s*(?:št\.?|stevilka|številka|nr\.?|no\.?|nummer)?"
+                      r"\s*[:#]?\s*([A-Z]{0,4}[\d][\w/.\-]*\d)", re.I)
+DUE_RX = re.compile(r"(?:datum\s+dobave|rok\s+dobave|dobavni\s+rok|liefertermin|lieferdatum|delivery\s+date)[^:\n]{0,60}:?\s*"
+                    r"(\d{1,2}\.\s?\d{1,2}\.\s?\d{4})", re.I)
+
+
+def _date(t):
+    """'8. 1. 2027' -> '2027-01-08' ('' when it is no date)"""
+    m = DATE_RX.search(str(t or ""))
+    if not m:
+        return ""
+    d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    try:
+        from datetime import date
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return ""
+
+
+def pdf_info(pdf, listed=None):
+    """What an order on paper says besides its lines: the customer's order number, the delivery date and the text
+    of its letterhead (to find the company that sent it). -> {"order": {...}, "letterhead": text, "list": bool}"""
+    info = {"list": bool(listed), "order": {}, "letterhead": "", "dates": (listed or {}).get("dates") or []}
+    try:
+        p1 = pdf.pages[0]
+        text = p1.extract_text() or ""
+        top = (listed or {}).get("header_top") or p1.height * 0.4
+        info["letterhead"] = " ".join(w["text"] for w in p1.extract_words() if w["top"] < top)[:3000]
+    except Exception:  # noqa – a page that can't give its text: no extra information, the lines still come
+        return info
+    o = info["order"]
+    m = ORDER_RX.search(text)
+    if m:
+        o["ref"] = m.group(1)[:40]
+    m = DUE_RX.search(text)
+    due = _date(m.group(1)) if m else ""
+    dates = sorted({d for d in (listed or {}).get("dates") or [] if d})
+    if dates:
+        o["line_dates"] = dates
+    if not due and dates:
+        due = dates[0]        # the earliest a line is due
+    if due:
+        o["due_date"] = due
+    return info
 
 
 # ---------------------------------------------------------------- DXF
@@ -1209,8 +1266,13 @@ def clean_rules(r, keep_bad=False):
                 continue           # never kept: broken, or can take forever (an imported file is not checked by hand)
             rep.append([a[:200] if a[:3].lower() == "re:" else a[:60], str(x[1]).strip()[:120]])
     unit = r.get("unit") if r.get("unit") in UNITS else "mm"
+    on = r.get("order_note") if r.get("order_note") in ORDER_NOTE else "note"
     return {"skip": words(r.get("skip")), "stop": words(r.get("stop")), "replace": rep, "unit": unit,
-            "print": clean_print(r.get("print"))}
+            "order_note": on, "print": clean_print(r.get("print"))}
+
+
+# where the second line under an order line's name goes (a customer's order): its note, the name, or a sklop
+ORDER_NOTE = ("note", "name", "sklop")
 
 
 PRINT_KEYS = ("a4", "a3", "other", "inventor_only", "mirror")
@@ -1425,9 +1487,11 @@ def layout_fit(layout, row_norm, sig):
     return found / len(named), m
 
 
-def plan_sheet(rows, layouts, companies, company=None, customer=""):
+def plan_sheet(rows, layouts, companies, company=None, customer="", doc_text="", fixed=False):
     """Header row, columns and company for one sheet.
-    company: None = automatic (layout by header, else the order's customer), 0 = none, id = that company."""
+    company: None = automatic (layout by header, else the order's customer, else a company named in the paper's
+    letterhead – doc_text), 0 = none, id = that company. fixed: the columns are known (an order printed as text
+    lines): no saved layouts – their header is ours, the same for every sender."""
     hi, kmap = detect_header(rows)
     kscore = _header_score(rows[hi])[0] if hi is not None else 0
     plan = {"header_i": hi if hi is not None else 0, "mapping": kmap, "layout": None, "fit": 0, "company": None,
@@ -1438,7 +1502,7 @@ def plan_sheet(rows, layouts, companies, company=None, customer=""):
     want = company if company is not None else (cust["id"] if cust else None)
     norm = [[hnorm(c if isinstance(c, str) else cell(c)) for c in r] for r in rows[:40]]
     best = None
-    for L in layouts:
+    for L in ([] if fixed else layouts):
         if company is not None and L["company_id"] != company:
             continue
         for i, rn in enumerate(norm):
@@ -1470,7 +1534,58 @@ def plan_sheet(rows, layouts, companies, company=None, customer=""):
     if want is not None and companies.get(want):
         plan["company"] = companies[want]
         plan["reason"] = "izbrano" if company is not None else "kupec"
+    elif company is None and doc_text:
+        co = customer_company(companies, doc_text)
+        if co:
+            plan.update(company=co, reason="dokument")
     return plan
+
+
+def _sl_date(iso):
+    y, m, d = iso.split("-")
+    return f"{int(d)}. {int(m)}. {y}"
+
+
+def order_lines(lines, rows, pinfo, co):
+    """Order lines from a customer's order: a line due on another day than the order says so in its note; the
+    second line under a name goes where the company's profile says (note, name, or sklop – chosen on screen)."""
+    dates = pinfo.get("dates") or []
+    by_pos = {str(r[0]): d for r, d in zip(rows[1:], dates) if d} if pinfo.get("list") else {}
+    due = (pinfo.get("order") or {}).get("due_date") or ""
+    join = bool(co and co["rules"].get("order_note") == "name")
+    for l in lines:
+        if join and l.get("note"):
+            l["name"] = f"{l.get('name') or ''} {l['note']}".strip()[:200]
+            l["note"] = ""
+        d = by_pos.get(str(l.get("pos") or ""))
+        if d and due and d != due:
+            l["note"] = "; ".join(x for x in (l.get("note"), f"rok {_sl_date(d)}") if x)
+
+
+def order_warnings(lines, purpose):
+    if purpose != "narocilo":
+        return []
+    seen, twice = {}, []
+    for l in lines:
+        k = re.sub(r"[\s\-_.]+", "", str(l.get("drawing_no") or "")).upper()
+        if k:
+            if k in seen and k not in twice:
+                twice.append(k)
+            seen.setdefault(k, []).append(str(l.get("pos") or "?"))
+    return [f"Risba {next(l['drawing_no'] for l in lines if re.sub(r'[\s\-_.]+', '', str(l.get('drawing_no') or '')).upper() == k)} "
+            f"je v naročilu večkrat (poz. {', '.join(seen[k])}) – preveri, ali gre za isti kos." for k in twice]
+
+
+def order_head(pinfo, co):
+    """For the order screen: the customer's order number, the delivery date and the customer (the company's
+    first customer name) – offered to fill the order's empty fields."""
+    o = dict((pinfo or {}).get("order") or {})
+    if co:
+        o["customer"] = next((x.strip() for x in re.split(r"[;\n]", co["customer"] or "") if x.strip()), co["name"])
+    if len(o.get("line_dates") or []) > 1:
+        o["dates_note"] = "Postavke imajo različne roke dobave (" + ", ".join(_sl_date(d) for d in o["line_dates"][:6]) + \
+            ") – rok naročila je najzgodnejši, drugačni so v opombi postavke."
+    return o
 
 
 def save_profile(db, sig, mapping, headers=None, company_id=False, commit=True):
@@ -1519,16 +1634,24 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
                 "machine_lines": propose(parsed["machine_lines"], matcher, repo.groups), "warnings": parsed["warnings"]}
     layouts, companies = load_layouts(db), load_companies(db)
     plans = {}
+
+    def info_of(s):
+        return (s[2] or {}) if s[0] == "pdf" and len(s) > 2 else {}
+
+    def plan_of(s):
+        i = info_of(s)
+        return plan_sheet(s[1], layouts, companies, company, customer, i.get("letterhead", ""), bool(i.get("list")))
     if sheet:
         sh = next((s for s in sheets if s[0] == sheet), sheets[0])
     else:  # the sheet a saved layout fits, else the one with the best header
         def rank(s):
-            plans[id(s)] = pl = plan_sheet(s[1], layouts, companies, company, customer)
+            plans[id(s)] = pl = plan_of(s)
             return (pl["fit"], pl["kscore"])
         sh = max(sheets, key=rank)
-    plan = plans.get(id(sh)) or plan_sheet(sh[1], layouts, companies, company, customer)
+    plan = plans.get(id(sh)) or plan_of(sh)
     rows = sh[1]
-    if len(sh) > 2:
+    pinfo = info_of(sh)
+    if len(sh) > 2 and sh[0] != "pdf":
         title = sh[2] or {}
     header_i, mapping = plan["header_i"], plan["mapping"]
     headers = rows[header_i] if rows else []
@@ -1559,6 +1682,7 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             l["artikel"] = {"id": a["id"], "drawing_no": a["drawing_no"], "drawing_name": a["drawing_name"]} if a else None
             l["warn"] = [w.replace("številka: ", "", 1) for w in l.pop("qwarn", []) if w.startswith(("količina", "številka: "))]
             l.pop("cells", None)
+        order_lines(lines, rows, pinfo, co)
     return {"kind": "table", "sheet": sh[0], "sheets": [s[0] for s in sheets], "headers": headers,
             "mapping": {str(k): v for k, v in mapping.items()},
             "profile_used": bool(plan["layout"]) and mapping_override is None,
@@ -1566,6 +1690,8 @@ def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None
             "company_sel": "auto" if company is None else company, "customer": customer or "",
             "companies": sorted(({"id": c["id"], "name": c["name"], "customer": c["customer"]} for c in companies.values()),
                                 key=lambda c: c["name"].upper()),
-            "signature": sig, "lines": lines, "warnings": [] if mapping else
-            ["Glave tabele nisem prepoznal – določi stolpce ročno."], "title": title,
+            "signature": "" if pinfo.get("list") else sig, "lines": lines, "warnings": ([] if mapping else
+            ["Glave tabele nisem prepoznal – določi stolpce ročno."]) + order_warnings(lines, purpose), "title": title,
+            "order": order_head(pinfo, co) if purpose == "narocilo" else {},
+            "note_sklop": bool(co and co["rules"].get("order_note") == "sklop"),
             "fields": FIELD_LABELS}

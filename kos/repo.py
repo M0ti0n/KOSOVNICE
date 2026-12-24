@@ -1293,12 +1293,12 @@ class Repo:
 
     # ================================================================ naročila
     def search_narocila(self, q="", status=""):
-        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.due_date, n.status, n.updated, n.author, n.created, n.created_by,
+        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.customer_ref, n.due_date, n.status, n.updated, n.author, n.created, n.created_by,
                                    (SELECT COUNT(*) FROM nar_lines l WHERE l.narocilo_id=n.id) AS n_lines
                             FROM narocila n""")
         toks = [nkey(t) for t in str(q or "").split() if nkey(t)]
         if toks:
-            rows = [r for r in rows if all(t in nkey(f"{r['number']} {r['name']} {r['customer']}") for t in toks)]
+            rows = [r for r in rows if all(t in nkey(f"{r['number']} {r['name']} {r['customer']} {r['customer_ref'] or ''}") for t in toks)]
         if status:
             rows = [r for r in rows if r["status"] == status]
         rows.sort(key=lambda r: r["updated"] or "", reverse=True)
@@ -1486,7 +1486,7 @@ class Repo:
                           "note": clean_text(ln.get("note"), 500),
                           "sklop": str(ln.get("sklop") or "") if str(ln.get("sklop") or "") in sk_ids else ""})
         head = {"number": number, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
-                "due_date": clean_date(data.get("due_date")),
+                "due_date": clean_date(data.get("due_date")), "customer_ref": clean_text(data.get("customer_ref"), 60),
                 "note": clean_text(data.get("note"), 2000), "sklopi": json.dumps(sklopi, ensure_ascii=False)}
         # an artikel number typed in the order goes to the artikel when that has none yet (SAOP gives the number
         # when the order is opened there); first check that no other artikel has it, before anything is written
@@ -1699,7 +1699,7 @@ class Repo:
                 rep["ws_rules"] = snap["whole_sheet"]      # the Excel formulas use the same frozen rule
         else:
             rep = calc.explode(self.artikel, self.mat_dict(), roots, self.groups)
-        rep["root"] = {k: n.get(k) for k in ("id", "number", "name", "customer", "due_date", "status", "confirmed_at")}
+        rep["root"] = {k: n.get(k) for k in ("id", "number", "name", "customer", "customer_ref", "due_date", "status", "confirmed_at")}
         rep["count"] = count
         names = {s["id"]: s["name"] for s in all_sk}
         rep["sklopi"] = [names.get(s, "brez sklopa" if s == "-" else s) for s in sel]   # what this report covers

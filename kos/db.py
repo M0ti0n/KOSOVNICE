@@ -66,6 +66,7 @@ TABLES = {
         ("created", "S"), ("updated", "S"), ("author", "S"), ("created_by", "S"),
         ("sklopi", "T"),   # SKLOPI: groups of order lines for production (JSON list of {id, name, color})
         ("due_date", "S"), # ROK DOBAVE: YYYY-MM-DD or ""
+        ("customer_ref", "S"),  # NAROČILO KUPCA: the customer's own order number (e.g. 26/0123)
     ],
     "nar_lines": [
         ("id", "ID"), ("narocilo_id", "I"), ("sort", "I"), ("pos", "S"), ("artikel_id", "I"),

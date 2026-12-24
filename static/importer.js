@@ -141,7 +141,7 @@ const Importer = {
   },
 
   /* ---------- mapping bar (table imports): company profile + columns */
-  REASON: { glava: "po glavi tabele", "podobna glava": "po podobni glavi tabele", kupec: "po kupcu naročila", izbrano: "izbrano" },
+  REASON: { glava: "po glavi tabele", "podobna glava": "po podobni glavi tabele", kupec: "po kupcu naročila", dokument: "po imenu v dokumentu", izbrano: "izbrano" },
   mappingHtml(prev) {
     if (prev.kind !== "table" || !prev.headers || !prev.headers.length) return "";
     const opts = Object.entries(prev.fields || {});
@@ -236,6 +236,9 @@ const Importer = {
           <textarea class="f mono" id="co_rep" rows="4" placeholder="npr.&#10;Flachstahl = lama&#10;Bl. = PL&#10;Vierkantrohr = CEV K">${esc(r.replace.map(([a, b]) => `${a} = ${b}`).join("\n"))}</textarea></label>
         <div class="fl lc">Dolžine in širine v tabeli so v
           <div class="seg" id="co_unit" style="margin-top:4px">${[["mm", "mm"], ["cm", "cm"], ["m", "m"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.unit || "mm") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
+        <h3 style="margin:14px 0 4px">Naročila</h3>
+        <div class="fl lc">Druga vrstica pod nazivom postavke <span class="muted">– npr. ime stroja ali dodatek k nazivu v vrstici pod nazivom</span>
+          <div class="seg" id="co_onote" style="margin-top:4px">${[["note", "v opombo"], ["name", "k nazivu"], ["sklop", "v sklop"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${(r.order_note || "note") === v ? "on" : ""}">${l}</button>`).join("")}</div></div>
         <h3 style="margin:14px 0 4px">Tiskanje risb</h3>
         <label class="ns-ck"><input type="checkbox" id="co_pown" ${pr.own ? "checked" : ""}> lastne nastavitve za risbe tega podjetja
           <span class="muted small">– velja za naročila s kupcem tega podjetja; sicer skupne (Nastavitve → Tiskanje)</span></label>
@@ -249,8 +252,9 @@ const Importer = {
         <div class="mactions">${c && Auth.isAdmin() ? '<button class="btn danger" id="co_del" style="margin-right:auto">Izbriši podjetje</button>' : ""}
           <button class="btn" data-close>Prekliči</button><button class="btn primary" id="co_ok">Shrani</button></div>`,
       (box, close) => {
-        let unit = r.unit || "mm";
+        let unit = r.unit || "mm", onote = r.order_note || "note";
         $$("#co_unit button", box).forEach((b) => (b.onclick = () => { unit = b.dataset.v; $$("#co_unit button", box).forEach((x) => x.classList.toggle("on", x === b)); }));
+        $$("#co_onote button", box).forEach((b) => (b.onclick = () => { onote = b.dataset.v; $$("#co_onote button", box).forEach((x) => x.classList.toggle("on", x === b)); }));
         $("#co_pown", box).onchange = (e) => ($("#co_print", box).hidden = !e.target.checked);
         const printRules = () => {
           if (!$("#co_pown", box).checked) return { own: false };
@@ -266,7 +270,7 @@ const Importer = {
           try {
             const saved = await App.api("POST", "/api/import/companies", { id: c ? c.id : null, name: $("#co_name", box).value, customer: $("#co_cust", box).value,
               layout_signature: o.signature || "",
-              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, print: printRules(), replace: lines("#co_rep").map(cut) } });
+              rules: { skip: lines("#co_skip"), stop: lines("#co_stop"), unit, order_note: onote, print: printRules(), replace: lines("#co_rep").map(cut) } });
             done = true; close(); toast(`Podjetje ${saved.name} shranjeno.`); resolve(saved);
           } catch (e) { /* message shown by App.api */ }
         };

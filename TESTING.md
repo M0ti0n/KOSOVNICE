@@ -203,6 +203,10 @@ py tools/test/mcp_agent_test.py
   both, print settings by customer, rename and delete, patterns refused on save (broken, nested repeat, too slow,
   missing group), bad patterns left out of an imported file, export → import keeps every rule, header words;
   with sign-in only an admin deletes a company or replaces companies from a file (button hidden for others).
+* `order_pdf_test.py` – customers' orders as PDF (made in the test, in a real customer's layout): many positions
+  over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
+  the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
+  learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
 * `upgrade_test.py` – a 2.13.5 database (made by that version, from git history) opened by this one: schema
   upgraded, manganese words, data and old layouts kept; new profiles, layouts, printers and settings survive a
   restart. Skipped without git history.

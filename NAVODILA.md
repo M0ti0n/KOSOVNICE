@@ -38,7 +38,8 @@ odprejo v brskalniku, brez nameščanja.
   na desni: dodaj sklop, dodeli risbe po vzorcu številke (npr. `1561-03-*`) ali v stolpcu Sklop. Seznam lahko filtriraš
   in razvrstiš po sklopih. V **Poraba materiala** izbereš sklope (nič izbrano = celo naročilo) in natisneš ali izvoziš samo njihovo porabo.
   Sklop na kosovnice ne vpliva, zato ga lahko spreminjaš tudi pri potrjenem naročilu.
-* **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec in **Rok dobave** (klik na
+* **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec, **Naročilo kupca** (številka
+  njihove naročilnice, npr. 26/0123; po njej se tudi išče) in **Rok dobave** (klik na
   koledarček ali vpiši datum; minuli rok je rdeč – tudi v seznamu naročil v Iskanju, kjer se da po roku razvrstiti;
   rok je tudi na izpisu). Postavke se same povežejo z obstoječimi artikli (po številki
   artikla SAOP, nato po številki risbe). Če artikla ni, nastane prazen artikel. **Potrdi naročilo**
@@ -293,6 +294,13 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
    in iz nje – npr. iz Kosovnic na računalniku na strežnik. Pri uvozu podjetja, ki že obstaja, izberete
    »Zamenjaj obstoječe« (pravila iz datoteke) ali »Dodaj samo novo« (vaša ostanejo, dodajo se manjkajoče oblike tabel).
    Pokvarjeni ali prepočasni vzorci iz datoteke se izpustijo (vprašanje pred uvozom jih našteje).
+   **Naročilnica kupca v PDF** (uvoz v NAROČILO): prebere pozicije – številko risbe, naziv, količino, drugo vrstico pod
+   nazivom (npr. ime stroja) – tudi naročilnico z eno samo pozicijo in vrstice pod številko, ki niso pozicije (stroškovno
+   mesto). Podjetje najde po imenu v glavi dokumenta, če ga ne izbere kupec naročila. Nad postavkami je okvir
+   **Iz naročilnice**: njihova številka naročila, rok dobave in kupec – odkljukana so polja, ki so v naročilu še prazna,
+   in se ob »Dodaj postavke« vpišejo. Če imajo postavke različne roke, je rok naročila najzgodnejši, drugačni so v
+   opombi postavke. Risba, ki je v naročilnici večkrat, dobi opozorilo. Pri podjetju (Profili podjetij → Naročila)
+   izberete, kam gre **druga vrstica pod nazivom**: v opombo, k nazivu ali v sklop.
    Podjetje ustvari in ureja vsak uporabnik; **izbriše** ga in pri uvozu **zamenja obstoječa** podjetja samo skrbnik
    (brez prijave: z geslom za skupne nastavitve, če je nastavljeno).
 3. Naziv in material z risbe se prevedeta v naziv iz baze po dveh tabelah v **meni KOSOVNICE → Materiali → Prepoznavanje**.

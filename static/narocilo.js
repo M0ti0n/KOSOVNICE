@@ -136,6 +136,7 @@ const Nar = {
       <label class="fl" style="flex:0 1 180px">Naročilo *<input class="f big mono" id="n_num" value="${esc(n.number)}" ${fr ? "disabled" : ""} placeholder="N26-0654"></label>
       <label class="fl" style="flex:1 1 200px;max-width:340px">Naziv${n.id ? `<span class="lwho">${whoInfo(n, true)}</span>` : ""}<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
       <label class="fl" style="flex:0 1 220px">Kupec<input class="f big" id="n_cust" value="${esc(n.customer)}" ${fr ? "disabled" : ""}></label>
+      <label class="fl" style="flex:0 1 130px" title="Številka naročila kupca (njihova naročilnica)">Naročilo kupca<input class="f big mono" id="n_cref" value="${esc(n.customer_ref || "")}" ${fr ? "disabled" : ""} placeholder="26/0123"></label>
       <label class="fl" style="flex:0 0 172px" title="Rok dobave – klik na koledar ali vpiši datum">Rok dobave<input class="f big ${dueLate(n) ? "late" : ""}" id="n_due" type="date" min="2000-01-01" max="2100-12-31" value="${esc(n.due_date || "")}" ${fr ? "disabled" : ""}></label>
       ${n.id ? `<span class="status ${fr ? "navy" : n.done === real.length && real.length ? "ok" : "warn"}">${fr ? "Potrjeno" : `Kosovnice ${n.done}/${real.length}`}</span>` : `<span class="status">Novo · ni shranjeno</span>`}
       <div class="actions">
@@ -182,7 +183,7 @@ const Nar = {
       </aside>
     </div>`;
     const bindH = (sel, k) => { const el = $(sel); el.oninput = () => { n[k] = el.value; Nar.setDirty(); Docs.refresh(); }; };
-    bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_due", "due_date");
+    bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_cref", "customer_ref"); bindH("#n_due", "due_date");
     $("#n_due").addEventListener("change", (e) => e.target.classList.toggle("late", dueLate(n)));
     $("#n_due").style.setProperty("--due-h", $("#n_cust").offsetHeight + "px");   // the calendar field as tall as the others
     if ($("#n_save")) $("#n_save").onclick = Nar.save;
@@ -1096,9 +1097,19 @@ const Nar = {
     if (p.kind === "legacy") { box.innerHTML = `<div class="issues">To je kosovnica ene risbe – uvozi jo v ARTIKEL.</div>`; return; }
     const lines = p.lines.filter((l) => l.drawing_no || l.artikel_no);
     const notes = lines.some((l) => l.note);
+    if (p.note_sklop && Nar.impNoteSkFor !== p.token) { Nar.impNoteSk = true; Nar.impNoteSkFor = p.token; }   // the company's profile says: sklopi
+    // what the customer's order says about the order itself: offered for the order's fields (empty ones ticked)
+    const o = p.order || {}, n = Nar.n;
+    const fmtD = (d) => (d ? d.split("-").reverse().map((x, i) => (i < 2 ? String(Number(x)) : x)).join(". ") : "");
+    const head = [["customer_ref", "Naročilo kupca", o.ref, o.ref], ["due_date", "Rok dobave", o.due_date, fmtD(o.due_date)], ["customer", "Kupec", o.customer, o.customer]]
+      .filter(([k, , v]) => v && String(n[k] || "") !== v);
+    const headHtml = head.length && !Nar.frozen() ? `<div class="issues" style="background:var(--bg2,#f4f6fa);border-color:var(--line,#d8dde6)">
+        <b>Iz naročilnice:</b> ${head.map(([k, lab, v, show]) => `<label style="margin-right:14px;white-space:nowrap"><input type="checkbox" data-oh="${k}" ${n[k] ? "" : "checked"}> ${lab}: <b>${esc(show)}</b>${n[k] ? ` <span class="muted small">(zdaj ${esc(k === "due_date" ? fmtD(n[k]) : n[k])})</span>` : ""}</label>`).join("")}
+        ${o.dates_note ? `<div class="small muted">${esc(o.dates_note)}</div>` : ""}</div>` : "";
     box.innerHTML = `
       <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${nn(lines.length, "postavk")}</span></div>
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
+      ${headHtml}
       ${Importer.mappingHtml(p)}
       ${notes ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="npr. »B10x10S - Obloge« pod nazivom postavke"><input type="checkbox" id="ni_sk" ${Nar.impNoteSk ? "checked" : ""}> opombe uporabi kot SKLOPE (postavke z isto opombo v isti sklop)</label>` : ""}
       <table class="t" style="font-size:12px">
@@ -1121,12 +1132,17 @@ const Nar = {
         name: l.name || (l.artikel ? l.artikel.drawing_name : ""), artikel_no: l.artikel_no || "", artikel_id: l.artikel ? l.artikel.id : null, qty: l.qty || 1,
         note: String(l.note || "").slice(0, 500) }));
       if (notes && Nar.impNoteSk) add.forEach((l) => { const t = l.note.trim(); if (t) { const k = Nar.skAdd(t.slice(0, 60), Nar.n); if (k) l.sklop = k.id; } });
+      const filled = [];
+      $$("[data-oh]", box).filter((c) => c.checked).forEach((c) => {
+        const h = head.find(([k]) => k === c.dataset.oh);
+        if (h) { Nar.n[h[0]] = h[2]; filled.push(h[1].toLowerCase()); }
+      });
       Nar.lines = Nar.lines.filter((l) => l.drawing_no || l.artikel_id).concat(add);
       Importer.saveProfile(p);
       Nar.imp = null; Nar.tab = "uvoz";
       Nar.setDirty();
       Nar.render();
-      toast(`Dodanih ${add.length} postavk – shrani, da se povežejo.`);
+      toast(`Dodanih ${add.length} postavk${filled.length ? ` · vpisano: ${filled.join(", ")}` : ""} – shrani, da se povežejo.`);
     };
   },
   renderLegacy(box, p) {
@@ -1185,7 +1201,7 @@ const Nar = {
     const n = Nar.n;
     if (Nar.frozen() || Nar.saving) return;
     if (!String(n.number || "").trim()) { toast("Vpiši številko naročila.", true); $("#n_num").focus(); return; }
-    const body = { number: n.number, name: n.name, customer: n.customer, due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
+    const body = { number: n.number, name: n.name, customer: n.customer, customer_ref: n.customer_ref || "", due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
       lines: Nar.lines.filter((l) => l.drawing_no || l.artikel_no || l.artikel_id).map((l) => ({ pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty, note: l.note, sklop: l.sklop || "" })) };
     const key = Docs.active, oldId = key ? key.split(":")[1] : null, isNew = !n.id;
     Nar.saving = true;

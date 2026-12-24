@@ -313,9 +313,12 @@ class _Tools2:
         return {"file": fname, "kind": prev.get("kind"), "sheet": prev.get("sheet"), "sheets": prev.get("sheets"),
                 "title_block": prev.get("title") or None,
                 "company_profile": {"name": co_used["name"], "chosen_by": {"glava": "table header", "podobna glava": "similar table header",
-                                                                         "kupec": "order customer", "izbrano": "given"}.get(co_used["reason"], co_used["reason"])}
+                                                                         "kupec": "order customer", "dokument": "name in the document's letterhead", "izbrano": "given"}.get(co_used["reason"], co_used["reason"])}
                 if co_used else None,
                 "columns": {str(heads[int(k)]) if int(k) < len(heads) else k: v for k, v in (prev.get("mapping") or {}).items()} or None,
+                "customer_order": {k: v for k, v in {"customer_order_number": (prev.get("order") or {}).get("ref"),
+                                                     "due_date": (prev.get("order") or {}).get("due_date"),
+                                                     "customer": (prev.get("order") or {}).get("customer")}.items() if v} or None,
                 "warnings": prev.get("warnings") or None, "lines_found": len(lines), "by_status": st or None,
                 "lines": lines[:lim], "note": "Nothing was saved. The user imports the file in Kosovnice (UVOZ)."}
 
@@ -543,7 +546,7 @@ class Mcp(_Tools2):
                          "updated": (a.get("updated") or "")[:16], "by": a.get("author"), "url": self._url("artikel", a["id"])}
                         for a in arts[:lim]],
             "orders_found": len(nars),
-            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "due_date": n.get("due_date") or "", "status": n["status"],
+            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
                         "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or "")[:16],
                         "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
         }
@@ -586,7 +589,7 @@ class Mcp(_Tools2):
         nid = self._order_id(p.get("id") if p.get("id") is not None else p.get("number"))
         n = self.repo.narocilo_full(nid)
         sk = {s["id"]: s["name"] for s in n.get("sklopi") or []}
-        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "due_date": n.get("due_date") or "", "status": n["status"],
+        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
                 "confirmed": (n.get("confirmed_at") or "")[:16] or None, "confirmed_by": n.get("confirmed_by"),
                 "created": (n.get("created") or "")[:16], "created_by": n.get("created_by"),
                 "updated": (n.get("updated") or "")[:16], "updated_by": n.get("author"), "note": n.get("note"),
