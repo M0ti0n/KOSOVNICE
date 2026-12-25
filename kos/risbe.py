@@ -22,7 +22,7 @@ EXTS = (".dwg", ".dxf")
 PAPERS = {"A4": (210, 297), "A3": (297, 420), "A2": (420, 594), "A1": (594, 841), "A0": (841, 1189)}
 CACHE = Path(__file__).resolve().parent.parent / "data" / "cache" / "risbe"
 _LOCK = threading.Lock()
-RENDER_VERSION = 2      # drawn sheets kept in the cache are drawn again when this changes (2: model-space drawings)
+RENDER_VERSION = 3      # drawn sheets kept in the cache are drawn again when this changes (2: model-space drawings, 3: Inventor views each in its own window)
 
 
 def nkey(s):
@@ -271,8 +271,9 @@ def _center_lines(data, n):
     return out
 
 
-def fix_inventor(doc, text):
-    """Replace Inventor block-reference proxies (views, title block, parts list) with real INSERTs."""
+def fix_inventor(doc, text, made=None):
+    """Replace Inventor block-reference proxies (views, title block, parts list) with real INSERTs.
+    made: a dict that gets each new INSERT under the handle (int) of the proxy it replaces."""
     px = _raw_proxies(text)
     names = {br.dxf.handle: br.dxf.name for br in doc.block_records}
     placed = 0
@@ -285,8 +286,10 @@ def fix_inventor(doc, text):
                 except (IndexError, struct.error):
                     x, y, sx, sy, rot = 0.0, 0.0, 1.0, 1.0, 0.0
                 if all(map(math.isfinite, (x, y, sx, sy, rot))) and sx and sy:
-                    sp.add_blockref(names[info["block"]], (x, y), dxfattribs={
+                    new = sp.add_blockref(names[info["block"]], (x, y), dxfattribs={
                         "xscale": sx, "yscale": sy, "rotation": math.degrees(rot), "layer": e.dxf.layer})
+                    if made is not None:
+                        made[int(e.dxf.handle, 16)] = new
                     placed += 1
             elif info and len(info["data"]) > 40 and "center" in e.dxf.layer.lower():
                 # Inventor centre mark (cross of two lines) / centre line (one line): the points lie in the data
@@ -294,6 +297,72 @@ def fix_inventor(doc, text):
                     sp.add_line(a, b, dxfattribs={"layer": e.dxf.layer})
             sp.delete_entity(e)
     return placed
+
+
+def own_views(doc, made):
+    """Inventor puts all views of a sheet on top of each other in the model and shows each in its own window only: window -> its view.
+    It makes the window and then its view, so the view is the next one by handle; it also has to lie where the window looks.
+    When something was drawn in the model with AutoCAD, the views lie in a hidden block (*U…) instead; those come back into the model."""
+    model = doc.modelspace()
+    homes = {model.layout_key: None, **{r.dxf.handle: r.dxf.name for r in doc.block_records if r.dxf.name.upper().startswith("*U")}}
+    views = {h: e for h, e in made.items() if e.dxf.owner in homes}
+    windows = {int(v.dxf.handle, 16): v for lay in doc.layouts if not lay.is_modelspace for v in lay.query("VIEWPORT") if v.dxf.handle}
+    out, last = {}, None
+    for h in sorted([*views, *windows]):
+        if h in windows:
+            last = windows[h]
+            continue
+        if last is not None:
+            c, p, high = last.dxf.view_center_point, views[h].dxf.insert, last.dxf.view_height
+            wide = high * last.dxf.width / last.dxf.height if last.dxf.height else 0
+            if abs(p.x - c.x) <= wide and abs(p.y - c.y) <= high:
+                out[last] = views[h]
+                if homes[views[h].dxf.owner]:
+                    doc.blocks.get(homes[views[h].dxf.owner]).move_to_layout(views[h], model)
+        last = None
+    return out
+
+
+# ---------------------------------------------------------------- symbols
+# The symbols of a drawing are letters of a font a server does not have: without it 'n 220' would stand there instead of 'Ø 220'.
+SYMBOLS = {"a": "∠", "b": "⊥", "c": "▱", "d": "∩", "e": "○", "f": "∥", "h": "↗", "i": "=", "j": "⊕", "k": "∩", "l": "(L)", "m": "(M)", "n": "Ø", "o": "□", "p": "(P)", "q": "℄", "r": "◎", "s": "(S)", "t": "⇗", "u": "─",
+           "v": "⊔", "w": "∨", "x": "↧", "y": "▷", "z": "◿"}
+MTEXT_PART = re.compile(r"\\[fF][^;]*;|\\[HWQTACcSp][^;]*;|\\.|[{}]|.", re.S)
+
+
+def _gdt(name):
+    return "GDT" in (name or "").upper()
+
+
+def _symbols_in(text):
+    """An MTEXT with the letters of a symbol font as the symbols they stand for."""
+    out, on, around = [], False, []
+    for part in MTEXT_PART.findall(text):
+        if part[:2] in ("\\f", "\\F"):
+            on = _gdt(re.split(r"[|;]", part[2:])[0])
+            part = "\\fDejaVu Sans|b0|i0;" if on else part
+        elif part == "{":
+            around.append(on)
+        elif part == "}":
+            on = around.pop() if around else False
+        elif on:
+            part = SYMBOLS.get(part, part)
+        out.append(part)
+    return "".join(out)
+
+
+def symbols(doc):
+    styles = {s.dxf.name.lower() for s in doc.styles if _gdt(s.dxf.font) or _gdt(s.get_extended_font_data()[0])}
+    for block in doc.blocks:   # the sheets and the model are blocks too
+        for e in block:
+            kind = e.dxftype()
+            if kind == "MTEXT":
+                own = str(e.dxf.get("style", "")).lower() in styles
+                if own or "GDT" in e.text.upper():
+                    e.text = _symbols_in("\\fGDT;" + e.text if own else e.text)
+            elif kind in ("TEXT", "ATTRIB") and str(e.dxf.get("style", "")).lower() in styles:
+                e.dxf.text = "".join(SYMBOLS.get(c, c) for c in e.dxf.text)
+                e.dxf.style = "Standard"
 
 
 # ---------------------------------------------------------------- sheets
@@ -479,12 +548,26 @@ def sheets(path, render=True):
             except Exception:  # noqa
                 pass
 
+        def draw_viewport(self, vp):   # only its own Inventor view: the others lie in the same place of the model
+            hide = [e for w, e in own.items() if w is not vp and not e.dxf.get("invisible", 0)] if vp in own else []
+            for e in hide:
+                e.dxf.invisible = 1
+            try:
+                super().draw_viewport(vp)
+            finally:
+                for e in hide:
+                    e.dxf.discard("invisible")
+
     dxf = to_dxf(path)
     doc = ezdxf.readfile(str(dxf))
     text = Path(dxf).read_bytes().decode("latin-1").replace("\r\n", "\n")   # only handles and hex are needed
-    inventor = fix_inventor(doc, text) > 0
+    made = {}
+    inventor = fix_inventor(doc, text, made) > 0
+    own = own_views(doc, made)
+    if "GDT" in text.upper():
+        symbols(doc)
     out = []
-    for lay in doc.layouts:
+    for lay in (doc.layout(n) for n in doc.layouts.names_in_taborder()):   # in the order of the tabs, as in the CAD program
         if lay.is_modelspace:
             continue
         L = lay.dxf_layout.dxf

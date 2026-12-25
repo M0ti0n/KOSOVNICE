@@ -46,7 +46,7 @@ fi
 say "1/8 sistemski paketi"
 if [ "${SKIP_APT:-0}" != 1 ]; then
   apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git python3 python3-venv python3-pip postgresql xvfb curl >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git python3 python3-venv python3-pip postgresql xvfb curl fonts-dejavu-core >/dev/null   # fonts: Ø, □ … on printed drawings
 fi
 
 say "2/8 uporabnik $SVC_USER, program iz repozitorija, mape"

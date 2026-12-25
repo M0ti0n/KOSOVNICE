@@ -72,6 +72,12 @@ else
   echo "   baza ni PostgreSQL – kopijo naredi sam (SQLite se pred nadgradnjo kopira sam v data/backup)"
 fi
 
+# the font for signs on printed drawings (Ø, □ …) – added in 2.22; never stops the update
+if ! dpkg -s fonts-dejavu-core >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fonts-dejavu-core >/dev/null 2>&1 \
+    || echo "  (pisave fonts-dejavu-core ni bilo mogoče namestiti – znaki Ø na risbah: sudo apt install fonts-dejavu-core)"
+fi
+
 say "2/3 nova različica: $REF"
 systemctl stop kosovnice
 "${G[@]}" checkout -q -f --detach "$TARGET"

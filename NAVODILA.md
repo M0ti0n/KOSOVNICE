@@ -345,6 +345,11 @@ navpične črte, format se prebere iz glave (atribut FORMAT ali besedilo »Forma
 običajnih meril. Okvir se prilagodi papirju (5 mm roba za tiskalnik); v stanju piše format in merilo (npr. »A3 1:5«).
 Te risbe niso iz Inventorja – natisnejo se, ko je »samo risbe iz Inventorja« izklopljeno (v skupnih nastavitvah ali v
 profilu podjetja).
+Risbe iz Inventorja z več pogledi na listu: Inventor da vse poglede v modelu na isto mesto in vsakega pokaže v svojem
+oknu; program v vsakem oknu nariše samo njegov pogled (tudi ko je nekdo v risbi kasneje risal z AutoCAD-om in so se pogledi
+skrili v blok). Znaki Inventorjeve pisave za simbole (AIGDT) se natisnejo kot znaki – Ø, □ … – ne kot črke »n«, »o«
+(na strežniku mora biti pisava DejaVu Sans: `sudo apt install fonts-dejavu-core`, namestitev in posodobitev jo dodata
+sami). Listi risbe se natisnejo v vrstnem redu zavihkov, kot v programu CAD.
 **Tiskalniki:** v Nastavitve → Tiskanje → Tiskalniki izberete tiskalnik za vsak format (npr. A4, A3 → fotokopirni stroj,
 A2, A1 → ploter). Gumb na strani risb se takrat glasi »Natisni A3 ležeče (2) → KONICA« in pošlje liste naravnost na
 tiskalnik, brez okna za tiskanje; gumb 🖶 ob njem natisne v brskalniku kot doslej. Tiskalnike na strežniku doda

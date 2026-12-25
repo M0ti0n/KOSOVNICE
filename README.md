@@ -7,7 +7,7 @@ is used from any browser.
 
 The user interface is in **Slovenian**. The full user manual (Slovenian) is in [NAVODILA.md](NAVODILA.md).
 
-**Version 2.21.2** · 2026-12-25
+**Version 2.22** · 2026-12-25
 
 ## Download
 

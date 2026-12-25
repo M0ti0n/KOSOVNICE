@@ -221,6 +221,9 @@ py tools/test/mcp_agent_test.py
   `re:` pattern rules (refused when broken, applied on import, exported); printing drawings made in model space
   (frame, format from a FORMAT attribute or 'Format' text, scale from the frame or 'Merilo', alike formats told
   apart by text height, no frame / not A proportions -> no sheet, through /api/risbe/sheet).
+* `inventor_test.py` – Inventor sheets with more than one view (no server; drawings made in the test): each window
+  shows only its own view, also when AutoCAD moved the views into a hidden block; letters of Inventor's symbol font
+  (AIGDT) become the signs (n → Ø, o → □), letters in other fonts stay; sheets in the order of the tabs.
 * `printing_test.py` – drawings straight to the printer: the server's printers (CUPS, stand-ins for lp / lpstat),
   format -> printer in Nastavitve, one PDF per job (copies, media, no scaling), refusals (no printer for the
   format, a printer that is gone, a sheet of another format, a file outside RISBE), no CUPS; screens: the printer
