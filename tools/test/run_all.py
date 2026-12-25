@@ -23,6 +23,8 @@ ROOT = HERE.parents[1]
 OUT = HERE / "results"
 ORDER = ["api", "import", "workflow", "fuzz"]          # quick, no browser – first
 EXTRA = [("api_nosignin", "api_test.py", ["--no-signin"])]
+# break-it suites: slow (15–25 min) and meant to find bugs – run only with --abuse or --only abuse
+ABUSE = ("abuse_api", "abuse_ui")
 
 
 def suites():
@@ -52,12 +54,17 @@ def main():
     ap.add_argument("--only", default="", help="comma-separated suite names (part of the name is enough)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per suite")
+    ap.add_argument("--abuse", action="store_true", help="also the break-it suites (abuse_api, abuse_ui; slow)")
     ap.add_argument("--out", default="", help="folder for the report (default tools/test/results)")
     a = ap.parse_args()
     global OUT
     if a.out:
         OUT = Path(a.out)
     todo = suites()
+    if not a.abuse and not any("abuse" in w for w in a.only.split(",")):
+        todo = [s for s in todo if s[0] not in ABUSE]
+    if a.abuse or "abuse" in a.only:
+        a.timeout = max(a.timeout, 2400)
     if a.quick:
         todo = [s for s in todo if not s[3]]
     if a.only:

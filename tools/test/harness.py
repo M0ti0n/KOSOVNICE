@@ -55,12 +55,29 @@ class Checks:
     def summary(self, server_log=None):
         if server_log is not None:
             log = Path(server_log).read_text(encoding="utf-8", errors="replace") if Path(server_log).exists() else ""
-            self.ok("server log has no Python traceback", "Traceback" not in log, log[-1500:])
+            self.ok("server log has no Python traceback", "Traceback" not in log, tracebacks(log) or log[-1500:])
         bad = [r for r in self.results if not r[0]]
         print(f"\n{len(self.results) - len(bad)} passed, {len(bad)} failed")
         for _, n, d in bad:
             print(f"  FAILED: {n}  {str(d)[:300]}")
         return 1 if bad else 0
+
+
+def tracebacks(log, limit=3):
+    """The Python tracebacks in a server log (without the request lines around them), at most `limit`, so a
+    failure shows where the server broke and not the last thousand GET lines."""
+    out, cur = [], None
+    for line in log.splitlines():
+        if line.startswith("Traceback"):
+            cur = [line]
+        elif cur is not None:
+            cur.append(line)
+            if not line.startswith((" ", "\t")):      # the exception line ends a traceback
+                out.append("\n".join(cur))
+                cur = None
+                if len(out) >= limit:
+                    break
+    return "\n---\n".join(out)
 
 
 # ------------------------------------------------------------------ server

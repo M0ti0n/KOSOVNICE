@@ -236,6 +236,63 @@ Expected: `N passed, 0 failed` (SKIP lines for missing LibreOffice / ODA are fin
 detail line. Add `--keep` to keep the temporary folder (database + `server.log`) for inspection; `--headed
 --slow 300` shows the browser.
 
+### 2.1 Break-it suites (find bugs; not part of the normal run)
+
+Two suites try to **break** the app on purpose. Unlike the others they are expected to fail when the app has
+bugs – every FAIL is a finding to report (or fix, if you were asked to). They are slow, so `run_all.py` leaves them
+out unless asked:
+
+```
+py tools/test/run_all.py --abuse
+```
+
+```
+py tools/test/run_all.py --only abuse_api
+```
+
+```
+py tools/test/abuse_ui_test.py --keep
+```
+
+* `abuse_api_test.py` (~15 min, no browser) – every API route (read from `server.py`, so new routes are covered by
+  themselves) with broken bodies (no body, not JSON, `[]`, `null`, cut-off JSON, bad bytes), odd ids (0, huge) and
+  odd query values; every field of artikel, order, material, company profile, shared settings, groups and shapes
+  set to ~36 nasty values in turn (None, "", huge / negative / `1e308` / `NaN` / `Infinity`, booleans, lists,
+  objects, 20 000 characters, HTML, SQL, NUL and other control characters, right-to-left mark, emoji, other
+  digits, `=formula`), then reads each accepted record back (GET, report, Excel, lists) – the mass must be a real
+  number; text stored and shown exactly (č, emoji, HTML) and found by search; text starting with `=` must not
+  become an Excel formula; broken and hostile files on both imports (empty, random bytes, broken PDF/DXF/DWG/zip,
+  an .exe, UTF-16 CSV, `../` and 300-character names, an xlsx "zip bomb", a file over the size limit); two people
+  saving the same artikel (409 for the second), 12 people saving and searching at once, 8 people creating the
+  same drawing number / order number at once (exactly one made); big data: a 1500-line kosovnica, 40 nested
+  sub-assemblies each ×2, a 3000-line order (save, open, report, Excel, confirm, lists – with time limits).
+* `abuse_ui_test.py` (~8 min, browser) – every screen with an empty database (no JS error, no `undefined`/`NaN`/
+  `[object Object]` on screen); a novice on a new artikel (save empty, junk in every cell, negative quantity, double
+  click on Shrani → one artikel); HTML in every name (artikel, order, sklop, customer, company, settings) on every
+  screen, tab and print page – must stay text (`window.__xss` stays unset); leaving with unsaved changes and coming
+  back (kept), refresh (the browser asks); two tabs saving the same order (the second is told); 900 and 1280 px
+  windows (nothing wider than the window); the dark theme; keyboard only (Tab, Enter, arrows, Escape); a seeded
+  "monkey" doing 60 random clicks / typing / selections on every screen (it never presses delete, sign-out,
+  confirm, reset, export or print buttons); a 2000-line order opened, scrolled, edited and saved.
+
+**Rules for these suites:** a status other than 2xx/4xx, a dropped connection, a server traceback or a browser
+JavaScript error is always a FAIL; the check's detail shows one example per route and status, or the traceback
+itself (`harness.tracebacks`). Don't weaken a check to make it pass – fix the app, or if the check expects
+something the app deliberately does differently, change the check and say why in a comment. When you fix a
+finding, add a small regression check to the suite of that area (not only here). Never put customer files, names
+or drawing numbers in tests – the repository is public; make up names and numbers.
+
+**Starting points** – what the first run of these suites found on 2.21 (confirm, then report or fix):
+
+1. A material whose name holds a control character (e.g. NUL) is saved, after which the material Excel export
+   (`/api/materials/export.xlsx`) fails with a 500 (`IllegalCharacterError` in openpyxl).
+2. Quantity, length or width `1e308` is accepted; the artikel's mass then becomes infinite (`inf`).
+3. Text starting with `=` in a drawing number or name (e.g. `=HYPERLINK(...)`) is written into the Excel export
+   as a formula (formula injection).
+
+(`abuse_ui_test.py` passed completely on 2.21. Outside the targets: at phone width, 375 px, Domov and Iskanje are
+wider than the screen.)
+
 ---
 
 ## 3. Exploratory test plan
@@ -371,6 +428,12 @@ listu ZA ODPIS" (from KOSOVNICA / from net), colours, date in file name.
 2. Very long names, emoji, `<script>` in names and notes → shown as text, never executed.
 3. Two people working at the same time (two browsers): no lost saves, conflicts reported.
 4. Server restart while browsers are open → they carry on after the next action (sign-in kept, 30 days).
+5. Push it to its limits (see 2.1 – the break-it suites do most of this automatically; repeat by hand what they
+   can't judge): an order of several thousand lines, a kosovnica of 1500 lines, sub-assemblies 40 levels deep,
+   a 15 MB import, many browser tabs open on the same order; note anything that becomes slow (> 3 s) or unusable.
+6. Use it like a first-day user: no instructions, wrong order of steps (save before typing, import before naming
+   the order, print an unsaved order), Back / Refresh in the middle of work, double clicks everywhere – nothing may
+   be lost silently, every refusal must say what to do.
 
 ---
 
