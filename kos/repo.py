@@ -117,6 +117,11 @@ def snum(v):
     return fnum(t)
 
 
+# the largest quantity, size (mm) or mass per unit a line takes: bigger is a typing error, and products of such
+# numbers overflow to an infinite mass
+MAX_VALUE = 10_000_000
+
+
 def fnum(v):
     """A number from user input; None when empty or not a usable number (also inf / NaN, which would break
     the JSON sent to the browser and every sum)."""
@@ -1071,6 +1076,10 @@ class Repo:
                          ("d_in", "notranji premer"), ("unit_mass", "masa na enoto")):
             if out[k] is not None and out[k] < 0:
                 raise AppError(f"Poz. {p}: {label} ne more biti negativna ({out[k]:g}).")
+            if out[k] is not None and out[k] > MAX_VALUE:
+                raise AppError(f"Poz. {p}: {label} je prevelika ({out[k]:g}) – največ {MAX_VALUE:,.0f}.".replace(",", " "))
+        if out["corr"] is not None and out["corr"] > MAX_VALUE:
+            raise AppError(f"Poz. {p}: korekcija je prevelika ({out['corr']:g}) – največ {MAX_VALUE:,.0f}.".replace(",", " "))
         if out["corr"] is not None and out["corr"] < 0:
             raise AppError(f"Poz. {p}: korekcija je material, ki se odvzame – ne more biti negativna ({out['corr']:g}). "
                            "Vpiši jo brez minusa.")
@@ -1124,6 +1133,10 @@ class Repo:
         # a row with only its position number is kept: a position still to be filled in
         lines = [l for l in lines if l["material_id"] or l["child_id"] or l["naziv"] or (l["kind"] == "mat" and l["pos"])]
         with self.db.transaction():
+            # again, now that no other save can run in between (two people, or a double click, with one number)
+            other = self.artikel_by_drawing(head["drawing_no"])
+            if other and other["id"] != aid:
+                raise Conflict(f"Artikel z risbo {head['drawing_no']} je medtem shranil nekdo drug. Odpri ga in preveri.")
             if aid:
                 cur = self.db.one("SELECT updated, drawing_no, drawing_name, artikel_no FROM artikli WHERE id=?", (aid,))
                 if not cur:

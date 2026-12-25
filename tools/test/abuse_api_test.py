@@ -78,7 +78,7 @@ with suite("Kosovnice – zloraba API (nepravilni vnosi, meje, sočasnost)") as 
     chk.ok("no 500 / dropped connection on any route (one example per route and status)", not errs, list(seen.values())[:15])
     errs.clear()
     code, b = c.get("/api/backup")
-    chk.ok("backup downloads", code == 200 and len(b) > 1000, code)
+    chk.ok("backup downloads (on PostgreSQL: refused, pg_dump makes it)", (code == 200 and len(b) > 1000) or (code == 400 and "pg_dump" in str(b)), (code, str(b)[:200]))
     alive("the route sweep")
 
     # ------------------------------------------------------------------ field fuzz on the main records
@@ -227,8 +227,17 @@ with suite("Kosovnice – zloraba API (nepravilni vnosi, meje, sočasnost)") as 
     code, a2 = c.post("/api/artikli", {"drawing_no": "=1+1", "drawing_name": "=HYPERLINK(\"http://x\",\"klik\")", "lines": []})
     code, x = c.get(f"/api/artikli/{a2['id']}/export.xlsx")
     wb = load_workbook(io.BytesIO(x))
-    forms = [v for ws in wb for row in ws.iter_rows(values_only=True) for v in row if isinstance(v, str) and v.startswith("=")]
-    chk.ok("text starting with = is not exported as an Excel formula", not any("HYPERLINK" in f or f == "=1+1" for f in forms), forms[:5])
+    # a real formula has data_type 'f'; the export's own formulas (SUM, VLOOKUP …) are fine, the typed text must stay 's'
+    forms = [c_.value for ws in wb for row in ws.iter_rows() for c_ in row if c_.data_type == "f"]
+    texts = [c_.value for ws in wb for row in ws.iter_rows() for c_ in row if c_.data_type == "s" and str(c_.value).startswith("=")]
+    chk.ok("text starting with = is exported as text, not as an Excel formula", not any("HYPERLINK" in str(f) or f == "=1+1" for f in forms)
+           and any("HYPERLINK" in t for t in texts), (forms[:6], texts[:4]))
+    code, m_ = c.post("/api/materials", dict({k: v for k, v in c.get(f"/api/materials/{pl['id']}")[1].items() if k not in ("id", "updated", "created", "used", "ident")},
+                                             name="=1+1 PL X"))
+    code, x = c.get("/api/materials/export.xlsx")
+    wb = load_workbook(io.BytesIO(x))
+    forms = [c_.value for ws in wb for row in ws.iter_rows() for c_ in row if c_.data_type == "f"]
+    chk.ok("material export: a name starting with = stays text", code == 200 and not forms, forms[:4])
 
     # ------------------------------------------------------------------ files
     chk.head("broken and hostile files")

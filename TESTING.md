@@ -282,13 +282,20 @@ something the app deliberately does differently, change the check and say why in
 finding, add a small regression check to the suite of that area (not only here). Never put customer files, names
 or drawing numbers in tests – the repository is public; make up names and numbers.
 
-**Starting points** – what the first run of these suites found on 2.21 (confirm, then report or fix):
+**What they found so far** (QA run on 2.21, 2026-12-25 – all fixed in 2.21.1, with regression checks in
+`fuzz_test.py`):
 
-1. A material whose name holds a control character (e.g. NUL) is saved, after which the material Excel export
-   (`/api/materials/export.xlsx`) fails with a 500 (`IllegalCharacterError` in openpyxl).
-2. Quantity, length or width `1e308` is accepted; the artikel's mass then becomes infinite (`inf`).
-3. Text starting with `=` in a drawing number or name (e.g. `=HYPERLINK(...)`) is written into the Excel export
-   as a formula (formula injection).
+1. Control characters (NUL & co.) in any text: PostgreSQL refused the save (500); SQLite stored them and the
+   material Excel export then failed (500). Now every request's text loses them (tab and new line stay), and the
+   material export cleans what an older version stored.
+2. Quantity, length, width (and the other line numbers) of `1e308` made the mass infinite. Now more than
+   10 000 000 is refused with a message.
+3. A double click on Shrani on a new artikel saved it twice (two artikli, one drawing number); two people saving one
+   new drawing number at once on PostgreSQL did the same. Now the save starts once, and the number is checked
+   again inside the write.
+4. Not a bug: "text starting with = becomes an Excel formula" – the exports already write such text as text; the
+   check read values only and could not tell. It now looks at the cell type. `/api/backup` on PostgreSQL is
+   refused on purpose (pg_dump makes the backup); the check accepts that.
 
 (`abuse_ui_test.py` passed completely on 2.21. Outside the targets: at phone width, 375 px, Domov and Iskanje are
 wider than the screen.)

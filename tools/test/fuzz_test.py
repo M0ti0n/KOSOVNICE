@@ -192,3 +192,36 @@ with suite(f"Kosovnice – parser robustness (seed {args.seed}, {args.rounds} ro
         code, p = upload(c, name, data, R.choice(["artikel", "narocilo"]))
         codes.append(code)
     chk.ok("40 random uploads: every answer 200 or 400, none 500", all(x in (200, 400) for x in codes), codes)
+
+    chk.head("found by the break-it suites (QA 2026-12-25)")
+    import threading
+    _, mats = c.get("/api/materials?q=pl%205")
+    pl = mats["items"][0]
+    code, a = c.post("/api/artikli", {"drawing_no": "QA-\x00NUL", "drawing_name": "A\x01B\x7fC", "note": "vrsta 1\nvrsta 2\tx",
+                                      "lines": [{"pos": "1", "naziv": "TESNILO\x08", "qty": 1, "unit_mass": 1, "calc": "C"}]})
+    chk.ok("control characters dropped, tab and new line in a note kept", code == 200 and a["drawing_no"] == "QA-NUL" and a["drawing_name"] == "ABC"
+           and a["lines"][0]["naziv"] == "TESNILO", (code, a.get("drawing_no"), a.get("drawing_name")))
+    m0 = {k: v for k, v in c.get(f"/api/materials/{pl['id']}")[1].items() if k not in ("id", "updated", "created", "used", "ident")}
+    code, m = c.post("/api/materials", dict(m0, name="PL QA\x00NUL"))
+    code2, _ = c.get("/api/materials/export.xlsx")
+    chk.ok("a material name with NUL: stored without it, the material export works", code == 200 and m["name"] == "PL QANUL" and code2 == 200, (code, code2))
+    for f in ("qty", "length", "width"):
+        code, r = c.post("/api/artikli", {"drawing_no": f"QA-BIG-{f}", "lines": [{"pos": "1", "material_id": pl["id"], "qty": 1, "length": 100, "width": 100, f: 1e308}]})
+        chk.ok(f"{f} 1e308 refused with a message (no infinite mass)", code == 400 and "prevelik" in str(r), (code, r))
+    code, r = c.post("/api/artikli", {"drawing_no": "QA-OK", "lines": [{"pos": "1", "material_id": pl["id"], "qty": 1000, "length": 12000, "width": 3000}]})
+    chk.ok("big but real numbers still fine", code == 200, (code, r))
+    got, lock = [], threading.Lock()
+
+    def same(i):
+        # with a line: an artikel without lines is "empty" and a later save rightly fills it (an order made it)
+        code, _ = srv.client().post("/api/artikli", {"drawing_no": "QA-ISTA", "drawing_name": f"V{i}",
+                                                     "lines": [{"pos": "1", "material_id": pl["id"], "qty": 1, "length": 100, "width": 100}]})
+        with lock:
+            got.append(code)
+    th = [threading.Thread(target=same, args=(i,)) for i in range(8)]
+    [t.start() for t in th]
+    [t.join(60) for t in th]
+    _, lst = c.get("/api/artikli?q=QA-ISTA")
+    items = lst.get("items", lst) if isinstance(lst, dict) else lst
+    chk.ok("8 saves of one new drawing number at once: one artikel, the others refused", got.count(200) == 1
+           and len([x for x in items if x["drawing_no"] == "QA-ISTA"]) == 1, (got, len(items)))

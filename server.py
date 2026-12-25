@@ -115,6 +115,21 @@ def _internal(e):
     return bool(_PY_MSG.search(str(e))) or not str(e)
 
 
+_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def clean_controls(v):
+    """Every text of a request without control characters (NUL & co., not tab or new line): PostgreSQL can't store
+    NUL, Excel refuses them all, and nobody types them – they come from pasted or broken data."""
+    if isinstance(v, str):
+        return _CTRL.sub("", v)
+    if isinstance(v, dict):
+        return {clean_controls(k): clean_controls(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [clean_controls(x) for x in v]
+    return v
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Kosovnice/" + kos.VERSION
     app: App = None
@@ -179,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             raise AppError("Zahteva ni veljaven JSON.")
         if not isinstance(d, dict):
             raise AppError("Zahteva mora biti JSON objekt.")
-        return d
+        return clean_controls(d)
 
     @property
     def me(self):
@@ -544,7 +559,7 @@ class Handler(BaseHTTPRequestHandler):
         if mode == "replace":
             self.require_admin()  # overwriting companies that exist (rules, print settings) is for an admin
         try:
-            data = json.loads(self.body().decode("utf-8-sig"))
+            data = clean_controls(json.loads(self.body().decode("utf-8-sig")))
         except (ValueError, UnicodeDecodeError):
             raise AppError("Datoteka ni JSON – izberi datoteko, ki jo je izvozila Kosovnice.")
         try:
@@ -630,8 +645,12 @@ class Handler(BaseHTTPRequestHandler):
         cols = ["id", "name", "ident", "mat_short", "unit_mass", "calc", "scrap", "category", "grade", "en", "din",
                 "wnr", "note", "active", "sap_pending", "alt"]
         ws.append(cols)
+        from kos.xlsx import _clean
         for m in sorted(self.repo.materials(True), key=lambda m: m["id"]):
-            ws.append([m[c] for c in cols])
+            ws.append([_clean(m[c]) for c in cols])
+            for cell in ws[ws.max_row]:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    cell.data_type = "s"      # a name like "=1+1" stays text, never a formula
         buf = io.BytesIO()
         wb.save(buf)
         self.download(buf.getvalue(), f"materiali_{datetime.now():%Y%m%d}.xlsx",

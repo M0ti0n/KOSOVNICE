@@ -1403,8 +1403,15 @@ async function flushTyped() {
   }
 }
 async function saveArtikel() {
-  const a = ED.a;
+  // taken at once, before anything is awaited – a double click must not start a second save
   if (ED.saving) return;
+  ED.saving = true;
+  const btn = $("#a_save"); if (btn) btn.disabled = true;
+  try { await saveArtikelNow(); }
+  finally { ED.saving = false; const b2 = $("#a_save"); if (b2) b2.disabled = false; }
+}
+async function saveArtikelNow() {
+  const a = ED.a;
   await flushTyped();
   if (!String(a.drawing_no || "").trim()) { toast("Vpiši številko risbe.", true); $("#h_drawing").focus(); return; }
   const badI = ED.lines.findIndex((l) => BAD_KEYS.some((k) => l[k]));
@@ -1419,12 +1426,9 @@ async function saveArtikel() {
   const body = artikelBody(a, ED.lines), sent = JSON.stringify(body);
   // remember which tab this save belongs to: the user may switch tabs before the answer arrives
   const key = Docs.active, oldId = key ? key.split(":")[1] : null, token = ED.pendingToken, isNew = !a.id;
-  ED.saving = true;
-  const btn = $("#a_save"); if (btn) btn.disabled = true;
   let saved;
   try { saved = await App.api(a.id ? "PUT" : "POST", a.id ? `/api/artikli/${a.id}` : "/api/artikli", body); }
   catch { return; }
-  finally { ED.saving = false; const b2 = $("#a_save"); if (b2) b2.disabled = false; }
   if (token) await App.api("POST", "/api/import/attach", { token, artikel_id: saved.id }, { quiet: true }).catch(() => {});
   if (saved.adopted) toast(`Risba ${saved.drawing_no} je že obstajala brez kosovnice${saved.adopted.orders.length ? " (naročilo " + saved.adopted.orders.join(", ") + ")" : ""} – kosovnica je shranjena vanjo.`);
   else toast(`Shranjeno: ${saved.drawing_no}`);
