@@ -181,8 +181,8 @@ with suite("Kosovnice – zaslon: kot začetnik in do meje") as (chk, srv):
         p2.close()
 
         # ---------------------------------------------------------------- phone and tablet
-        chk.head("narrow windows (the target is 1920×1080; 900 px must stay usable)")
-        for w, h in ((900, 1000), (1280, 800)):
+        chk.head("narrow windows (the target is 1920×1080; 900 px must stay usable; a phone must not scroll sideways)")
+        for w, h in ((375, 740), (900, 1000), (1280, 800)):
             pg = page(w, h)
             for s in SCREENS[:9] + [f"#/artikel/{a['id']}", f"#/narocilo/{n['id']}"]:
                 pg.goto(srv.base + "/" + s)

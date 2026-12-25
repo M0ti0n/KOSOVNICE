@@ -270,7 +270,7 @@ py tools/test/abuse_ui_test.py --keep
   `[object Object]` on screen); a novice on a new artikel (save empty, junk in every cell, negative quantity, double
   click on Shrani → one artikel); HTML in every name (artikel, order, sklop, customer, company, settings) on every
   screen, tab and print page – must stay text (`window.__xss` stays unset); leaving with unsaved changes and coming
-  back (kept), refresh (the browser asks); two tabs saving the same order (the second is told); 900 and 1280 px
+  back (kept), refresh (the browser asks); two tabs saving the same order (the second is told); 375, 900 and 1280 px
   windows (nothing wider than the window); the dark theme; keyboard only (Tab, Enter, arrows, Escape); a seeded
   "monkey" doing 60 random clicks / typing / selections on every screen (it never presses delete, sign-out,
   confirm, reset, export or print buttons); a 2000-line order opened, scrolled, edited and saved.
@@ -282,8 +282,8 @@ something the app deliberately does differently, change the check and say why in
 finding, add a small regression check to the suite of that area (not only here). Never put customer files, names
 or drawing numbers in tests – the repository is public; make up names and numbers.
 
-**What they found so far** (QA run on 2.21, 2026-12-25 – all fixed in 2.21.1, with regression checks in
-`fuzz_test.py`):
+**What they found so far** (QA run on 2.21, 2026-12-25 – fixed in 2.21.1 and 2.21.2, with regression checks in
+`fuzz_test.py` and `abuse_ui_test.py`):
 
 1. Control characters (NUL & co.) in any text: PostgreSQL refused the save (500); SQLite stored them and the
    material Excel export then failed (500). Now every request's text loses them (tab and new line stay), and the
@@ -297,8 +297,8 @@ or drawing numbers in tests – the repository is public; make up names and numb
    check read values only and could not tell. It now looks at the cell type. `/api/backup` on PostgreSQL is
    refused on purpose (pg_dump makes the backup); the check accepts that.
 
-(`abuse_ui_test.py` passed completely on 2.21. Outside the targets: at phone width, 375 px, Domov and Iskanje are
-wider than the screen.)
+5. At phone width (375 px) Domov and Iskanje were wider than the screen – fixed in 2.21.2; `abuse_ui_test.py` now
+   checks 375 px too.
 
 ---
 
