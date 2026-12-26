@@ -258,6 +258,13 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
   N dneh) stolpec preimenuje v **Prosto**: zaloga minus bruto potrebe drugih potrjenih naročil (namig jih našteje).
 * **Profili podjetij**: podjetja (ime, kupci v naročilih, pravila branja, tiskanje risb), shranjene oblike tabel, izvoz in uvoz; glej poglavje 4.
 * **Sistem**: najvišji IDENT v SAOP, povezava na Administracijo (uporabniki), varnostna kopija.
+* **Diagnostični dnevnik** (kot v GNEZDU): Kosovnice zapisujejo, kaj se dogaja na strežniku in v brskalnikih – vsako
+  shranjevanje, brisanje, uvoz, potrditev, tiskanje, prijave, klice AI (MCP), vsako napako (s podrobnostmi za strežnik)
+  in počasne klice (nad 2 s), s tem kdo, s katerega brskalnika in računalnika. Branje se ne zapisuje, razen če ne uspe.
+  Gesla in vsebina datotek niso v dnevniku. En dan je ena datoteka v `data/logs` (na strežniku `/var/lib/kosovnice/logs`),
+  hrani se 30 dni in največ 200 MB. **Prijavi težavo**: kratek opis gre v dnevnik kot označen zapis v tistem trenutku;
+  nato **Prenesi dnevnik** (danes, 3, 7 ali 30 dni, zip) in ga pošlji. Vklopi ali izklopi ga lahko samo skrbnik
+  (brez prijave: z geslom za skupne nastavitve); privzeto je vklopljen.
 
 ### Premikanje po kosovnici s tipkovnico (kot v Excelu)
 

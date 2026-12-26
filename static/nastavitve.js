@@ -10,6 +10,7 @@ const NS_SECTIONS = [
   ["zaloga", "Zaloga SAOP", "skupno · branje datoteke"],
   ["uvoz", "Profili podjetij", "skupno · uvoz, tiskanje risb"],
   ["sistem", "Sistem", "skupno"],
+  ["dnevnik", "Diagnostični dnevnik", "skupno · za iskanje napak"],
 ];
 
 App.route(/^\/nastavitve$/, async () => {
@@ -31,13 +32,13 @@ function nsRender() {
     </nav>
     <section class="ns-body">
       ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${Auth.required ? (Auth.isAdmin() ? "" : " Spremeni jih lahko samo skrbnik.") : App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
-      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, uvoz: nsUvoz, sistem: nsSistem })[sec]()}</div>
-      ${shared && sec !== "sistem" && sec !== "uvoz" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
+      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, uvoz: nsUvoz, sistem: nsSistem, dnevnik: nsDnevnik })[sec]()}</div>
+      ${shared && sec !== "sistem" && sec !== "uvoz" && sec !== "dnevnik" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
     </section>
   </div>`;
   $$(".ns-nav a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); NS.sec = a.dataset.sec; lsSet("kos_ns_sec", NS.sec); nsRender(); }));
   if ($("#ns_save")) $("#ns_save").onclick = nsSave;
-  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, uvoz: bindUvoz, sistem: bindSistem })[sec]();
+  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, uvoz: bindUvoz, sistem: bindSistem, dnevnik: bindDnevnik })[sec]();
 }
 function nsTouch() { NS.dirty = true; const b = $("#ns_save"); if (b) b.classList.add("primary"); }
 async function nsSave() {
@@ -564,6 +565,60 @@ async function bindUvoz() {
 }
 
 // ================================================================ Sistem
+// ------------------------------------------------------------ Diagnostični dnevnik (as in GNEZDO)
+function nsDnevnik() {
+  return `<h2>Diagnostični dnevnik</h2>
+    <p class="small muted" style="max-width:820px">Kosovnice zapisujejo, kaj se dogaja na strežniku in v vsakem brskalniku: shranjevanja, uvozi, potrjena naročila,
+      tiskanje, klici AI in vsako napako – kdo in kdaj. Ko gre kaj narobe, to prijavi tukaj, nato prenesi dnevnik in ga pošlji, da se
+      lahko pogleda brez opisovanja vseh korakov. Imena naročil, artiklov in uporabnikov so v njem; gesla in vsebina datotek niso.
+      Ostane na strežniku največ 30 dni.</p>
+    <div id="lg_box"><p class="small muted">Nalagam …</p></div>`;
+}
+
+async function bindDnevnik() {
+  const box = $("#lg_box");
+  const s = await Diag.settings();
+  if (!box || !document.body.contains(box)) return;
+  if (!s) { box.innerHTML = '<p class="small muted">Dnevnika ni mogoče odpreti (strežnik ni odgovoril).</p>'; return; }
+  const days = (n) => (n === 1 ? "dan" : n === 2 ? "dneva" : n < 5 ? "dnevi" : "dni");
+  box.innerHTML = `
+    ${row("Vodi diagnostični dnevnik", `<label class="chk"><input type="checkbox" id="lg_on" ${s.enabled ? "checked" : ""} ${Auth.isAdmin() ? "" : "disabled"}> vklopljen</label>`,
+      `za vse na tem strežniku; izklopljen ne zapiše ničesar več${Auth.isAdmin() ? "" : " · vklopi ali izklopi ga lahko samo skrbnik"}`)}
+    <p class="small muted" style="margin:-4px 0 14px">${s.files ? `${s.files} ${days(s.files)} shranjenih, ${s.size_mb < 0.1 ? "pod 0,1" : String(s.size_mb).replace(".", ",")} MB, od ${s.oldest}` : "Zapisanega še ni nič"} · mapa <span class="mono">${esc(s.dir)}</span></p>
+    <h3>Prijavi težavo</h3>
+    <p class="small muted">Na kratko napiši, kaj je šlo narobe: v dnevnik gre kot označen zapis v tem trenutku, skupaj s tem, kar je ta brskalnik naredil tik pred tem.</p>
+    <textarea class="f" id="lg_text" rows="3" style="width:100%;max-width:720px" placeholder="npr. Uvoz naročilnice STEM se ustavi pri 2. strani, naročilo N26-0412" ${s.enabled ? "" : "disabled"}></textarea>
+    <div style="margin:6px 0 16px"><button class="btn sm primary" id="lg_send" disabled>Prijavi</button>
+      ${s.enabled ? "" : '<span class="small muted">Dnevnik je izklopljen: vklopi ga, da lahko prijaviš.</span>'}</div>
+    <h3>Prenesi dnevnik</h3>
+    <div style="display:flex;gap:8px;align-items:center"><select class="f" id="lg_days" style="width:auto">
+      ${[[1, "Danes"], [3, "Zadnji 3 dnevi"], [7, "Zadnjih 7 dni"], [30, "Zadnjih 30 dni"]].map(([d, l]) => `<option value="${d}" ${d === 3 ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <a class="btn sm" id="lg_dl" href="/api/logs/download?days=3" download>Prenesi (zip)</a></div>`;
+  $("#lg_on").onchange = async (e) => {
+    const on = e.target.checked;
+    try {
+      if (!on) await Diag.flush();          // what was collected until now still goes in
+      await App.api("PUT", "/api/logs/settings", { enabled: on, by: App.user() || Diag.browserId });
+      toast(on ? "Dnevnik je vklopljen." : "Dnevnik je izklopljen.");
+    } catch { e.target.checked = !on; }
+    bindDnevnik();
+  };
+  const t = $("#lg_text"), send = $("#lg_send");
+  t.oninput = () => (send.disabled = !t.value.trim() || !s.enabled);
+  send.onclick = async () => {
+    send.disabled = true;
+    await Diag.flush();
+    try {
+      await App.api("POST", "/api/logs/report", { user: App.user(), browser: Diag.browserId, text: t.value.trim(),
+        context: { page: location.hash, screen: `${innerWidth}x${innerHeight}` } });
+      toast(`Prijavljeno ob ${new Date().toLocaleTimeString("sl-SI", { hour: "2-digit", minute: "2-digit" })}. Prenesi dnevnik spodaj in ga pošlji z nekaj besedami.`, false, 6000);
+      t.value = "";
+    } catch { send.disabled = false; }
+  };
+  $("#lg_days").onchange = (e) => ($("#lg_dl").href = `/api/logs/download?days=${e.target.value}`);
+  $("#lg_dl").onclick = () => { Diag.flush(); };
+}
+
 function nsSistem() {
   return `<h2>Sistem</h2>
     ${row("Najvišji IDENT v SAOP", `<input class="f mono" id="s_floor" value="${esc(App.meta.ident_floor || "")}" style="width:120px"> <button class="btn sm" id="s_floor_ok">Shrani</button>`, "gumb »Predlagaj« pri novem materialu predlaga naslednjo številko")}

@@ -19,6 +19,7 @@ import sys
 
 import kos
 import tempfile
+import time
 import traceback
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, orderdrw, printing, risbe, xlsx  # noqa: F401  (kos.mcp)
 from kos.stock import Stock, clean_settings as stock_clean
 from kos.db import Database, now
+from kos.diaglog import DiagLog, cut
 from kos.migrate import MigrationError
 from kos.match import Matcher
 from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
@@ -56,6 +58,8 @@ class App:
             data_dir = ROOT / data_dir
         data_dir.mkdir(parents=True, exist_ok=True)
         self.data_dir = data_dir
+        # Nastavitve → Diagnostični dnevnik: what the server and the browsers did (data/logs, 30 days)
+        self.diag = DiagLog(data_dir / "logs")
         if pg:
             self.db = Database(pg_conn=pg, allow_migrate=migrate, backup_dir=data_dir)
         elif mssql:
@@ -75,6 +79,8 @@ class App:
             imports.DWG_CONVERTER = conv
         self._matcher = None
         self._matcher_key = None
+        self.diag.write("start", f"Kosovnice {kos.VERSION} zagnane ({'PostgreSQL' if pg else 'SQL Server' if mssql else 'SQLite'}"
+                                 f"{', s prijavo' if self.signin else ''})")
 
     @property
     def matcher(self):
@@ -149,7 +155,18 @@ class Handler(BaseHTTPRequestHandler):
             return fwd.split(",")[-1].strip() or ip
         return ip
 
+    def send_response(self, code, message=None):
+        self._status = code           # for the diagnostic log
+        super().send_response(code, message)
+
+    def who(self):
+        """For the diagnostic log: the user (signed in: who it really is), the browser's id and the computer."""
+        user = self.user if self.app.signin else unquote(self.headers.get("X-User") or "")[:60]
+        return (user or None, cut(self.headers.get("X-Kos-Browser") or "", 40) or None, self.peer or None)
+
     def send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
+        if code >= 400 and isinstance(body, dict) and body.get("error"):
+            self._err = str(body["error"])
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
         elif isinstance(body, str):
@@ -236,8 +253,38 @@ class Handler(BaseHTTPRequestHandler):
                                      "X-Content-Type-Options": "nosniff"})
 
     def route(self, method):
+        """One request; then the diagnostic log gets a line for every call that changes something, fails or is slow
+        (reading calls and the log's own calls only when they fail or take long)."""
         self.__dict__.pop("_me", None)      # the handler can serve more requests on one connection
         self._cookie = None
+        self._status, self._err, self._tb = 0, "", ""
+        t0 = time.time()
+        try:
+            self._route(method)
+        finally:
+            self._log_call(method, (time.time() - t0) * 1000)
+
+    def _log_call(self, method, ms):
+        d = self.app.diag
+        if not d.enabled:
+            return
+        url = urlparse(self.path)
+        path = url.path.rstrip("/") or "/"
+        if not (path.startswith("/api/") or path == "/mcp"):
+            return
+        st = self._status
+        quiet = method == "GET" or path.startswith("/api/logs") or path == "/mcp"   # MCP tool calls get their own line
+        if quiet and st < 400 and ms <= 2000:
+            return
+        try:
+            u, b, c = self.who()
+        except Exception:  # noqa – who it was is a nicety; the line still goes in
+            u = b = c = None
+        q = f"?{url.query}" if url.query else ""
+        msg = f"{method} {path}{cut(q, 300)} {st} {ms:.0f} ms" + (f" – {cut(self._err, 300)}" if self._err else "")
+        d.write("error" if st >= 500 else "api", msg, {"error": self._tb} if self._tb else None, u, b, c)
+
+    def _route(self, method):
         url = urlparse(self.path)
         path = url.path.rstrip("/") or "/"
         qs = {k: v[-1] for k, v in parse_qs(url.query).items()}
@@ -287,6 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": f"Neveljavna zahteva: {what}."})
         except Exception as e:  # noqa
             traceback.print_exc()
+            self._tb = cut(traceback.format_exc(), 6000)
             try:
                 self.app.db.rollback()
             except Exception:  # noqa
@@ -748,6 +796,47 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"required": True, "user": Users.view(self.me) if self.me else None,
                  "default_admin": self.app.users.default_admin_open()})
 
+    # ------------------------------------------------------------ diagnostic log (Nastavitve → Diagnostični dnevnik)
+    def logs_settings(self, qs):
+        self.ok(self.app.diag.summary())
+
+    def logs_switch(self, qs):
+        d = self.js()
+        self.require_admin()
+        self.app.diag.set_enabled(bool(d.get("enabled")), self.user or cut(d.get("by"), 100) or None)
+        self.ok(self.app.diag.summary())
+
+    def logs_client(self, qs):
+        """The browsers' own events: what was opened, done and what failed there."""
+        d = self.js()
+        if self.app.diag.enabled:
+            u, b, c = self.who()
+            evs = d.get("events") if isinstance(d.get("events"), list) else []
+            for e in evs[:500]:
+                if isinstance(e, dict):
+                    self.app.diag.write(f"ui:{cut(e.get('kind'), 30)}", cut(e.get("msg"), 2000), e.get("data"),
+                                        u or cut(d.get("user"), 100) or None, b or cut(d.get("browser"), 40) or None, c, cut(e.get("t"), 40))
+        self.send(204, b"")
+
+    def logs_report(self, qs):
+        """Prijavi težavo: a marked line at this moment, with what this browser did just before."""
+        d = self.js()
+        text = str(d.get("text") or "").strip()
+        if not text:
+            raise AppError("Napiši, kaj je šlo narobe.")
+        if not self.app.diag.enabled:
+            raise Conflict("Dnevnik je izklopljen (Nastavitve → Diagnostični dnevnik).")
+        u, b, c = self.who()
+        self.app.diag.write("REPORT", f"PRIJAVLJENA TEŽAVA: {cut(text, 3000)}", d.get("context"), u, b, c)
+        self.ok({"ok": True})
+
+    def logs_download(self, qs):
+        try:
+            days = max(1, min(30, int(str(qs.get("days") or 3))))
+        except ValueError:
+            days = 3
+        self.download(self.app.diag.zip(days), f"kosovnice-dnevnik-{datetime.now():%Y%m%d-%H%M}-{days}d.zip", "application/zip")
+
     def auth_signin(self, qs):
         if not self.app.signin:
             return self.send(404, {"error": "Prijava ni vklopljena."})
@@ -755,13 +844,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             u = self.app.users.sign_in(d.get("name"), d.get("password"), self.peer)
         except TooManyTries as e:
+            self.app.diag.write("auth", f"Prijava zavrnjena za »{cut(d.get('name'), 100)}« (preveč poskusov)", client=self.peer)
             return self.send(429, {"error": str(e), "retry_after": e.seconds})
         if not u:
+            self.app.diag.write("auth", f"Prijava zavrnjena za »{cut(d.get('name'), 100)}«", client=self.peer)
             return self.send(401, {"error": "Ime ali geslo ni pravo."})
         self._cookie = Users.cookie(self.app.users.token(u))
+        self.app.diag.write("auth", f"{u['name']} se je prijavil", user=u["name"], browser=self.who()[1], client=self.peer)
         self.ok(Users.view(u))
 
     def auth_signout(self, qs):
+        if self.me:
+            self.app.diag.write("auth", f"{self.me['name']} se je odjavil", user=self.me["name"], browser=self.who()[1], client=self.peer)
         self._cookie = Users.cookie("", clear=True)
         self.ok({"ok": True})
 
@@ -807,8 +901,9 @@ class Handler(BaseHTTPRequestHandler):
         out = []
         for m in msgs:
             if isinstance(m, dict) and m.get("method") == "tools/call":
-                self.log_message("MCP %s: %s %s", u["name"], (m.get("params") or {}).get("name"),
-                                 json.dumps((m.get("params") or {}).get("arguments") or {}, ensure_ascii=False)[:160])
+                args = json.dumps((m.get("params") or {}).get("arguments") or {}, ensure_ascii=False)
+                self.log_message("MCP %s: %s %s", u["name"], (m.get("params") or {}).get("name"), args[:160])
+                self.app.diag.write("mcp", f"AI ({u['name']}): {(m.get('params') or {}).get('name')} {cut(args, 300)}", user=u["name"], client=self.peer)
             try:
                 r = M.handle(m, u, base)
             except Exception as e:  # noqa – one broken call must not take the connection with it
@@ -1333,6 +1428,11 @@ ROUTES = [
     (r"/api/search/material", "GET", H.material_search),
     (r"/api/search/all", "GET", H.advanced_search),
     (r"/api/auth/state", "GET", H.auth_state),
+    (r"/api/logs/settings", "GET", H.logs_settings),
+    (r"/api/logs/settings", "PUT", H.logs_switch),
+    (r"/api/logs/client", "POST", H.logs_client),
+    (r"/api/logs/report", "POST", H.logs_report),
+    (r"/api/logs/download", "GET", H.logs_download),
     (r"/api/auth/signin", "POST", H.auth_signin),
     (r"/api/auth/signout", "POST", H.auth_signout),
     (r"/api/auth/password", "POST", H.auth_password),

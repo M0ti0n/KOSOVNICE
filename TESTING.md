@@ -221,6 +221,10 @@ py tools/test/mcp_agent_test.py
   `re:` pattern rules (refused when broken, applied on import, exported); printing drawings made in model space
   (frame, format from a FORMAT attribute or 'Format' text, scale from the frame or 'Merilo', alike formats told
   apart by text height, no frame / not A proportions -> no sheet, through /api/risbe/sheet).
+* `diaglog_test.py` – the diagnostic log (Nastavitve → Diagnostični dnevnik): changing, failing and slow calls written
+  with who, reading calls not; refused sign-ins name the user, never the password; browser events and 'Prijavi
+  težavo'; switching off (admin only with sign-in) stops writing and survives a restart; zip download; old days and
+  over 200 MB cleaned; a folder that can't be written is skipped; the settings screen.
 * `inventor_test.py` – Inventor sheets with more than one view (no server; drawings made in the test): each window
   shows only its own view, also when AutoCAD moved the views into a hidden block; letters of Inventor's symbol font
   (AIGDT) become the signs (n → Ø, o → □), letters in other fonts stay; sheets in the order of the tabs.

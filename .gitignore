@@ -9,3 +9,4 @@ tools/test/results/
 test_screens/
 venv/
 .cache/
+data/logs/

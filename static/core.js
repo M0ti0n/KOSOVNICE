@@ -211,7 +211,7 @@ const App = {
   meta: null,
   user() { return Auth.required ? (Auth.user && Auth.user.name) || "" : lsGet("kos_user", ""); },
   async api(method, url, body, opts = {}) {
-    const headers = { "X-User": encodeURIComponent(App.user()) };
+    const headers = { "X-User": encodeURIComponent(App.user()), "X-Kos-Browser": Diag.browserId };
     if (App.adminPw) headers["X-Admin"] = encodeURIComponent(App.adminPw);
     if (opts.unlock) headers["X-Unlock"] = "1";
     let payload = body;
@@ -240,6 +240,7 @@ const App = {
     }
     if (!r.ok) {
       const msg = (data && data.error) || `Napaka ${r.status}`;
+      if (r.status >= 500) Diag.log("error", `${method} ${url.split("?")[0]}: ${msg}`);
       if (!opts.quiet) toast(msg, true);
       throw Object.assign(new Error(msg), { status: r.status });
     }
@@ -266,6 +267,7 @@ const App = {
   },
   async start() {
     await Auth.init();
+    Diag.start();
     $("#btnUser").onclick = () => (Auth.required ? Auth.menu() : (location.hash = "#/nastavitve"));
     renderUser();
     if (!Auth.required && !App.user()) setTimeout(() => { const u = prompt("Dobrodošel! Vpiši svoje ime:"); if (u) { lsSet("kos_user", u.trim()); renderUser(); } }, 300);
@@ -286,6 +288,7 @@ let lastHash = location.hash;
 function onHash() {
   if (App.leaveGuard && !App.leaveGuard()) { history.replaceState(null, "", lastHash); return; }
   lastHash = location.hash;
+  Diag.log("nav", location.hash || "#/");
   dispatch();
 }
 async function dispatch() {
@@ -448,6 +451,7 @@ function userMenu() {
 
 let toastT;
 function toast(msg, err = false, ms = 0) {
+  if (err && typeof Diag !== "undefined") Diag.log("msg", msg);    // what the user was told went wrong
   const t = $("#toast");
   t.textContent = msg;
   t.className = "on" + (err ? " err" : "");
@@ -835,8 +839,58 @@ function softUnlock(reason) {
 
 // API errors are already shown as a toast; do not also leave them as uncaught errors in the console
 window.addEventListener("unhandledrejection", (e) => {
-  if (e.reason && typeof e.reason.status === "number") e.preventDefault();
+  if (e.reason && typeof e.reason.status === "number") { e.preventDefault(); return; }
+  const r = e.reason || {};
+  Diag.log("error", `Neobravnavana napaka: ${r.message || String(e.reason)}`, { stack: String(r.stack || "").slice(0, 3000) });
 });
+
+// ------------------------------------------------------------ diagnostic log (Nastavitve → Diagnostični dnevnik)
+// What was done in this browser and what went wrong, sent to the server's log: at once after an error, else every
+// two minutes and when the page is closed. Nothing is kept or sent while the log is switched off on the server.
+// Only what is needed to follow what happened: pages, actions, messages – no file contents, no passwords.
+const Diag = {
+  MAX: 400, EVERY: 120000, buf: [], on: false, started: false,
+  browserId: (() => {
+    const n = () => "b-" + Math.random().toString(36).slice(2, 10);
+    try { let v = localStorage.getItem("kos_browser"); if (!v) { v = n(); localStorage.setItem("kos_browser", v); } return v; }
+    catch { return n(); }
+  })(),
+  headers() { return { "Content-Type": "application/json", "X-User": encodeURIComponent(App.user()), "X-Kos-Browser": Diag.browserId }; },
+  // something happened here. kind: a short word (nav, save, import, print, error …); msg: what, readable
+  log(kind, msg, data) {
+    if (!Diag.on) return;
+    Diag.buf.push({ t: new Date().toISOString(), kind, msg: String(msg).slice(0, 2000), data });
+    if (Diag.buf.length > Diag.MAX) Diag.buf = Diag.buf.slice(-Diag.MAX);
+    if (kind === "error") Diag.flush();
+  },
+  async flush() {
+    if (!Diag.on || !Diag.buf.length) return;
+    const events = Diag.buf; Diag.buf = [];
+    try {
+      const r = await fetch("/api/logs/client", { method: "POST", keepalive: true, headers: Diag.headers(),
+        body: JSON.stringify({ user: App.user(), browser: Diag.browserId, events }) });
+      if (!r.ok && r.status !== 204) throw new Error(String(r.status));
+    } catch { Diag.buf = [...events, ...Diag.buf].slice(-Diag.MAX); }    // server away: next time
+  },
+  async settings() {
+    try {
+      const r = await fetch("/api/logs/settings", { headers: Diag.headers() });
+      if (!r.ok) return null;
+      const s = await r.json();
+      Diag.on = !!s.enabled;
+      if (!Diag.on) Diag.buf = [];
+      return s;
+    } catch { return null; }
+  },
+  start() {
+    if (Diag.started) return;
+    Diag.started = true;
+    window.addEventListener("error", (e) => Diag.log("error", `Napaka na strani: ${e.message}`, { at: `${e.filename}:${e.lineno}:${e.colno}`, stack: String((e.error && e.error.stack) || "").slice(0, 3000) }));
+    setInterval(() => Diag.flush(), Diag.EVERY);
+    window.addEventListener("pagehide", () => Diag.flush());
+    Diag.settings().then((s) => { if (s && s.enabled) Diag.log("open", `Kosovnice odprte (${navigator.userAgent})`, { screen: `${innerWidth}x${innerHeight}` }); });
+  },
+};
 
 // BOM / order panel fills the screen down to the bottom edge; only the table inside it scrolls,
 // so the header fields, the totals line and Shrani stay in view however long the list is
