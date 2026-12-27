@@ -591,9 +591,10 @@ async function bindDnevnik() {
     <div style="margin:6px 0 16px"><button class="btn sm primary" id="lg_send" disabled>Prijavi</button>
       ${s.enabled ? "" : '<span class="small muted">Dnevnik je izklopljen: vklopi ga, da lahko prijaviš.</span>'}</div>
     <h3>Prenesi dnevnik</h3>
+    ${Auth.required && !Auth.isAdmin() ? '<p class="small muted">Dnevnik lahko prenese samo skrbnik. Ko prijaviš težavo, mu povej, kdaj je bilo.</p>' : `
     <div style="display:flex;gap:8px;align-items:center"><select class="f" id="lg_days" style="width:auto">
       ${[[1, "Danes"], [3, "Zadnji 3 dnevi"], [7, "Zadnjih 7 dni"], [30, "Zadnjih 30 dni"]].map(([d, l]) => `<option value="${d}" ${d === 3 ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <a class="btn sm" id="lg_dl" href="/api/logs/download?days=3" download>Prenesi (zip)</a></div>`;
+      <a class="btn sm" id="lg_dl" href="/api/logs/download?days=3" download>Prenesi (zip)</a></div>`}`;
   $("#lg_on").onchange = async (e) => {
     const on = e.target.checked;
     try {
@@ -611,12 +612,14 @@ async function bindDnevnik() {
     try {
       await App.api("POST", "/api/logs/report", { user: App.user(), browser: Diag.browserId, text: t.value.trim(),
         context: { page: location.hash, screen: `${innerWidth}x${innerHeight}` } });
-      toast(`Prijavljeno ob ${new Date().toLocaleTimeString("sl-SI", { hour: "2-digit", minute: "2-digit" })}. Prenesi dnevnik spodaj in ga pošlji z nekaj besedami.`, false, 6000);
+      toast(`Prijavljeno ob ${new Date().toLocaleTimeString("sl-SI", { hour: "2-digit", minute: "2-digit" })}. ${Auth.required && !Auth.isAdmin() ? "Povej skrbniku, da je zapisano." : "Prenesi dnevnik spodaj in ga pošlji z nekaj besedami."}`, false, 6000);
       t.value = "";
     } catch { send.disabled = false; }
   };
-  $("#lg_days").onchange = (e) => ($("#lg_dl").href = `/api/logs/download?days=${e.target.value}`);
-  $("#lg_dl").onclick = () => { Diag.flush(); };
+  if ($("#lg_dl")) {
+    $("#lg_days").onchange = (e) => ($("#lg_dl").href = `/api/logs/download?days=${e.target.value}`);
+    $("#lg_dl").onclick = () => { Diag.flush(); };
+  }
 }
 
 function nsSistem() {

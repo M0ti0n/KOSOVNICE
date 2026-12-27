@@ -33,7 +33,7 @@ from kos.diaglog import DiagLog, cut
 from kos.migrate import MigrationError
 from kos.match import Matcher
 from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
-from kos.auth import TooManyTries, Users
+from kos.auth import TooManyTries, Users, clean_name
 
 ROOT = Path(__file__).resolve().parent
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -831,11 +831,23 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"ok": True})
 
     def logs_download(self, qs):
+        # with sign-in only an admin: the log holds what everybody did (without sign-in nobody is told apart anyway)
+        if self.app.signin:
+            self.require_admin()
         try:
             days = max(1, min(30, int(str(qs.get("days") or 3))))
         except ValueError:
             days = 3
         self.download(self.app.diag.zip(days), f"kosovnice-dnevnik-{datetime.now():%Y%m%d-%H%M}-{days}d.zip", "application/zip")
+
+    def _signin_who(self, name):
+        """The name typed on a failed sign-in goes into the log only when it is a user's name: a password typed
+        into the name field by mistake must not end up in a file that is sent around."""
+        try:
+            u = self.app.users.by_name(clean_name(name) or "")
+        except Exception:
+            u = None
+        return f"»{u['name']}«" if u else "neznano ime"
 
     def auth_signin(self, qs):
         if not self.app.signin:
@@ -844,10 +856,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             u = self.app.users.sign_in(d.get("name"), d.get("password"), self.peer)
         except TooManyTries as e:
-            self.app.diag.write("auth", f"Prijava zavrnjena za »{cut(d.get('name'), 100)}« (preveč poskusov)", client=self.peer)
+            self.app.diag.write("auth", f"Prijava zavrnjena za {self._signin_who(d.get('name'))} (preveč poskusov)", client=self.peer)
             return self.send(429, {"error": str(e), "retry_after": e.seconds})
         if not u:
-            self.app.diag.write("auth", f"Prijava zavrnjena za »{cut(d.get('name'), 100)}«", client=self.peer)
+            self.app.diag.write("auth", f"Prijava zavrnjena za {self._signin_who(d.get('name'))}", client=self.peer)
             return self.send(401, {"error": "Ime ali geslo ni pravo."})
         self._cookie = Users.cookie(self.app.users.token(u))
         self.app.diag.write("auth", f"{u['name']} se je prijavil", user=u["name"], browser=self.who()[1], client=self.peer)

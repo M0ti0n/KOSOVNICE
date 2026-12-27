@@ -134,6 +134,42 @@ def fnum(v):
     return f if math.isfinite(f) else None
 
 
+_UNIT_TAIL = re.compile(r"(mm|kos\.?|kom\.?|pcs\.?|x|×)$", re.I)
+_THOUSANDS = re.compile(r"^-?[1-9]\d{0,2}(\.\d{3})+$")
+_PLAIN = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$", re.I)
+
+
+def tnum(v):
+    """A number typed by a person, read the same way as the artikel grid reads it (core.js num()):
+    '2 kos', '300 mm', '4x' -> 2, 300, 4; '1.250' -> 1250 (Slovene thousands); '1.250,5' / '1,250.5' -> 1250.5;
+    '300,5' -> 300.5. None when empty; raises ValueError when there is text that is not a number."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if math.isfinite(v) else _bad(v)
+    s = re.sub(r"[\s\u00a0\u202f']", "", str(v))
+    if s == "":
+        return None
+    s = _UNIT_TAIL.sub("", re.sub(r"^[x×]", "", s, flags=re.I))
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".") if s.rfind(",") > s.rfind(".") else s.replace(",", "")
+    elif _THOUSANDS.match(s):
+        s = s.replace(".", "")
+    else:
+        s = s.replace(",", ".", 1)
+    if not _PLAIN.match(s):
+        return _bad(v)
+    try:
+        f = float(s)
+    except (ValueError, OverflowError):
+        return _bad(v)
+    return f if math.isfinite(f) else _bad(v)
+
+
+def _bad(v):
+    raise ValueError(str(v)[:40])
+
+
 class Forbidden(AppError):
     pass
 
@@ -1046,13 +1082,21 @@ class Repo:
             if not 0 < v < 2 ** 53:
                 raise AppError(f"Poz. {ln.get('pos') or '?'}: neveljaven {k}.")
             return v
+
+        def typed(k, label):
+            # the same reading as the artikel grid, so a value sent by a program is not saved differently from the
+            # same text typed on screen; text that is not a number is refused instead of quietly becoming 1 or empty
+            try:
+                return tnum(ln.get(k))
+            except ValueError:
+                raise AppError(f"Poz. {clean_text(ln.get('pos'), 20) or '?'}: {label} »{clean_text(ln.get(k), 40)}« ni število.")
         out = {"pos": clean_text(ln.get("pos"), 20), "kind": kind,
                "material_id": ref("material_id"), "child_id": ref("child_id"),
                "naziv": clean_text(ln.get("naziv"), 200).upper(), "mat_text": clean_text(ln.get("mat_text"), 60),
-               "unit_mass": fnum(ln.get("unit_mass")), "calc": _calc_type(ln),
-               "qty": fnum(ln.get("qty")) if fnum(ln.get("qty")) is not None else 1.0,
-               "length": fnum(ln.get("length")), "width": fnum(ln.get("width")),
-               "d_out": fnum(ln.get("d_out")), "d_in": fnum(ln.get("d_in")),
+               "unit_mass": typed("unit_mass", "masa na enoto"), "calc": _calc_type(ln),
+               "qty": 1.0 if typed("qty", "kos") is None else typed("qty", "kos"),
+               "length": typed("length", "dolžina"), "width": typed("width", "širina"),
+               "d_out": typed("d_out", "zunanji premer"), "d_in": typed("d_in", "notranji premer"),
                "corr": None, "corr_expr": clean_text(ln.get("corr_expr"), 200),
                "note": clean_text(ln.get("note"), 500), "flag": clean_text(ln.get("flag"), 20),
                "source": clean_text(ln.get("source"), 60)}
@@ -1063,8 +1107,8 @@ class Repo:
                 raise AppError(f"Poz. {out['pos'] or '?'}: korekcija »{out['corr_expr']}« – {e}")
             if not out["corr_expr"].startswith("="):
                 out["corr_expr"] = ""  # plain number, no need to keep text
-        elif fnum(ln.get("corr")) is not None:
-            out["corr"] = fnum(ln.get("corr"))
+        elif typed("corr", "korekcija") is not None:
+            out["corr"] = typed("corr", "korekcija")
         # only the position number (e.g. P15 between DXF parts P14 and P20): marked so it shows up under Opozorila
         blank = kind == "mat" and not out["material_id"] and not out["naziv"] and bool(out["pos"])
         if blank:
@@ -1491,7 +1535,11 @@ class Repo:
             an = re.sub(r"\D", "", str(ln.get("artikel_no") or ""))
             if not (dn or an or ln.get("artikel_id")):
                 continue
-            q = fnum(ln.get("qty")) if fnum(ln.get("qty")) is not None else 1.0
+            try:
+                q = tnum(ln.get("qty"))
+            except ValueError:
+                raise AppError(f"Postavka {clean_text(ln.get('pos'), 20) or dn or an}: kos »{clean_text(ln.get('qty'), 40)}« ni število.")
+            q = 1.0 if q is None else q
             if q <= 0:
                 raise AppError(f"Postavka {clean_text(ln.get('pos'), 20) or dn or an}: kos mora biti večji od 0 ({q:g}).")
             aid0 = ln.get("artikel_id")

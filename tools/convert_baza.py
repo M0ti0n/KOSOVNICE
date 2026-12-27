@@ -141,9 +141,18 @@ def convert(rows):
 
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit("Uporaba: python3 tools/convert_baza.py baza.xlsx|baza.csv [izhod.csv]")
     src = sys.argv[1]
     dst = sys.argv[2] if len(sys.argv) > 2 else str(Path(__file__).parent.parent / "data" / "materials_seed.csv")
-    mats = convert(read_rows(src))
+    if not Path(src).is_file():
+        sys.exit(f"Datoteke {src} ni (preveri pot in ime).")
+    try:
+        mats = convert(read_rows(src))
+    except Exception as e:   # not a material table, a damaged file, no rights to read it
+        sys.exit(f"Datoteke {src} ni bilo mogoče prebrati: {e}")
+    if not Path(dst).parent.is_dir():
+        sys.exit(f"Mape za {dst} ni.")
     with open(dst, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         w.writeheader()

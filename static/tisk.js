@@ -103,14 +103,16 @@ function printKos(rep, n, p, src) {
 
 // workshop sheet: what to cut, how many, what size – no masses, no IDENT; grouped by drawing
 function printShop(rep, n, src) {
-  const groups = [];
-  let cur = null;
+  // a line belongs to the sub-assembly one level above it, not to whichever sub-assembly came last:
+  // an artikel's own lines written after a sub-assembly stay with the artikel
+  const top = { head: null, rows: [] }, groups = [top], open = [];
   for (const t of rep.tree) {
-    if (t.type === "sub") { cur = { head: t, rows: [] }; groups.push(cur); }
-    else { if (!cur) { cur = { head: null, rows: [] }; groups.push(cur); } cur.rows.push(t); }
+    const lv = t.level || 0;
+    if (t.type === "sub") { const g = { head: t, rows: [] }; groups.push(g); open.length = lv; open[lv] = g; }
+    else (lv > 0 && open[lv - 1] || top).rows.push(t);
   }
   return groups.filter((g) => g.rows.length).map((g) => `
-    ${g.head ? `<h3 class="p-grp">${esc(g.head.drawing_no)} ${esc(g.head.name || "")} <span>× ${fmtIn(g.head.total_qty * n)}</span></h3>` : ""}
+    ${g.head ? `<h3 class="p-grp">${esc(g.head.drawing_no)} ${esc(g.head.name || "")} <span>× ${fmtIn(g.head.total_qty * n)}${g.head.level > 0 && g.head.parent ? ` · v ${esc(g.head.parent)}` : ""}</span></h3>` : ""}
     <table class="pt shop">
       <thead><tr><th>Poz.</th><th>Naziv</th><th>Mat.</th><th class="r">Kos skupaj</th><th class="r">Dolž. / ØD</th><th class="r">Šir. / d</th><th>Opomba</th><th class="ck">✓</th></tr></thead>
       <tbody>${g.rows.map((t) => { const [l, w] = pDims(t); return `<tr><td>${esc(t.pos || "")}</td><td><b>${esc(t.name)}</b></td><td class="nw">${pMat(t, true)}</td>

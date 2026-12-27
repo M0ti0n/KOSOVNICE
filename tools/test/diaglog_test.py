@@ -104,6 +104,18 @@ with suite("Kosovnice – diagnostični dnevnik") as (chk, srv):
         L = lines(s2)
         chk.ok("a refused sign-in: the name, never the password", any(e["kind"] == "auth" and "zavrnjena" in e["msg"] and "Janez" in e["msg"] for e in L)
                and "napačno-geslo-123" not in json.dumps(L, ensure_ascii=False), [e for e in L if e["kind"] == "auth"][-2:])
+        # QA 2.23: a password typed into the name field ended up in the log, and every user could download it
+        Client(s2.base).post("/api/auth/signin", {"name": "geslo-v-imenu-77", "password": ""})
+        L = lines(s2)
+        chk.ok("a refused sign-in with a name nobody has: 'neznano ime', not what was typed",
+               "geslo-v-imenu-77" not in json.dumps(L, ensure_ascii=False) and any(e["kind"] == "auth" and "neznano ime" in e["msg"] for e in L),
+               [e for e in L if e["kind"] == "auth"][-2:])
+        code, _ = u.get("/api/logs/download?days=1")
+        chk.ok("signed in: a user (not admin) can't download the log", code == 403, code)
+        code, _ = Client(s2.base).get("/api/logs/download?days=1")
+        chk.ok("…nor anybody not signed in", code == 401, code)
+        code, _ = adm.get("/api/logs/download?days=1")
+        chk.ok("…an admin can", code == 200, code)
         c2 = s2.client("Admin")
         c2.post("/api/artikli", {"drawing_no": "LOG-S", "lines": []})
         chk.ok("signed in: the save names the user", any(e["msg"].startswith("POST /api/artikli 200") and e.get("user") == "Admin" for e in lines(s2)))

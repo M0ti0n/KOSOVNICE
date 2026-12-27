@@ -264,7 +264,9 @@ gredo vprašanja in prebrani podatki k ponudniku; z lokalnim modelom ostane vse 
   Gesla in vsebina datotek niso v dnevniku. En dan je ena datoteka v `data/logs` (na strežniku `/var/lib/kosovnice/logs`),
   hrani se 30 dni in največ 200 MB. **Prijavi težavo**: kratek opis gre v dnevnik kot označen zapis v tistem trenutku;
   nato **Prenesi dnevnik** (danes, 3, 7 ali 30 dni, zip) in ga pošlji. Vklopi ali izklopi ga lahko samo skrbnik
-  (brez prijave: z geslom za skupne nastavitve); privzeto je vklopljen.
+  (brez prijave: z geslom za skupne nastavitve); privzeto je vklopljen. S prijavo dnevnik prenese samo skrbnik
+  (v njem je, kaj so delali vsi); pri neuspeli prijavi se zapiše ime le, če tak uporabnik obstaja, sicer »neznano ime«
+  (geslo, vpisano v polje za ime, tako ne pride v dnevnik).
 
 ### Premikanje po kosovnici s tipkovnico (kot v Excelu)
 

@@ -162,6 +162,13 @@ with suite("Kosovnice – pot uporabe: kot je mišljeno in kot začetnik") as (c
     chk.ok("units typed after numbers (2 kos, 300 mm): understood or refused with a message", (code == 200 and r["lines"][0]["length"] == 300 and r["lines"][0]["qty"] == 2)
            or (code == 400 and r.get("error")), (code, r.get("lines") if code == 200 else r))
 
+    # QA 2.23: the server reads typed numbers the same way as the artikel grid, or refuses them
+    code, r = c.post("/api/artikli", {"drawing_no": "NOV-3", "lines": [{"pos": "1", "material_id": plB["id"], "qty": "4x", "length": "1.250", "width": "1 000"}]})
+    chk.ok("'4x', '1.250' and '1 000' read as on screen: 4 pieces, 1250 × 1000 mm", code == 200 and r["lines"][0]["qty"] == 4
+           and r["lines"][0]["length"] == 1250 and r["lines"][0]["width"] == 1000, (code, r.get("lines") if code == 200 else r))
+    code, r = c.post("/api/artikli", {"drawing_no": "NOV-4", "lines": [{"pos": "1", "material_id": plB["id"], "qty": "dva", "length": "300"}]})
+    chk.ok("a quantity that is not a number ('dva'): refused with a message, not saved as 1", code == 400 and "ni število" in (r.get("error") or ""), (code, r))
+
     chk.head("newcomer: in the browser")
     from playwright.sync_api import sync_playwright
     errs = []
@@ -189,6 +196,17 @@ with suite("Kosovnice – pot uporabe: kot je mišljeno in kot začetnik") as (c
         pg.wait_for_timeout(1200)
         chk.ok("'pl5' typed and Tab (as in Excel): the material is taken and length/width can be typed",
                pg.locator('[data-f="l"]').first.is_editable(), naz.input_value())
+        # QA 2.23: Tab at once (paste and Tab, a fast typist) – before the list of suggestions has come
+        naz = pg.locator('[data-f="naziv"]').nth(1)
+        naz.click()
+        naz.fill("pl5")
+        pg.keyboard.press("Tab")
+        pg.keyboard.type("3")
+        pg.wait_for_timeout(1500)
+        n2 = pg.locator('[data-f="naziv"]').nth(1).input_value()
+        q2 = pg.locator('[data-f="qty"]').nth(1).input_value()
+        chk.ok("'pl5' and Tab at once: PL 5 taken all the same, and what was typed next stays", "PL 5" in n2.upper()
+               and pg.locator('[data-f="l"]').nth(1).is_editable() and q2 == "3", (n2, q2))
         naz = pg.locator('[data-f="naziv"]').first
         naz.click()
         naz.fill("pl5")
@@ -226,6 +244,22 @@ with suite("Kosovnice – pot uporabe: kot je mišljeno in kot začetnik") as (c
         pg.wait_for_timeout(700)
         t = pg.text_content("#toast") or ""
         chk.ok("an order saved without a number: the message says so", "števil" in t.lower(), t)
+        # QA 2.23: on the workshop sheet an artikel's own lines written after a sub-assembly stayed under that sub-assembly
+        _, sh_sub = c.post("/api/artikli", {"drawing_no": "DL-200", "drawing_name": "NOSILEC", "lines": [
+            {"pos": "1", "material_id": plB["id"], "qty": 2, "length": 300, "width": 120}]})
+        _, sh_top = c.post("/api/artikli", {"drawing_no": "DL-100", "drawing_name": "OKVIR", "lines": [
+            {"pos": "1", "material_id": plB["id"], "qty": 1, "length": 800, "width": 400},
+            {"pos": "2", "kind": "sub", "child_id": sh_sub["id"], "qty": 2},
+            {"pos": "3", "naziv": "VIJAK M10X30", "qty": 8, "unit_mass": 0.03, "calc": "C"}]})
+        pg.goto(srv.base + f"/#/tisk/artikel/{sh_top['id']}/delavnica/1")
+        pg.wait_for_timeout(1500)
+        groups = pg.evaluate("""[...document.querySelectorAll('table.shop')].map((t) => {
+            const h = t.previousElementSibling && t.previousElementSibling.matches('h3') ? t.previousElementSibling.textContent : '';
+            return [h, [...t.querySelectorAll('tbody tr')].map((r) => r.cells[1].textContent)]; })""")
+        own = [g for g in groups if not g[0]]
+        sub = [g for g in groups if "DL-200" in g[0]]
+        chk.ok("workshop sheet: the artikel's own lines (also the one after the sub-assembly) under the artikel, the sub-assembly's under it",
+               len(own) == 1 and sorted(own[0][1]) == sorted([plB["name"], "VIJAK M10X30"]) and len(sub) == 1 and sub[0][1] == [plB["name"]], groups)
         pg.goto(srv.base + "/#/tisk/narocilo/99999/kos/1")
         pg.wait_for_timeout(1500)
         v = pg.inner_text("#view")

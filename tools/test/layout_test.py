@@ -45,6 +45,8 @@ AUDIT = r"""
       const s = getComputedStyle(p);
       if (s.display === "none" || s.visibility === "hidden" || +s.opacity === 0) return false;
       if (p.hidden) return false;
+      // the inside of a closed <details> is not shown (only its own <summary> is): no overlap or overflow to see there
+      if (p.tagName === "DETAILS" && !p.open && !(el.closest("summary") && el.closest("summary").parentElement === p)) return false;
     }
     return true;
   };
@@ -264,6 +266,11 @@ with suite("Kosovnice – postavitev na zaslonu (besedilo in gumbi ostanejo na s
                                 audit(pg, f"{tag} settings › uvoz › company dialog", "#modal")
                                 pg.keyboard.press("Escape")
                                 settle(pg, 300)
+                    if pg.locator("details:not([open])").count():
+                        # closed sections (Opozorila): measured again with every section opened, as a user would see them
+                        pg.evaluate("document.querySelectorAll('details').forEach((d) => (d.open = true))")
+                        settle(pg, 500)
+                        audit(pg, f"{tag} {name} › all sections open")
                     if name == "artikel":
                         pg.click("#a_del")
                         pg.wait_for_timeout(500)

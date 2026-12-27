@@ -617,16 +617,27 @@ function leaveCell(grid) {
 }
 function acAttach(input, opts) {
   input.setAttribute("autocomplete", "off");
-  input.addEventListener("input", () => acQuery(input, opts));
+  input.addEventListener("input", () => { input.dataset.acTyped = "1"; acQuery(input, opts); });
   input.addEventListener("keydown", (e) => {
+    // Tab before the list has come (pasted and Tab, a fast typist): go where Tab with the list open would go;
+    // leaving the field then takes the typed text (blur below)
+    if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && AC.input !== input && input.dataset.acTyped && input.value.trim()
+        && opts.onEarlyTab && opts.onEarlyTab(input)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if ($("#ac").hidden || AC.input !== input) return;
     if (e.altKey) return;   // Alt+↑/↓ moves the row (the grid closes the list and keeps what was typed)
     if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); acMove(1); }
     else if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); acMove(-1); }
-    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); hideAC(); opts.onCancel && opts.onCancel("esc"); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); delete input.dataset.acTyped; hideAC(); opts.onCancel && opts.onCancel("esc"); }
     else if ((e.key === "Enter" || e.key === "Tab") && AC.items.length) { e.preventDefault(); e.stopImmediatePropagation(); acPick(AC.sel); }
   }, true);
-  input.addEventListener("blur", () => setTimeout(() => { if (AC.input === input && !AC.picking) { hideAC(); if (input.isConnected) opts.onCancel && opts.onCancel("blur"); } }, 160));
+  input.addEventListener("blur", () => setTimeout(() => {
+    if (AC.picking) return;
+    const typed = input.dataset.acTyped;
+    delete input.dataset.acTyped;
+    if (AC.input === input) { hideAC(); if (input.isConnected) opts.onCancel && opts.onCancel("blur"); }
+    // left (Tab, a click) before the list came: the typed text is not dropped, it is handled as if left with the list open
+    else if (typed && input.isConnected && opts.onCancel) { clearTimeout(AC.timer); AC.seq++; opts.onCancel("blur"); }
+  }, 160));
 }
 function acQuery(input, opts, now = false) {
   clearTimeout(AC.timer);
@@ -662,6 +673,7 @@ function acMove(d) {
 }
 function acPick(k) {
   const it = AC.items[k], opts = AC.opts, input = AC.input;
+  if (input) delete input.dataset.acTyped;
   hideAC();
   if (it && opts) opts.onPick(it, input);
 }

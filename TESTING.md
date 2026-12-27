@@ -348,20 +348,24 @@ loss, never a JavaScript error.
 KOS does not call GNEZDO yet (GNEZDO's read-only status API is meant for it later) – there is nothing to test
 between them now. Test those in GNEZDO's own harness.
 
-**What the first run found on 2.23** (confirm, then report or fix):
+**What the first runs found on 2.23 – all fixed in 2.24** (the checks now pass; they stay in the suites):
 
-1. `get_artikel` gives a tube's diameters but **drops its length** (`length_mm` missing when `diameter_mm` is
-   given) – SOVA/DETEL can't know how long the tube is (contract).
-2. An order's `updated` has **minute resolution** (`2026-12-27T11:16`): two changes within a minute look the same to
-   DETEL, which refreshes by it (contract).
-3. Units typed after numbers (`2 kos`, `300 mm`, `200mm`) are **silently dropped**: the line is saved with
-   quantity 1 and no length/width, without a message (journey).
-4. Typing a material name (`pl5`) and pressing **Tab** doesn't take the material: length and width stay locked
-   until the suggestion is picked with Enter or the mouse (journey).
-5. `convert_baza.py` with a file that doesn't exist ends in a Python traceback instead of a message (tools).
-6. Layout (514 of 542 views fine): on **Opozorila** an "Odpri" link and a button overlap where a row wraps (all
-   widths, 5–17 px); at **900 px** an artikel with a very long name shows a warning badge wider than the window
-   (all its tabs). Pictures in `tools/test/results/layout/`.
+1. `get_artikel` dropped a tube's length when it gave its diameters → `length_mm` is there too (contract).
+2. `updated` from MCP was cut to the minute → the full time, to the millisecond (contract; DETEL compares it as text).
+3. Units after numbers (`2 kos`, `300 mm`, `4x`) and `1.250` were read differently by the server than by the grid
+   (quantity 1, no length, 1.25) → the server reads them like the grid; text that is not a number is refused with
+   "… ni število" (journey; QA by hand).
+4. `pl5` + Tab at once (before the suggestions came) dropped the material → it is taken, and the focus goes on to
+   KOS as with the list open, so what is typed next stays (journey).
+5. `convert_baza.py` with a missing file: a traceback → a message (tools).
+6. Layout: the "overlap" on Opozorila was inside a closed section (not visible) – the audit now skips closed
+   `<details>` and measures them once more with every section opened; the 900 px warning badge with a very long
+   name now wraps.
+7. (QA by hand) The workshop sheet put an artikel's own lines written after a sub-assembly under that
+   sub-assembly's heading → each line goes under the sub-assembly one level above it (journey).
+8. (QA by hand) A failed sign-in wrote the name as typed – a password typed into the name field went into the log,
+   which every user could download → only a user's real name is written ("neznano ime" otherwise), and with
+   sign-in only an admin downloads the log (diaglog).
 
 **Checks a script can't judge – do them by hand** (add them to the report like any other finding):
 - Browser zoom 125 % and 150 % at 1920×1080: nothing overlaps, nothing needs sideways scrolling.

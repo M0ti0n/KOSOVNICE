@@ -231,7 +231,7 @@ class _Tools2:
                         "skip_rows_with": r["skip"], "list_ends_at": r["stop"],
                         "material_words": [f"{a} = {b}" for a, b in r["replace"]][:100], "length_unit": r["unit"],
                         "print": ({k: v for k, v in r["print"].items() if k != "own"} if r["print"].get("own") else "shared settings"),
-                        "table_layouts": n.get(c["id"], 0), "updated": (c.get("updated") or "")[:16]})
+                        "table_layouts": n.get(c["id"], 0), "updated": (c.get("updated") or "")})
         return {"found": len(out), "companies": out}
 
     def _folder(self, order):
@@ -543,11 +543,11 @@ class Mcp(_Tools2):
             "artikli_found": len(arts),
             "artikli": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
                          "bom_lines": a.get("n_lines"), "lines_to_check": a.get("n_flags") or None, "in_orders": a.get("n_orders"),
-                         "updated": (a.get("updated") or "")[:16], "by": a.get("author"), "url": self._url("artikel", a["id"])}
+                         "updated": (a.get("updated") or ""), "by": a.get("author"), "url": self._url("artikel", a["id"])}
                         for a in arts[:lim]],
             "orders_found": len(nars),
             "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
-                        "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or "")[:16],
+                        "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or ""),
                         "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
         }
 
@@ -570,7 +570,10 @@ class Mcp(_Tools2):
                            ident=m.get("ident"), unit_mass=m.get("unit_mass") if m else l.get("unit_mass"),
                            kind=m.get("calc") if m else l.get("calc"))
                 if l.get("d_out"):
+                    # a tube or round bar has a length as well; a disc or ring (by area) has none
                     row.update(diameter_mm=l["d_out"], inner_diameter_mm=l.get("d_in"))
+                    if l.get("length"):
+                        row.update(length_mm=l["length"])
                 else:
                     row.update(length_mm=l.get("length"), width_mm=l.get("width"))
                 row.update(correction=l.get("corr"), correction_formula=l.get("corr_expr"))
@@ -579,7 +582,7 @@ class Mcp(_Tools2):
         return {"id": aid, "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
                 "state": st, "issues": rep["issues"][:30], "net_kg_per_piece": one["net"], "gross_kg_per_piece": one["gross"],
                 "created": (a.get("created") or "")[:16], "created_by": a.get("created_by"),
-                "updated": (a.get("updated") or "")[:16], "updated_by": a.get("author"),
+                "updated": (a.get("updated") or ""), "updated_by": a.get("author"),
                 "lines": lines,
                 "used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
                 "used_in_orders": [{"id": u["id"], "number": u["number"], "status": u.get("status")} for u in a.get("used_in_nar") or []][:50],
@@ -592,7 +595,7 @@ class Mcp(_Tools2):
         return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
                 "confirmed": (n.get("confirmed_at") or "")[:16] or None, "confirmed_by": n.get("confirmed_by"),
                 "created": (n.get("created") or "")[:16], "created_by": n.get("created_by"),
-                "updated": (n.get("updated") or "")[:16], "updated_by": n.get("author"), "note": n.get("note"),
+                "updated": (n.get("updated") or ""), "updated_by": n.get("author"), "note": n.get("note"),
                 "sklopi": [s["name"] for s in n.get("sklopi") or []],
                 "lines_with_bom": n.get("done"),
                 "lines": [{"pos": l["pos"], "drawing_no": l["drawing_no"], "name": l["name"], "artikel_no": l["artikel_no"],
@@ -607,7 +610,7 @@ class Mcp(_Tools2):
         rows = self.repo.search_narocila(_str(p, "query"), st)
         lim = _int(p, "limit", 30, 1, 200)
         return {"found": len(rows), "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"],
-                                               "status": n["status"], "lines": n["n_lines"], "updated": (n["updated"] or "")[:16],
+                                               "status": n["status"], "lines": n["n_lines"], "updated": (n["updated"] or ""),
                                                "by": n["author"], "url": self._url("narocilo", n["id"])} for n in rows[:lim]]}
 
     def t_material_usage(self, p):

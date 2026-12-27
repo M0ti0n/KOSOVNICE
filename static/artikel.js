@@ -483,6 +483,12 @@ function nazivSource(i) {
       drawRows([i, "qty"]);
     },
     onCancel: (why) => (why === "blur" ? resolveTyped(i) : restoreLabel(i)),
+    onEarlyTab: () => {   // as a pick from the list does: on to KOS of the same row
+      const q = $(`#grid tr[data-i="${i}"] input[data-f="qty"]`);
+      if (!q) return false;
+      q.focus();
+      return true;
+    },
   };
 }
 function labelOf(ln) {
@@ -511,7 +517,14 @@ async function resolveTyped(i) {
     dirty();
   }
   const act = document.activeElement, tr = act && act.closest && act.closest("#grid tr[data-i]");
-  drawRows(tr && act.dataset.f ? [Number(tr.dataset.i), act.dataset.f] : undefined);
+  if (!(tr && act.dataset.f)) return drawRows();
+  // what was already typed in the cell the focus went to stays as typed (no select-all that the next key would replace)
+  const at = [Number(tr.dataset.i), act.dataset.f], val = act.value, typing = act.value !== act.defaultValue;
+  let s0 = null, s1 = null;
+  try { s0 = act.selectionStart; s1 = act.selectionEnd; } catch { /* not a text field */ }
+  drawRows(at);
+  const el = $(`#grid tr[data-i="${at[0]}"] input[data-f="${at[1]}"]`);
+  if (el && typing) { el.value = val; try { if (s0 != null) el.setSelectionRange(s0, s1); } catch { /* ignore */ } }
 }
 function restoreLabel(i) {
   const inp = $(`#grid tr[data-i="${i}"] input[data-f="naziv"]`);
@@ -805,7 +818,7 @@ function showDetail() {
     ${m ? `<span>IDENT <b class="mono">${esc(m.ident || "—")}</b></span><span>${fmt(m.unit_mass, 3)} ${UNIT[m.calc]}</span><span>izmet ${fmt((m.scrap || 0) * 100, 1)} %</span>` : `<span class="badge bad">ni v bazi</span>`}
     <span>bruto ${fmt(gross, 3)} kg${m && m.calc === "B" && ln.qty && wholeSheetGross(ln, m, lineMass(ln).net / ln.qty * (1 + (m.scrap || 0)), lineMass(ln).net / ln.qty).on ? ` <span class="badge navy" title="kos zasede večino table – bruto je cela tabla (Nastavitve → Posebna pravila)">cela tabla</span>` : ""}</span>
     ${ln.corr_expr ? `<span>korekcija <span class="mono">${esc(ln.corr_expr)}</span> = ${fmt(ln.corr, 0)}</span>` : ""}
-    ${ln.note ? `<span class="badge warn">${esc(ln.note)}</span>` : ""}`;
+    ${ln.note ? `<span class="badge warn wrap">${esc(ln.note)}</span>` : ""}`;
 }
 
 // ---------------------------------------------------------------- right panel
