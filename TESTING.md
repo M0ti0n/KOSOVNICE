@@ -225,6 +225,8 @@ py tools/test/mcp_agent_test.py
   with who, reading calls not; refused sign-ins name the user, never the password; browser events and 'Prijavi
   težavo'; switching off (admin only with sign-in) stops writing and survives a restart; zip download; old days and
   over 200 MB cleaned; a folder that can't be written is skipped; the settings screen.
+* `contract_test.py`, `tools_test.py`, `journey_test.py`, `layout_test.py` – the comprehensive harness, see 2.2
+  (not in the normal run; `run_all.py --deep`).
 * `inventor_test.py` – Inventor sheets with more than one view (no server; drawings made in the test): each window
   shows only its own view, also when AutoCAD moved the views into a hidden block; letters of Inventor's symbol font
   (AIGDT) become the signs (n → Ø, o → □), letters in other fonts stay; sheets in the order of the tabs.
@@ -306,6 +308,67 @@ or drawing numbers in tests – the repository is public; make up names and numb
 
 5. At phone width (375 px) Domov and Iskanje were wider than the screen – fixed in 2.21.2; `abuse_ui_test.py` now
    checks 375 px too.
+
+### 2.2 Comprehensive harness (every function, the other apps, intended and newcomer use, screen layout)
+
+Four more suites find bugs rather than guard against them. Like 2.1 they are **expected to fail when the app has
+bugs** – every FAIL is a finding. They are not in the normal run:
+
+```
+py tools/test/run_all.py --deep
+```
+
+```
+py tools/test/run_all.py --all
+```
+
+```
+py tools/test/run_all.py --only contract,journey,tools
+```
+
+```
+set KOS_LAYOUT_QUICK=1 && py tools/test/layout_test.py
+```
+
+| Suite | Time | What it does |
+|---|---|---|
+| `contract_test.py` | 1 min | **The other apps.** SOVA and DETEL read KOS over MCP with three tools (`list_orders`, `get_order`, `get_artikel`); the suite calls them exactly as their C# clients do (Bearer key, JSON-RPC, the tool's text is JSON) and checks every field they read and its type, the errors they map (401 wrong key, 404 MCP off, `isError` with a text), that changes and deletions in KOS show in the next call, that a removed key stops at once. With `KOS_SOVA_REPO` / `KOS_DETEL_REPO` pointing at clones of those apps it also compares their test fakes of KOS with the real one (drift). Also: the stdio bridge for AI apps (`tools/mcp_bridge.py`), a web page (Origin) refused, the Excel files and the profiles format other programs open. |
+| `tools_test.py` | 1 min | **The command-line tools.** `bulk_import.py` (trial run writes nothing, `--write`, second run skips, `--limit`, report CSV, POZ files, a machine file, a broken file, Excel lock files), `convert_baza.py` (sections, missing calc/scrap, IDENT padding, inch pipes), `--help` and wrong arguments of every tool, `bash -n`, shebang and `set -e` in `deploy/ubuntu/*.sh` (with `KOS_PRIVATE_WORDS` also no company name / server address / login in them), the Windows shortcut. |
+| `journey_test.py` | 1 min | **Intended use and a newcomer.** A real day: customer order list → order with sklopi → kosovnice from an Excel BOM and a DXF table (plate, flat bar, tube, bought part, sub-assembly) → masses checked against an independent calculation written from the old KOSOVNICA rules, per piece, for N pieces and machines, by sklop → Excel totals → confirming freezes the order → search → the diagnostic log. Then a newcomer in the browser finding things by the words on screen: saves too early, types `pl5` and Tab, decimal commas, `300 mm`, an order without a number, the same number twice, a Word file, a print page of a missing order, Back after saving, a mistyped address. |
+| `layout_test.py` | 10–20 min | **Text and buttons stay where they belong.** Every screen, tab, settings section, menu, dialog and print page at 1920×1080, 1366×768, 1280×800 and 900×1000, light and dark, with ordinary data and with very long names – measured in the page: text wider than its button/tab/label, text lines outside their element, cut text without a tooltip, elements off the window, buttons hidden by their box, something lying over a button's middle, overlapping buttons, the main buttons (Shrani, number field) not fully visible. Failing views are saved as pictures in `tools/test/results/layout/`. `KOS_LAYOUT_QUICK=1`: 1920×1080 light only. |
+
+**Use models.** *Intended* = the office as it works: drawings come in, kosovnice are written, orders are put
+together from the customers' lists, confirmed, printed, read by SOVA/DETEL and AI. *Newcomer / unfamiliar* =
+somebody who has never been shown the app: reads only what is on screen, does steps in the wrong order, types
+the way people talk (`pl5`, `pločevina 5`, `300 mm`, `1,5`), presses Tab, Enter, Escape, Back and Refresh at any time,
+double-clicks. The rule for the newcomer: **it works, or the screen says clearly what to do** – never a silent
+loss, never a JavaScript error.
+
+**Not in Kosovnice:** NC programs, NC View and its rotate tool belong to **GNEZDO**; Kosovnice makes no NC files.
+KOS does not call GNEZDO yet (GNEZDO's read-only status API is meant for it later) – there is nothing to test
+between them now. Test those in GNEZDO's own harness.
+
+**What the first run found on 2.23** (confirm, then report or fix):
+
+1. `get_artikel` gives a tube's diameters but **drops its length** (`length_mm` missing when `diameter_mm` is
+   given) – SOVA/DETEL can't know how long the tube is (contract).
+2. An order's `updated` has **minute resolution** (`2026-12-27T11:16`): two changes within a minute look the same to
+   DETEL, which refreshes by it (contract).
+3. Units typed after numbers (`2 kos`, `300 mm`, `200mm`) are **silently dropped**: the line is saved with
+   quantity 1 and no length/width, without a message (journey).
+4. Typing a material name (`pl5`) and pressing **Tab** doesn't take the material: length and width stay locked
+   until the suggestion is picked with Enter or the mouse (journey).
+5. `convert_baza.py` with a file that doesn't exist ends in a Python traceback instead of a message (tools).
+6. Layout (514 of 542 views fine): on **Opozorila** an "Odpri" link and a button overlap where a row wraps (all
+   widths, 5–17 px); at **900 px** an artikel with a very long name shows a warning badge wider than the window
+   (all its tabs). Pictures in `tools/test/results/layout/`.
+
+**Checks a script can't judge – do them by hand** (add them to the report like any other finding):
+- Browser zoom 125 % and 150 % at 1920×1080: nothing overlaps, nothing needs sideways scrolling.
+- Windows display scaling 125 % / 150 % on a real PC; print preview of every print page on A4 (cut margins?).
+- Keyboard only for a whole task: new artikel with 5 lines, save, open the order, add it – no mouse.
+- Read every error message once: is it Slovenian, does it say what to do?
+- Tablets (SOVA/DETEL users may open KOS links on them): touch the main buttons with a finger – big enough?
 
 ---
 

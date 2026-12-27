@@ -25,6 +25,9 @@ ORDER = ["api", "import", "workflow", "fuzz"]          # quick, no browser – f
 EXTRA = [("api_nosignin", "api_test.py", ["--no-signin"])]
 # break-it suites: slow (15–25 min) and meant to find bugs – run only with --abuse or --only abuse
 ABUSE = ("abuse_api", "abuse_ui")
+# the comprehensive harness (TESTING.md 2.2): other apps, tools, intended/newcomer use, screen layout – meant to find
+# bugs, run with --deep (or --only …); layout alone takes 10–20 minutes
+DEEP = ("contract", "journey", "tools", "layout")
 
 
 def suites():
@@ -55,15 +58,22 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--timeout", type=int, default=900, help="seconds per suite")
     ap.add_argument("--abuse", action="store_true", help="also the break-it suites (abuse_api, abuse_ui; slow)")
+    ap.add_argument("--deep", action="store_true", help="also the comprehensive harness (contract, journey, tools, layout)")
+    ap.add_argument("--all", action="store_true", help="everything: normal suites, --deep and --abuse")
     ap.add_argument("--out", default="", help="folder for the report (default tools/test/results)")
     a = ap.parse_args()
     global OUT
     if a.out:
         OUT = Path(a.out)
     todo = suites()
-    if not a.abuse and not any("abuse" in w for w in a.only.split(",")):
+    if a.all:
+        a.abuse = a.deep = True
+    named = [w.strip() for w in a.only.split(",") if w.strip()]
+    if not a.abuse and not any("abuse" in w for w in named):
         todo = [s for s in todo if s[0] not in ABUSE]
-    if a.abuse or "abuse" in a.only:
+    if not a.deep and not any(w in d for w in named for d in DEEP):
+        todo = [s for s in todo if s[0] not in DEEP]
+    if a.abuse or a.deep or named:
         a.timeout = max(a.timeout, 2400)
     if a.quick:
         todo = [s for s in todo if not s[3]]
