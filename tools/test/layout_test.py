@@ -114,7 +114,8 @@ AUDIT = r"""
       const s = getComputedStyle(p);
       if (/(auto|scroll|hidden|clip)/.test(s.overflowY + s.overflowX)) {
         const c = p.getBoundingClientRect();
-        if (x < c.left || x > c.right || y < c.top || y > c.bottom) return false;
+        // 1 px margin: a row cut by the box edge, its middle a fraction of a pixel inside, is not "covered" by what follows the box
+        if (x < c.left + 1 || x > c.right - 1 || y < c.top + 1 || y > c.bottom - 1) return false;
       }
     }
     return true;

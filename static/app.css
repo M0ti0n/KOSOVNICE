@@ -57,10 +57,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .hidden, [hidden] { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-/* ---------- top bar */
+/* ---------- top bar: 46 px (KOSOVNICE 42 + 2 + 2; tabs 6 px from the top, on the bottom edge) */
 .topbar { display: flex; align-items: stretch; gap: 0 24px; background: var(--top); color: #fff; padding: 0 20px; position: sticky; top: 0; z-index: 30; flex-wrap: wrap; }
 .brandwrap { position: relative; display: flex; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 3px 10px; margin: 4px 0 4px -10px; font: inherit; font-weight: 700; letter-spacing: .08em; color: #fff;
+.brand { display: flex; align-items: center; gap: 10px; padding: 3px 10px; margin: 2px 0 2px -10px; font: inherit; font-weight: 700; letter-spacing: .08em; color: #fff;
   text-decoration: none; background: none; border: 0; border-radius: 8px; cursor: pointer; }
 .brand:hover, .brand[aria-expanded="true"] { background: var(--top-2); }
 .brand .caret { font-size: 10px; opacity: .7; letter-spacing: 0; }
@@ -75,7 +75,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brandmenu .sep { height: 1px; background: var(--line-2); margin: 6px 4px; }
 .brandmenu .hint { font-size: 12px; color: var(--ink-3); padding: 2px 12px 6px 40px; }
 .maintabs { display: flex; gap: 2px; flex: 0 0 auto; }
-.maintabs a { display: flex; align-items: center; gap: 6px; padding: 0 18px; margin-top: 8px; color: #fff; text-decoration: none; border-radius: 8px 8px 0 0; }
+.maintabs a { display: flex; align-items: center; gap: 6px; padding: 0 18px; margin-top: 6px; color: #fff; text-decoration: none; border-radius: 8px 8px 0 0; }
 .maintabs a:hover { background: rgba(255,255,255,.1); }   /* white text like the KOSOVNICE button */
 .maintabs a.on { background: var(--bg); color: var(--navy); font-weight: 600; }
 .maintabs a.hometab { padding: 0 16px; }
@@ -85,7 +85,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tabbadge { font-size: 11px; padding: 0 7px; border-radius: 99px; background: var(--warn-chip); color: var(--warn); font-weight: 600; }
 .user { align-self: center; padding: 6px 12px; border-radius: 99px; border: 0; background: var(--top-2); color: #fff; cursor: pointer; }
 
-main { min-height: calc(100vh - var(--tb, 50px)); }   /* --tb = top bar height, set by core.js */
+main { min-height: calc(100vh - var(--tb, 46px)); }   /* --tb = top bar height, set by core.js */
 
 /* ---------- buttons, fields */
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--bd); background: var(--card); cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--ink); }
@@ -148,7 +148,7 @@ button.badge { border: 0; cursor: pointer; }
 .results a.r .pin:hover { color: var(--navy); background: var(--navy-bg); }
 .results a.r .pin.on { color: var(--navy); }
 @media (min-width: 960px) {
-  .home { height: calc(100vh - var(--tb, 50px)); box-sizing: border-box; grid-template-rows: 100%; align-items: stretch; }
+  .home { height: calc(100vh - var(--tb, 46px)); box-sizing: border-box; grid-template-rows: 100%; align-items: stretch; }
   .homecol { min-height: 0; }
   .homecol .startcard.listcard { flex: 1 1 0; min-height: 0; overflow: hidden; grid-template-rows: auto auto minmax(0, 1fr) auto; }
   .homecol .startcard.listcard .results { min-height: 0; height: 100%; overflow: hidden; }
@@ -398,7 +398,7 @@ table.stab td:not(.who-c):not(.d-c):not(.num):not(.pin-c) { overflow-wrap: anywh
 /* open artikli / orders as tabs next to the main tabs */
 .doctabs { display: flex; gap: 2px; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; align-items: flex-end; }
 .doctabs::-webkit-scrollbar { display: none; }
-.doctabs a { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; height: 38px; margin-top: 8px; color: #fff; text-decoration: none;
+.doctabs a { display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; height: 36px; margin-top: 6px; color: #fff; text-decoration: none;
   border-radius: 8px 8px 0 0; white-space: nowrap; font-size: 13px; background: var(--top-2); flex: 0 0 auto; max-width: 240px; }
 .doctabs .dl { min-width: 0; }
 .docwrap { display: flex; flex: 1 1 0; min-width: 0; align-items: flex-end; gap: 4px; }
@@ -525,7 +525,7 @@ table.stab .d-c { white-space: nowrap; color: var(--ink-2); }
 table.stab .pin-c { width: 30px; padding-right: 0; }
 table.stab .pin { border: 0; background: none; color: var(--ink-4); cursor: pointer; padding: 2px 4px; border-radius: 4px; display: flex; }
 table.stab .pin:hover, table.stab .pin.on { color: var(--navy); }
-@media (min-width: 960px) { .srch2 { height: calc(100vh - var(--tb, 50px)); box-sizing: border-box; } }
+@media (min-width: 960px) { .srch2 { height: calc(100vh - var(--tb, 46px)); box-sizing: border-box; } }
 @media (max-width: 959px) {
   .srch2 { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
   .srch2 > * { min-width: 0; }
