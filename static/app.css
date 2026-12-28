@@ -60,7 +60,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- top bar */
 .topbar { display: flex; align-items: stretch; gap: 0 24px; background: var(--top); color: #fff; padding: 0 20px; position: sticky; top: 0; z-index: 30; flex-wrap: wrap; }
 .brandwrap { position: relative; display: flex; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 4px 0 4px -10px; font: inherit; font-weight: 700; letter-spacing: .08em; color: #fff;
+.brand { display: flex; align-items: center; gap: 10px; padding: 3px 10px; margin: 4px 0 4px -10px; font: inherit; font-weight: 700; letter-spacing: .08em; color: #fff;
   text-decoration: none; background: none; border: 0; border-radius: 8px; cursor: pointer; }
 .brand:hover, .brand[aria-expanded="true"] { background: var(--top-2); }
 .brand .caret { font-size: 10px; opacity: .7; letter-spacing: 0; }
