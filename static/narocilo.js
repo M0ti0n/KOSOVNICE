@@ -333,8 +333,8 @@ const Nar = {
   skToolbar() {
     const sk = Nar.n.sklopi || [];
     if (!sk.length) return "";
-    return `<label class="small" style="display:flex;align-items:center;gap:6px;margin-left:14px">Sklop
-        <select class="f" id="nl_skf" style="padding:3px 6px;font-size:13px"><option value="">vsi</option>${sk.map((x) => `<option value="${esc(x.id)}" ${Nar.skFilter === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="-" ${Nar.skFilter === "-" ? "selected" : ""}>brez sklopa</option></select></label>
+    return `<label class="small" style="display:flex;align-items:center;gap:6px;margin-left:14px;min-width:0;max-width:100%">Sklop
+        <select class="f" id="nl_skf" style="padding:3px 6px;font-size:13px;min-width:0;max-width:min(320px, calc(100vw - 120px));text-overflow:ellipsis"><option value="">vsi</option>${sk.map((x) => `<option value="${esc(x.id)}" ${Nar.skFilter === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}<option value="-" ${Nar.skFilter === "-" ? "selected" : ""}>brez sklopa</option></select></label>
       <button class="btn sm" id="nl_view" aria-pressed="${Nar.view === "sklop"}" title="Prikaži postavke razvrščene po sklopih (vrstni red v naročilu ostane)">${Nar.view === "sklop" ? "✓ " : ""}Razvrsti po sklopih</button>`;
   },
   // rows in display order: filtered to one sklop and/or grouped by sklop (the saved order of lines does not change)
