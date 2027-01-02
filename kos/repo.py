@@ -170,6 +170,31 @@ def _bad(v):
     raise ValueError(str(v)[:40])
 
 
+OFFER_TOKENS = ("{YYYY}", "{YY}", "{MM}", "{DD}", "{#}")
+
+
+def clean_offer_format(v):
+    """The offer number pattern: no spaces (GNEZDO matches a project by the first word of its name) and a {#}."""
+    f = clean_text(v, 60).strip() or COMPANY_DEFAULT["offers"]["format"]
+    if re.search(r"\s", f):
+        raise AppError("Oblika številke ponudbe ne sme imeti presledkov (GNEZDO projekt prepozna po prvi besedi imena).")
+    if "{#}" not in f:
+        raise AppError("Oblika številke ponudbe mora imeti {#} – zaporedno številko.")
+    if re.sub(r"\{(YYYY|YY|MM|DD|#)\}", "", f).count("{"):
+        raise AppError("Oblika številke ponudbe: znani so le {YYYY}, {YY}, {MM}, {DD} in {#}.")
+    return f
+
+
+def is_offer(n):
+    """An offer: it has an offer number and no order number yet."""
+    return bool((n.get("offer_no") or "").strip()) and not (n.get("number") or "").strip()
+
+
+def nar_label(n):
+    """How a record is named on screen and on paper: its order number, or its offer number while it is an offer."""
+    return (n.get("number") or "").strip() or (n.get("offer_no") or "").strip()
+
+
 class Forbidden(AppError):
     pass
 
@@ -211,6 +236,8 @@ COMPANY_DEFAULT = {
     # printing an order's drawings: where the order folders are, which drawings are printed
     "drawings": {"root": "", "inventor_only": True, "a4": True, "a3": True, "other": False, "copies": 1, "subs": True, "mirror": True,
                  "printers": {"A4": "", "A3": "", "A2": "", "A1": "", "A0": ""}},
+    # PONUDBE: how a new offer number is suggested – {YYYY} {YY} {MM} {DD} the date, {#} the next free number that day
+    "offers": {"format": "P-{YYYY}-{MM}-{DD}_{#}"},
     # Posebna pravila: special rules, each switched on/off with a check mark (Nastavitve → Posebna pravila)
     "rules": {
         # a piece over `over` % of the sheet counts the whole sheet as gross (woven mesh)
@@ -363,6 +390,8 @@ class Repo:
                            "printers": {p: (q if re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", q) else "")
                                         for p in ("A4", "A3", "A2", "A1", "A0")
                                         for q in [str(((dr.get("printers") or {}) if isinstance(dr.get("printers"), dict) else {}).get(p) or "").strip()]}}
+        of = new.get("offers") if isinstance(new.get("offers"), dict) else {}
+        new["offers"] = {"format": clean_offer_format(of.get("format"))}
         c = new["calc"]
         c["kg_dec"] = max(0, min(4, int(fnum(c.get("kg_dec")) or 0)))
         c["weld_pct"] = fnum(c.get("weld_pct")) or 0.0
@@ -974,7 +1003,9 @@ class Repo:
         N = {n["id"]: n for n in nars}
         nids = set(N)
         if t_nar:
-            nids = {i for i in nids if all(t in nkey(f"{N[i]['number']} {N[i]['name']} {N[i]['customer']}") for t in t_nar)}
+            nids = {i for i in nids if all(t in nkey(f"{N[i]['number']} {N[i].get('offer_no') or ''} {N[i]['name']} {N[i]['customer']}") for t in t_nar)}
+        if f.get("nar_kind") in ("narocila", "ponudbe"):   # Domov: orders only / offers only
+            nids = {i for i in nids if bool(N[i].get("offer")) == (f["nar_kind"] == "ponudbe")}
         # ---- link the two
         if nar_text:   # artikli in those orders, with everything inside them
             in_sel = closure({a for n in nids for a in order_arts.get(n, ())}, children)
@@ -1042,8 +1073,10 @@ class Repo:
                                    "artikel_no": ch["artikel_no"], "net": rep["net"], "gross": rep["gross"]}
         a["used_in_art"] = self.db.q("""SELECT DISTINCT p.id, p.drawing_no, p.drawing_name, l.qty FROM art_lines l
                                         JOIN artikli p ON p.id=l.artikel_id WHERE l.child_id=?""", (aid,))
-        a["used_in_nar"] = self.db.q("""SELECT DISTINCT n.id, n.number, n.name, n.customer, n.status, l.qty FROM nar_lines l
+        a["used_in_nar"] = self.db.q("""SELECT DISTINCT n.id, n.number, n.offer_no, n.name, n.customer, n.status, l.qty FROM nar_lines l
                                         JOIN narocila n ON n.id=l.narocilo_id WHERE l.artikel_id=?""", (aid,))
+        for u in a["used_in_nar"]:
+            u["offer"], u["label"] = is_offer(u), nar_label(u)
         a["attachments"] = self.db.q("SELECT id, filename, uploaded, who FROM attachments WHERE artikel_id=? ORDER BY id DESC", (aid,))
         a["history"] = self.history("artikel", aid)
         if a.get("parent_id"):
@@ -1278,7 +1311,7 @@ class Repo:
             raise NotFound("Artikel ne obstaja.")
         if a["used_in_art"] or a["used_in_nar"]:
             raise AppError("Artikel je uporabljen v: " + ", ".join(
-                [x["drawing_no"] for x in a["used_in_art"]] + [x["number"] for x in a["used_in_nar"]]))
+                [x["drawing_no"] for x in a["used_in_art"]] + [x["label"] for x in a["used_in_nar"]]))
         with self.db.transaction():
             self.db.exec("DELETE FROM art_lines WHERE artikel_id=?", (aid,))
             self.db.exec("DELETE FROM attachments WHERE artikel_id=?", (aid,))
@@ -1353,23 +1386,65 @@ class Repo:
         return rep
 
     # ================================================================ naročila
-    def search_narocila(self, q="", status=""):
-        rows = self.db.q("""SELECT n.id, n.number, n.name, n.customer, n.customer_ref, n.due_date, n.status, n.updated, n.author, n.created, n.created_by,
+    def search_narocila(self, q="", status="", kind=""):
+        """kind: "narocila" only orders, "ponudbe" only offers (no order number yet), "" both."""
+        rows = self.db.q("""SELECT n.id, n.number, n.offer_no, n.name, n.customer, n.customer_ref, n.due_date, n.status, n.updated, n.author, n.created, n.created_by,
                                    (SELECT COUNT(*) FROM nar_lines l WHERE l.narocilo_id=n.id) AS n_lines
                             FROM narocila n""")
+        for r in rows:
+            r["number"], r["offer_no"] = r["number"] or "", r["offer_no"] or ""
+            r["offer"] = is_offer(r)
         toks = [nkey(t) for t in str(q or "").split() if nkey(t)]
         if toks:
-            rows = [r for r in rows if all(t in nkey(f"{r['number']} {r['name']} {r['customer']} {r['customer_ref'] or ''}") for t in toks)]
+            rows = [r for r in rows if all(t in nkey(f"{r['number']} {r['offer_no']} {r['name']} {r['customer']} {r['customer_ref'] or ''}") for t in toks)]
         if status:
             rows = [r for r in rows if r["status"] == status]
+        if kind in ("narocila", "ponudbe"):
+            rows = [r for r in rows if r["offer"] == (kind == "ponudbe")]
         rows.sort(key=lambda r: r["updated"] or "", reverse=True)
         return rows
 
     def narocilo(self, nid):
         n = self.db.one("SELECT * FROM narocila WHERE id=?", (nid,))
         if n:
+            n["number"], n["offer_no"] = n.get("number") or "", n.get("offer_no") or ""
+            n["offer"] = is_offer(n)
             n["lines"] = self.db.q("SELECT * FROM nar_lines WHERE narocilo_id=? ORDER BY sort", (nid,))
         return n
+
+    def narocilo_by_no(self, no):
+        """An order by its order number or its offer number (GNEZDO projects may be named after either)."""
+        k = nkey(no)
+        if not k:
+            return None
+        rows = self.db.q("SELECT id, number, offer_no FROM narocila")
+        hit = next((r for r in rows if nkey(r["number"]) == k), None) or next((r for r in rows if nkey(r["offer_no"]) == k), None)
+        return self.narocilo(hit["id"]) if hit else None
+
+    def next_offer_no(self, today=None):
+        """The suggested number for a new offer, from the pattern in Nastavitve → Ponudbe."""
+        from datetime import date
+        d = today or date.today()
+        f = self.company()["offers"]["format"]
+        head = f.replace("{YYYY}", f"{d:%Y}").replace("{YY}", f"{d:%y}").replace("{MM}", f"{d:%m}").replace("{DD}", f"{d:%d}")
+        pre, post = head.split("{#}", 1)
+        used = {nkey(r["offer_no"]) for r in self.db.q("SELECT offer_no FROM narocila") if r["offer_no"]}
+        used |= {nkey(r["number"]) for r in self.db.q("SELECT number FROM narocila") if r["number"]}
+        k = 1
+        while nkey(f"{pre}{k}{post}") in used:
+            k += 1
+        return f"{pre}{k}{post}"
+
+    def _temp_drawing_no(self, offer_no, taken):
+        """A drawing number for an offer line typed without one (phone or sketch offer): <offer>-01, -02, …
+        It is renamed in the artikel when the real drawing comes; the order line follows."""
+        k = 1
+        while True:
+            dn = f"{offer_no}-{k:02d}"
+            if nkey(dn) not in taken and not self.artikel_by_drawing(dn):
+                taken.add(nkey(dn))
+                return dn
+            k += 1
 
     def _art_state(self, aid):
         """ok / preveri / nov for an artikel (looks through sub-artikli)."""
@@ -1509,32 +1584,50 @@ class Repo:
 
     def save_narocilo(self, data, nid=None, who="", base_updated=None, create_missing=True, warnings=None):
         number = clean_text(data.get("number"), 60)
-        if not number:
-            raise AppError("Številka naročila je obvezna.")
+        offer_no = clean_text(data.get("offer_no"), 60)
+        if not number and not offer_no:
+            raise AppError("Vpiši številko naročila (ali številko ponudbe, če je to ponudba).")
+        if re.search(r"\s", offer_no):
+            raise AppError("Številka ponudbe ne sme imeti presledkov (GNEZDO projekt prepozna po prvi besedi imena).")
         def checks():
-            for r in self.db.q("SELECT id, number FROM narocila"):
-                if nkey(r["number"]) == nkey(number) and r["id"] != nid:
-                    raise AppError(f"Naročilo {number} že obstaja.")
+            for r in self.db.q("SELECT id, number, offer_no FROM narocila"):
+                if r["id"] == nid:
+                    continue
+                if number and nkey(number) in (nkey(r["number"]), nkey(r["offer_no"])):
+                    raise AppError(f"Naročilo {number} že obstaja." if nkey(number) == nkey(r["number"])
+                                   else f"{number} je že številka ponudbe pri {nar_label(r)}.")
+                if offer_no and nkey(offer_no) in (nkey(r["number"]), nkey(r["offer_no"])):
+                    raise AppError(f"Ponudba {offer_no} že obstaja." if nkey(offer_no) == nkey(r["offer_no"])
+                                   else f"{offer_no} je že številka naročila.")
+            if number and offer_no and nkey(number) == nkey(offer_no):
+                raise AppError("Številka naročila in številka ponudbe morata biti različni.")
             if nid:
-                cur = self.db.one("SELECT updated, status FROM narocila WHERE id=?", (nid,))
+                cur = self.db.one("SELECT updated, status, number, offer_no FROM narocila WHERE id=?", (nid,))
                 if not cur:
                     raise AppError("Naročilo ne obstaja.")
                 if cur["status"] == "potrjeno":
                     raise AppError("Naročilo je potrjeno. Za spremembe ga najprej odkleni.")
                 if base_updated and cur["updated"] != base_updated:
                     raise Conflict("Naročilo je medtem shranil nekdo drug. Osveži stran.")
-        checks()
+                if (cur["number"] or "") and not number:
+                    raise AppError("Naročilo ima številko – nazaj v ponudbo ga ne moreš spremeniti.")
+                return cur
+        prev = checks()
         created = []
         lines = []
         sklopi = self.clean_sklopi(data.get("sklopi"))
         sk_ids = {x["id"] for x in sklopi}
         if not isinstance(data.get("lines") or [], list) or not all(isinstance(l, dict) for l in data.get("lines") or []):
             raise AppError("Postavke naročila niso prave oblike.")
+        taken = set()
         for ln in data.get("lines") or []:
             dn = clean_text(ln.get("drawing_no"), 120)
             an = re.sub(r"\D", "", str(ln.get("artikel_no") or ""))
             if not (dn or an or ln.get("artikel_id")):
-                continue
+                if offer_no and clean_text(ln.get("name"), 200):
+                    dn = self._temp_drawing_no(offer_no, taken)   # offer line with only a name: a temporary drawing number
+                else:
+                    continue
             try:
                 q = tnum(ln.get("qty"))
             except ValueError:
@@ -1550,7 +1643,7 @@ class Repo:
                           "qty": q,
                           "note": clean_text(ln.get("note"), 500),
                           "sklop": str(ln.get("sklop") or "") if str(ln.get("sklop") or "") in sk_ids else ""})
-        head = {"number": number, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
+        head = {"number": number, "offer_no": offer_no, "name": clean_text(data.get("name")), "customer": clean_text(data.get("customer")),
                 "due_date": clean_date(data.get("due_date")), "customer_ref": clean_text(data.get("customer_ref"), 60),
                 "note": clean_text(data.get("note"), 2000), "sklopi": json.dumps(sklopi, ensure_ascii=False)}
         # an artikel number typed in the order goes to the artikel when that has none yet (SAOP gives the number
@@ -1584,7 +1677,7 @@ class Repo:
                     with self.db.transaction():
                         t = now()
                         self.db.update("artikli", aid, {"artikel_no": ln["artikel_no"], "updated": t, "author": who})
-                        self.log("artikel", aid, who, f"številka artikla {ln['artikel_no']} vpisana iz naročila {number}")
+                        self.log("artikel", aid, who, f"številka artikla {ln['artikel_no']} vpisana iz naročila {number or offer_no}")
                     a = self.artikel(aid, with_lines=False)
                     self._aidx_put(aid, a)
                 elif ln["artikel_no"] and a["artikel_no"] != ln["artikel_no"] and warnings is not None:
@@ -1608,6 +1701,8 @@ class Repo:
                 self.db.insert("nar_lines", ln)
             self.log("narocilo", nid, who, f"shranjeno · {len(lines)} postavk"
                      + (f" · novi artikli: {', '.join(created)}" if created else ""))
+            if offer_no and number and not (prev or {}).get("number"):
+                self.log("narocilo", nid, who, f"ponudba {offer_no} potrjena → naročilo {number}")
         return nid, created
 
     def _load_frozen(self, snap):
@@ -1694,6 +1789,8 @@ class Repo:
         n = self.narocilo(nid)
         if not n:
             raise AppError("Naročilo ne obstaja.")
+        if n["offer"]:
+            raise AppError("To je ponudba – kosovnice zamrzneš, ko je naročilo (najprej »V naročilo« in številka naročila).")
         if n["status"] == "potrjeno":
             raise AppError("Naročilo je že potrjeno.")
         missing = [l["drawing_no"] for l in n["lines"] if not l["artikel_id"]]
@@ -1764,7 +1861,8 @@ class Repo:
                 rep["ws_rules"] = snap["whole_sheet"]      # the Excel formulas use the same frozen rule
         else:
             rep = calc.explode(self.artikel, self.mat_dict(), roots, self.groups)
-        rep["root"] = {k: n.get(k) for k in ("id", "number", "name", "customer", "customer_ref", "due_date", "status", "confirmed_at")}
+        rep["root"] = {k: n.get(k) for k in ("id", "number", "offer_no", "offer", "name", "customer", "customer_ref", "due_date", "status", "confirmed_at")}
+        rep["root"]["label"] = nar_label(n)
         rep["count"] = count
         names = {s["id"]: s["name"] for s in all_sk}
         rep["sklopi"] = [names.get(s, "brez sklopa" if s == "-" else s) for s in sel]   # what this report covers

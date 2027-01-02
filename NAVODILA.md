@@ -45,6 +45,19 @@ odprejo v brskalniku, brez nameščanja.
   Sklop (skupina »Predlagani«) in na zavihku Sklopi: klik na predlog doda sklop in vanj postavke brez sklopa, ki
   ustrezajo; **Razporedi po predlogih** naredi to za vse predloge, ki imajo postavke. Pri uvozu seznama v naročilo
   je kljukica »razporedi po predlaganih sklopih«. Postavke, ki so že v sklopu, ostanejo, kjer so.
+* **PONUDBA**: ponudba pred naročilom – zapis naročila s **številko ponudbe** in brez številke naročila. Na začetnem
+  zaslonu **+ Nova ponudba** (pod Novo naročilo) odpre novo ponudbo z že vpisano predlagano številko (oblika v
+  Nastavitve → Ponudbe, privzeto `P-2027-01-02_1`: datum in zaporedna številka tisti dan; brez presledkov). V ponudbi
+  izračunaš material kot v naročilu; postavka, ki ima samo naziv (ponudba po telefonu ali po skici), dobi začasno
+  številko risbe `<ponudba>-01`, `-02` … – artikel preimenuješ, ko pride prava risba, postavka gre zraven.
+  V **GNEZDU** projekt poimenuj po številki ponudbe (npr. `P-2027-01-02_1 ELEVATOR`). Ko kupec potrdi, klikni
+  **V naročilo** in vpiši številko naročila: ostane isti zapis s postavkami, artikli in sklopi, številka ponudbe pa
+  ostane zraven – KOS (in SOVA) ga najdeta po obeh številkah, zato se deli v GNEZDU ne uvažajo ali gnezdijo znova.
+  Nazaj v ponudbo naročila ne moreš spremeniti. Naročilnico kupca lahko nato spustiš v **Uvoz ▾**: pokaže, katere
+  postavke so že vpisane, katere imajo drugo količino (kljukica »popravi količine«), katere so nove in katerih ni
+  na seznamu (uvoz jih ne briše). Ponudbe se ne potrjujejo (zamrznejo) – to je za naročila. Na začetnem zaslonu
+  izbereš **Vse / Naročila / Ponudbe**; ponudba ima oznako »ponudba«, naročilo iz ponudbe pa za številko še številko
+  ponudbe. SOVA in DETEL ponudb ne vidita (MCP `list_orders` jih izpusti, razen z `include_offers`).
 * **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec, **Naročilo kupca** (številka
   njihove naročilnice, npr. 26/0123; po njej se tudi išče) in **Rok dobave** (klik na
   koledarček ali vpiši datum; minuli rok je rdeč – tudi v seznamu naročil v Iskanju, kjer se da po roku razvrstiti;

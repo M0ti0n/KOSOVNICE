@@ -32,7 +32,7 @@ from kos.db import Database, now
 from kos.diaglog import DiagLog, cut
 from kos.migrate import MigrationError
 from kos.match import Matcher
-from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nkey
+from kos.repo import AppError, Conflict, Forbidden, Locked, NotFound, Repo, file_name, fnum, nar_label, nkey
 from kos.auth import TooManyTries, Users, clean_name
 
 ROOT = Path(__file__).resolve().parent
@@ -1014,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
         self._with_state(a)
         if adopted:
             # tells the screen the kosovnica went into the artikel the order had already created
-            a["adopted"] = {"orders": [n["number"] for n in a.get("used_in_nar", [])]}
+            a["adopted"] = {"orders": [n["label"] for n in a.get("used_in_nar", [])]}
         self.ok(a)
 
     def artikel_delete(self, qs, aid):
@@ -1158,11 +1158,14 @@ class Handler(BaseHTTPRequestHandler):
             if cur["status"] == "potrjeno":
                 raise AppError("Naročilo je potrjeno. Za uvoz ga najprej odkleni.")
         else:
-            number = str(d.get("number") or "").strip()
-            if not number:
-                raise AppError("Številka naročila je obvezna.")
-            if any(nkey(r["number"]) == nkey(number) for r in self.app.db.q("SELECT number FROM narocila")):
-                raise AppError(f"Naročilo {number} že obstaja.")
+            number, offer_no = str(d.get("number") or "").strip(), str(d.get("offer_no") or "").strip()
+            if not (number or offer_no):
+                raise AppError("Vpiši številko naročila (ali številko ponudbe, če je to ponudba).")
+            for r in self.app.db.q("SELECT number, offer_no FROM narocila"):
+                for v in (number, offer_no):
+                    if v and nkey(v) in (nkey(r["number"]), nkey(r["offer_no"])):
+                        raise AppError(f"{v} že obstaja.")
+        label = nar_label(cur) if nid else (str(d.get("number") or "").strip() or str(d.get("offer_no") or "").strip())
 
         def art_lines(src):
             out = []
@@ -1199,9 +1202,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.repo.check_artikel({"drawing_no": dr["drawing_no"], "drawing_name": dr["name"],
                                          "lines": art_lines(dr["lines"])}, ex["id"] if ex else None)
         if prev.get("machine_lines"):
-            self.repo.check_artikel({"drawing_no": f"{d.get('number') or (cur['number'] if nid else '')}-SKUPNO",
-                                     "lines": art_lines(prev["machine_lines"])},
-                                    (self.repo.artikel_by_drawing(f"{d.get('number')}-SKUPNO") or {}).get("id"))
+            self.repo.check_artikel({"drawing_no": f"{label}-SKUPNO", "lines": art_lines(prev["machine_lines"])},
+                                    (self.repo.artikel_by_drawing(f"{label}-SKUPNO") or {}).get("id"))
         for dr in prev["drawings"]:
             ex, what = plan(dr)
             if what == "link":
@@ -1222,7 +1224,7 @@ class Handler(BaseHTTPRequestHandler):
             lines.append({"artikel_id": aid, "drawing_no": dr["drawing_no"], "name": dr["name"], "qty": dr["qty"],
                           "pos": str(len(lines) + 1)})
         if prev.get("machine_lines"):
-            dn = f"{d['number']}-SKUPNO"
+            dn = f"{label}-SKUPNO"
             ex = self.repo.artikel_by_drawing(dn)          # a second import into the same order reuses it
             aid = self.repo.save_artikel({"drawing_no": dn, "drawing_name": "pozicije brez risbe",
                                           "lines": art_lines(prev["machine_lines"])}, ex["id"] if ex else None, self.user)
@@ -1236,18 +1238,25 @@ class Handler(BaseHTTPRequestHandler):
                     notes.append(f"{l['drawing_no']}: v naročilu ostane {fnum(l['qty']):g} kos (v datoteki {fnum(f['qty']):g}).")
             lines = [{k: l.get(k) for k in ("pos", "drawing_no", "name", "artikel_no", "artikel_id", "qty", "note", "sklop")}
                      for l in cur["lines"]] + [l for l in lines if l["artikel_id"] not in have]
-            nid, _ = self.repo.save_narocilo({"number": cur["number"], "name": cur["name"] or prev.get("machine_name", ""),
+            # everything of the order stays (SKLOPI, due date, customer's order number, offer number); only lines are added
+            nid, _ = self.repo.save_narocilo({"number": cur["number"], "offer_no": cur.get("offer_no") or "",
+                                              "name": cur["name"] or prev.get("machine_name", ""),
                                               "customer": cur["customer"], "note": cur["note"], "lines": lines,
-                                              "sklopi": self.repo._sklopi_of(cur)}, nid, self.user)   # keep the SKLOPI
+                                              "due_date": cur.get("due_date") or "", "customer_ref": cur.get("customer_ref") or "",
+                                              "sklopi": self.repo._sklopi_of(cur)}, nid, self.user)
         else:
-            nid, _ = self.repo.save_narocilo({"number": d["number"], "name": d.get("name") or prev.get("machine_name", ""),
+            nid, _ = self.repo.save_narocilo({"number": d.get("number") or "", "offer_no": d.get("offer_no") or "",
+                                              "name": d.get("name") or prev.get("machine_name", ""),
                                               "customer": d.get("customer", ""), "due_date": d.get("due_date", ""),
                                               "lines": lines}, None, self.user)
         self.ok({"id": nid, "created": created, "filled": filled, "linked": linked, "notes": notes})
 
     # ------------------------------------------------------------ naročila
     def narocila_list(self, qs):
-        self.ok(self.repo.search_narocila(qs.get("q", ""), qs.get("status", "")))
+        self.ok(self.repo.search_narocila(qs.get("q", ""), qs.get("status", ""), qs.get("kind", "")))
+
+    def narocila_next_offer(self, qs):
+        self.ok({"offer_no": self.repo.next_offer_no()})
 
     def artikel_states(self, qs):
         self.ok(self.repo.artikel_states(self.js().get("ids", [])[:500]))
@@ -1314,12 +1323,13 @@ class Handler(BaseHTTPRequestHandler):
         rep = self.repo.report_narocilo(nid, 1, self._sk(qs))
         r = rep["root"]
         sk = ", ".join(rep.get("sklopi") or [])
-        self._export(qs, rep, r["number"], (r["name"] or "") + (f" · {r['customer']}" if r["customer"] else "")
-                     + (f" · SKLOP: {sk}" if sk else "") + (" · POTRJENO" if r["status"] == "potrjeno" else ""), "NAROČILO",
+        self._export(qs, rep, r["label"], (r["name"] or "") + (f" · {r['customer']}" if r["customer"] else "")
+                     + (f" · SKLOP: {sk}" if sk else "") + (" · POTRJENO" if r["status"] == "potrjeno" else ""),
+                     "PONUDBA" if r.get("offer") else "NAROČILO",
                      file_name(self.repo.company()["files"]["narocilo"],
-                               {"stevilka": r["number"], "naziv": r["name"], "kupec": r["customer"]})
+                               {"stevilka": r["label"], "naziv": r["name"], "kupec": r["customer"]})
                      + (" - " + re.sub(r'[\\/:*?"<>|]+', "-", sk)[:80] if sk else ""),
-                     (r["name"], r["number"], r["customer"]))
+                     (r["name"], r["label"], r["customer"]))
 
     # ------------------------------------------------------------ backup
     def backup(self, qs):
@@ -1473,6 +1483,7 @@ ROUTES = [
     (r"/api/import/attach", "POST", H.import_attach),
     (r"/api/import/legacy-order", "POST", H.import_legacy_order),
     (r"/api/narocila", "GET", H.narocila_list),
+    (r"/api/narocila/ponudba", "GET", H.narocila_next_offer),
     (r"/api/narocila", "POST", H.narocilo_save),
     (r"/api/narocila/(\d+)", "GET", H.narocilo_get),
     (r"/api/narocila/(\d+)", "PUT", H.narocilo_save),

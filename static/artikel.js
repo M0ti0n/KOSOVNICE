@@ -864,7 +864,7 @@ async function renderRight() {
   // uporaba
   box.innerHTML = `
     <h3 style="margin:0 0 6px;font-size:13px">Uporabljen v naročilih</h3>
-    ${a.used_in_nar.length ? `<table class="t">${a.used_in_nar.map((n) => `<tr class="click" onclick="location.hash='#/narocilo/${n.id}'"><td class="mono"><b>${esc(n.number)}</b></td><td>${esc(n.name)}</td><td>${n.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : ""}</td><td class="num">${fmt(n.qty, 0)}×</td></tr>`).join("")}</table>` : `<p class="small muted">Še ni v nobenem naročilu.</p>`}
+    ${a.used_in_nar.length ? `<table class="t">${a.used_in_nar.map((n) => `<tr class="click" onclick="location.hash='#/narocilo/${n.id}'"><td class="mono"><b>${esc(narNo(n))}</b></td><td>${esc(n.name)}</td><td>${isOffer(n) ? '<span class="badge warn">ponudba</span>' : n.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : ""}</td><td class="num">${fmt(n.qty, 0)}×</td></tr>`).join("")}</table>` : `<p class="small muted">Še ni v nobenem naročilu.</p>`}
     <h3 style="margin:14px 0 6px;font-size:13px">Uporabljen v drugih artiklih</h3>
     ${a.used_in_art.length ? `<table class="t">${a.used_in_art.map((p) => `<tr class="click" onclick="location.hash='#/artikel/${p.id}'"><td class="mono"><b>${esc(p.drawing_no)}</b></td><td>${esc(p.drawing_name)}</td><td class="num">${fmt(p.qty, 0)}×</td></tr>`).join("")}</table>` : `<p class="small muted">—</p>`}
     <h3 style="margin:14px 0 6px;font-size:13px">Zgodovina</h3>

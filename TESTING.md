@@ -207,6 +207,12 @@ py tools/test/mcp_agent_test.py
   over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
   the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
   learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
+* `ponudba_test.py` – offers (PONUDBA): the suggested number and its pattern (no spaces, needs {#}), numbers unique
+  across orders and offers, offer lines with only a name (temporary drawing numbers), no freezing of an offer,
+  lists and search (kind / nar_kind), print label and Excel, MCP (list_orders leaves offers out unless
+  include_offers, get_order by either number), offer → order (same lines and artikli, history line, no way back),
+  screen: + Nova ponudba, the fields, »V naročilo«, Vse / Naročila / Ponudbe on Domov, the customer's list compared
+  with the offer's lines (changed quantities corrected, nothing added twice, missing lines kept).
 * `sklopi_test.py` – suggested sklopi: the shared list (admin only with sign-in) and a company's own (kept through
   export → import and restarts), which ones an order of a customer gets, the Sklop column's 'Predlagani', the Sklopi
   tab (one, or all with lines – note, name words, drawing patterns; lines in a sklop stay), import into them,

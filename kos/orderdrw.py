@@ -6,7 +6,7 @@ import traceback
 from pathlib import Path
 
 from . import imports, printing, risbe
-from .repo import AppError, nkey
+from .repo import AppError, nar_label, nkey
 
 
 def risbe_dir(app, number):
@@ -153,9 +153,9 @@ def order_drawings(app, order, subs=True, only=None, with_sheets=False):
           for l in order.get("lines") or [] if str(l.get("drawing_no") or "").strip() and (not keep or nkey(l["drawing_no"]) in keep)]
     if not str(order.get("number") or "").strip():
         raise AppError("Naročilo nima številke – po njej se najde mapa z risbami.")
-    P = plan(app, order["number"], dr, subs, order.get("customer") or "")
+    P = plan(app, nar_label(order), dr, subs, order.get("customer") or "")
     cond = P["print"]
-    _, rd = risbe_dir(app, order["number"])
+    _, rd = risbe_dir(app, nar_label(order))
     for r in P["rows"]:
         if not r["file"]:
             r["status"] = "ni datoteke v RISBE"

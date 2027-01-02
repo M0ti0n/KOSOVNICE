@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import VERSION, imports, orderdrw, risbe
 from .db import now
-from .repo import AppError, nkey
+from .repo import AppError, nar_label, nkey
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -99,14 +99,19 @@ TOOLS = [
     {"name": "get_order",
      "title": "Order with its lines",
      "description": "One order (naročilo) with its lines (drawing, artikel, pieces, sklop, state) and sklopi. "
-                    "Give id or number (e.g. N26-0654).",
+                    "Give id or number (e.g. N26-0654); the offer number it came from (offer_no, e.g. P-2026-12-16_1) "
+                    "finds it too. An offer not confirmed yet has offer: true and no order number. GNEZDO projects "
+                    "may be named after either number.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "number": {"type": "string"}}}},
     {"name": "list_orders",
      "title": "List orders",
-     "description": "Orders, newest change first, optionally filtered by words in number/name/customer and by "
-                    "status ('osnutek' = draft, 'potrjeno' = confirmed).",
+     "description": "Orders, newest change first, optionally filtered by words in number/offer number/name/customer "
+                    "and by status ('osnutek' = draft, 'potrjeno' = confirmed). Offers (ponudbe: an offer number, no "
+                    "order number yet) are left out unless include_offers is true. An order that came from an offer "
+                    "has its offer_no.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string"}, "status": {"type": "string", "enum": ["osnutek", "potrjeno"]},
+         "include_offers": {"type": "boolean", "default": False},
          "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 30}}}},
     {"name": "material_usage",
      "title": "Material usage (what to buy)",
@@ -238,10 +243,10 @@ class _Tools2:
         if not str(order.get("number") or "").strip():
             raise ToolError("The order has no number – its folder is found by the number.")
         root = (self.repo.company().get("drawings") or {}).get("root") or ""
-        od = risbe.order_folder(root, order["number"]) if root and Path(root).is_dir() else None
+        od = risbe.order_folder(root, nar_label(order)) if root and Path(root).is_dir() else None
         if not od:
-            orderdrw.risbe_dir(self.app, order["number"])   # the reason, as the drawings page says it
-            raise ToolError(f"No folder for order {order['number']}.")
+            orderdrw.risbe_dir(self.app, nar_label(order))   # the reason, as the drawings page says it
+            raise ToolError(f"No folder for order {nar_label(order)}.")
         return od
 
     def t_list_order_files(self, p):
@@ -256,7 +261,7 @@ class _Tools2:
                 rel = f.relative_to(od).as_posix()
                 if not pat or pat in rel.lower():
                     files.append(rel)
-        return {"order": n["number"], "folder": str(od), "found": len(files),
+        return {"order": nar_label(n), "folder": str(od), "found": len(files),
                 "files": [{"path": f, "can_preview": Path(f).suffix.lower() in IMPORT_EXT} for f in files[:lim]]}
 
     def t_preview_import(self, p):
@@ -328,7 +333,7 @@ class _Tools2:
         P = orderdrw.order_drawings(self.app, n, p.get("subs", True) is not False, only, bool(p.get("sheets")))
         cond = P["print"]
         prn = (self.repo.company().get("drawings") or {}).get("printers") or {}
-        return {"order": n["number"], "customer": n.get("customer"), "folder": P["risbe"], "files_in_risbe": P["n_files"],
+        return {"order": nar_label(n), "customer": n.get("customer"), "folder": P["risbe"], "files_in_risbe": P["n_files"],
                 "print_settings": {"from": f"company profile {cond['company']}" if cond.get("company") else "shared settings",
                                    "formats": [k for k in ("A4", "A3") if cond.get(k.lower()) is not False] + (["A2", "A1", "A0"] if cond.get("other") else []),
                                    "inventor_only": cond.get("inventor_only") is not False, "copies": cond.get("copies"),
@@ -371,13 +376,13 @@ class _Tools2:
             if p.get("dry_run", True) is not False:
                 entry["would_print"] = True
             else:
-                r = orderdrw.print_items(self.app, n["number"], paper, [{"file": i["file"], "sheet": i["sheet"]} for i in items], copies)
+                r = orderdrw.print_items(self.app, nar_label(n), paper, [{"file": i["file"], "sheet": i["sheet"]} for i in items], copies)
                 entry["job"] = r["job"]
                 self.repo.log("narocilo", nid, (self.user or {}).get("name") or "AI",
                               f"AI (MCP) natisnil risbe {paper}: {len(items)} listov × {copies} → {q}")
                 self.app.db.commit()
             jobs.append(entry)
-        return {"order": n["number"], "dry_run": p.get("dry_run", True) is not False, "printed" if p.get("dry_run", True) is False else "would_print": jobs,
+        return {"order": nar_label(n), "dry_run": p.get("dry_run", True) is not False, "printed" if p.get("dry_run", True) is False else "would_print": jobs,
                 "not_on_a_printer": browser or None, "skipped_drawings": skipped or None,
                 "print_settings_from": f"company profile {cond['company']}" if cond.get("company") else "shared settings"}
 
@@ -516,9 +521,9 @@ class Mcp(_Tools2):
         v = str(v if v is not None else "").strip()
         if not v:
             raise ToolError("Give an order: id or number.")
-        hit = [r for r in self.repo.search_narocila() if nkey(r["number"]) == nkey(v)]
+        hit = self.repo.narocilo_by_no(v)      # order number, then offer number
         if hit:
-            return hit[0]["id"]
+            return hit["id"]
         if v.isdigit() and int(v) < 2 ** 53 and self.repo.narocilo(int(v)):
             return int(v)
         raise ToolError(f"No order '{v}'.")
@@ -536,7 +541,7 @@ class Mcp(_Tools2):
             r = self.repo.advanced_search({"material": mat}, limit=1000)
             toks = [nkey(t) for t in q.split() if nkey(t)]
             arts = [a for a in r["artikli"] if all(t in nkey(f"{a['artikel_no']} {a['drawing_no']} {a['drawing_name']}") for t in toks)]
-            nars = [n for n in r["narocila"] if all(t in nkey(f"{n['number']} {n['name']} {n['customer']}") for t in toks)] if toks else r["narocila"]
+            nars = [n for n in r["narocila"] if all(t in nkey(f"{n['number']} {n.get('offer_no') or ''} {n['name']} {n['customer']}") for t in toks)] if toks else r["narocila"]
         else:
             arts, nars = self.repo.search_artikli(q, 1000), self.repo.search_narocila(q)
         return {
@@ -546,7 +551,8 @@ class Mcp(_Tools2):
                          "updated": (a.get("updated") or ""), "by": a.get("author"), "url": self._url("artikel", a["id"])}
                         for a in arts[:lim]],
             "orders_found": len(nars),
-            "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
+            "orders": [{"id": n["id"], "number": n["number"], "offer_no": n.get("offer_no") or "", "offer": bool(n.get("offer")),
+                        "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
                         "lines": n.get("n_lines"), "with_material_in": n.get("hits"), "updated": (n.get("updated") or ""),
                         "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
         }
@@ -585,14 +591,15 @@ class Mcp(_Tools2):
                 "updated": (a.get("updated") or ""), "updated_by": a.get("author"),
                 "lines": lines,
                 "used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
-                "used_in_orders": [{"id": u["id"], "number": u["number"], "status": u.get("status")} for u in a.get("used_in_nar") or []][:50],
+                "used_in_orders": [{"id": u["id"], "number": u["number"], "offer_no": u.get("offer_no") or "", "status": u.get("status")} for u in a.get("used_in_nar") or []][:50],
                 "url": self._url("artikel", aid)}
 
     def t_get_order(self, p):
         nid = self._order_id(p.get("id") if p.get("id") is not None else p.get("number"))
         n = self.repo.narocilo_full(nid)
         sk = {s["id"]: s["name"] for s in n.get("sklopi") or []}
-        return {"id": nid, "number": n["number"], "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
+        return {"id": nid, "number": n["number"], "offer_no": n.get("offer_no") or "", "offer": bool(n.get("offer")),
+                "name": n["name"], "customer": n["customer"], "customer_ref": n.get("customer_ref") or "", "due_date": n.get("due_date") or "", "status": n["status"],
                 "confirmed": (n.get("confirmed_at") or "")[:16] or None, "confirmed_by": n.get("confirmed_by"),
                 "created": (n.get("created") or "")[:16], "created_by": n.get("created_by"),
                 "updated": (n.get("updated") or ""), "updated_by": n.get("author"), "note": n.get("note"),
@@ -607,9 +614,10 @@ class Mcp(_Tools2):
         st = _str(p, "status")
         if st and st not in ("osnutek", "potrjeno"):
             raise ToolError("status is 'osnutek' or 'potrjeno'.")
-        rows = self.repo.search_narocila(_str(p, "query"), st)
+        rows = self.repo.search_narocila(_str(p, "query"), st, "" if p.get("include_offers") is True else "narocila")
         lim = _int(p, "limit", 30, 1, 200)
-        return {"found": len(rows), "orders": [{"id": n["id"], "number": n["number"], "name": n["name"], "customer": n["customer"],
+        return {"found": len(rows), "orders": [{"id": n["id"], "number": n["number"], "offer_no": n.get("offer_no") or "",
+                                               "offer": bool(n.get("offer")), "name": n["name"], "customer": n["customer"],
                                                "status": n["status"], "lines": n["n_lines"], "updated": (n["updated"] or ""),
                                                "by": n["author"], "url": self._url("narocilo", n["id"])} for n in rows[:lim]]}
 
@@ -630,7 +638,7 @@ class Mcp(_Tools2):
                 if not sel:
                     raise ToolError("None of these sklopi is in the order: " + ", ".join(p.get("sklopi")))
             rep = self.repo.report_narocilo(nid, count, sel)
-            what = {"order": n["number"], "sklopi": rep.get("sklopi"), "url": self._url("narocilo", nid)}
+            what = {"order": nar_label(n), "sklopi": rep.get("sklopi"), "url": self._url("narocilo", nid)}
         elif p.get("artikel") not in (None, ""):
             aid = self._artikel_id(p.get("artikel"))
             rep = self.repo.report_artikel(aid, count)

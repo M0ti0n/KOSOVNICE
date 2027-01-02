@@ -12,18 +12,19 @@ App.route(/^\/tisk\/(artikel|narocilo)\/(\d+)\/(kos|delavnica|poraba)(?:\/([\d.]
   const rep = await App.api("GET", `/api/${src === "artikel" ? "artikli" : "narocila"}/${id}/report?n=1${sk ? "&sk=" + sk : ""}`);
   const skNames = (rep.sklopi || []).join(", ");
   const root = rep.root;
-  const title = src === "artikel" ? root.drawing_no : root.number;
+  const title = src === "artikel" ? root.drawing_no : narNo(root);
   const name = src === "artikel" ? root.drawing_name : root.name;
   // the browser offers document.title as the PDF file name – same naming rule as exports
   const files = c.files || {};
   const base = src === "artikel"
     ? fileName(files.artikel, { naziv: root.drawing_name, risba: root.drawing_no, artikel: root.artikel_no })
-    : fileName(files.narocilo, { stevilka: root.number, naziv: root.name, kupec: root.customer });
+    : fileName(files.narocilo, { stevilka: narNo(root), naziv: root.name, kupec: root.customer });
   document.title = base + (skNames ? ` - ${skNames}` : "") + (kind === "kos" ? "" : ` - ${({ delavnica: "Delavniški list", poraba: "Poraba materiala" })[kind]}`);
 
   const meta = src === "artikel"
     ? [root.artikel_no ? ["Artikel", root.artikel_no] : null, ["Število kosov", fmtIn(count)]]
     : [root.customer ? ["Kupec", root.customer] : null, root.due_date ? ["Rok dobave", fmtDue(root.due_date)] : null, skNames ? ["Sklop", skNames] : null, ["Kompletov", fmtIn(count)],
+      root.number && root.offer_no ? ["Ponudba", root.offer_no] : null,
       root.status === "potrjeno" ? ["Stanje", "potrjeno " + (root.confirmed_at || "").slice(0, 10).split("-").reverse().join(".")] : ["Stanje", "osnutek"]];
   const body = kind === "kos" ? printKos(rep, count, p, src) : kind === "delavnica" ? printShop(rep, count, src) : printUse(rep, count);
   const today = new Date().toLocaleDateString("sl-SI");
@@ -45,7 +46,7 @@ App.route(/^\/tisk\/(artikel|narocilo)\/(\d+)\/(kos|delavnica|poraba)(?:\/([\d.]
       <div class="ph-co">${p.logo ? `<img src="${p.logo}" alt="">` : ""}
         <div>${[p.company ? `<b>${esc(p.company)}</b>` : "", esc(p.address || ""), esc(p.contact || "")].filter(Boolean).join("<br>")}</div></div>
       <div class="ph-doc">
-        <div class="ph-kind">${({ kos: "KOSOVNICA", delavnica: "DELAVNIŠKI LIST", poraba: "PORABA MATERIALA" })[kind]} · ${src === "artikel" ? "ARTIKEL" : "NAROČILO"}</div>
+        <div class="ph-kind">${({ kos: "KOSOVNICA", delavnica: "DELAVNIŠKI LIST", poraba: "PORABA MATERIALA" })[kind]} · ${src === "artikel" ? "ARTIKEL" : isOffer(root) ? "PONUDBA" : "NAROČILO"}</div>
         <div class="ph-title">${esc(title)}</div>
         <div class="ph-name">${esc(name || "")}</div>
         <div class="ph-meta">${meta.filter(Boolean).map(([k, v]) => `<span>${k}: <b>${esc(v)}</b></span>`).join("")}</div>
@@ -297,10 +298,10 @@ App.route(/^\/tisk\/mapa\/(\d+|x)(?:\?sk=([\w,-]*))?$/, async (id, sk) => {
   const want = sk ? new Set(sk.split(",")) : null;
   pages.forEach((p) => (p.on = want ? want.has(p.id || "") : !p.optional));
   const files = (App.company && App.company.files) || {};
-  document.title = fileName(files.narocilo, { stevilka: n.number, naziv: n.name, kupec: n.customer }) + " - mape";
+  document.title = fileName(files.narocilo, { stevilka: narNo(n), naziv: n.name, kupec: n.customer }) + " - mape";
   const draw = () => {
     const on = pages.filter((p) => p.on);
-    $("#mp_pages").innerHTML = on.map((p) => `<div class="mapa-page" style="--pw:${(t.w * fit).toFixed(2)}mm;--ph:${(t.h * fit).toFixed(2)}mm;aspect-ratio:${t.w} / ${t.h}">${mapaSvg(t, { kupec: n.customer, naziv: n.name, stevilka: n.number, sklop: p.name, risbe: p.risbe }, { print: true })}</div>`).join("")
+    $("#mp_pages").innerHTML = on.map((p) => `<div class="mapa-page" style="--pw:${(t.w * fit).toFixed(2)}mm;--ph:${(t.h * fit).toFixed(2)}mm;aspect-ratio:${t.w} / ${t.h}">${mapaSvg(t, { kupec: n.customer, naziv: n.name, stevilka: narNo(n), sklop: p.name, risbe: p.risbe }, { print: true })}</div>`).join("")
       || `<div class="empty-r" style="margin:40px auto"><b>Ni izbranih map</b>Izberi sklope zgoraj.</div>`;
     $("#mp_go").disabled = !on.length;
     $("#mp_cnt").textContent = `${on.length} ${on.length === 1 ? "mapa" : on.length === 2 ? "mapi" : on.length < 5 ? "mape" : "map"}`;
@@ -308,7 +309,7 @@ App.route(/^\/tisk\/mapa\/(\d+|x)(?:\?sk=([\w,-]*))?$/, async (id, sk) => {
   $("#view").innerHTML = `
     <div class="print-bar">
       ${id ? `<a class="btn sm" href="#/narocilo/${id}">← Nazaj</a>` : ""}
-      <b class="mono">${esc(n.number || "")}</b>
+      <b class="mono">${esc(narNo(n))}</b>
       ${pages.length > 1 || pages[0].id ? pages.map((p, i) => `<label class="small" style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-mp="${i}" ${p.on ? "checked" : ""}>
         ${esc(p.label || p.name)} <span class="muted">(${p.risbe.length})</span></label>`).join("") : ""}
       <span style="flex:1"></span>

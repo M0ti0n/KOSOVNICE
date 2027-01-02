@@ -36,7 +36,7 @@ with suite("Kosovnice – rok dobave") as (chk, srv):
         p.on("pageerror", lambda e: errs.append(str(e)))
         p.goto(srv.base + f"/#/narocilo/{N['id']}"); p.wait_for_timeout(1200)
         order = p.evaluate("[...document.querySelectorAll('.ehead input')].map(i => i.id)")
-        chk.ok("fields in order: number, naziv, kupec, naročilo kupca, rok dobave", order[:5] == ["n_num", "n_name", "n_cust", "n_cref", "n_due"], order)
+        chk.ok("fields in order: number, offer, naziv, kupec, naročilo kupca, rok dobave", order[:6] == ["n_num", "n_offer", "n_name", "n_cust", "n_cref", "n_due"], order)
         tops = p.evaluate("['#n_num', '#n_cust', '#n_cref', '#n_due'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top))")
         chk.ok(f"head fields on one line {tops}", max(tops) - min(tops) <= 2, tops)
         chk.ok("a date field (browser calendar)", p.get_attribute("#n_due", "type") == "date" and p.input_value("#n_due") == "2027-03-15")

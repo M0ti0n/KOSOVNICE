@@ -80,7 +80,7 @@ App.route(/^\/iskanje(?:\/.*)?$/, async () => {
       ${txt("sf_artno", "artikel_no", "Artikel", "iz SAOP", "mono")}
       ${txt("sf_drawing", "drawing", "Številka risbe", "npr. 1561-12-19", "mono")}
       ${txt("sf_name", "name", "Naziv risbe", "npr. BOBEN POGONSKI")}
-      ${txt("sf_order", "order", "Številka naročila ali kupec", "npr. N26-0869 ali KUPEC")}
+      ${txt("sf_order", "order", "Številka naročila, ponudbe ali kupec", "npr. N26-0869 ali KUPEC")}
       ${txt("sf_mat", "material", "Material", "npr. PL 5, IPE 180, IDENT 00029, INOX")}
       <div class="sf-sep"></div>
       ${dateRow("created", "Ustvarjeno")}
@@ -237,8 +237,9 @@ function srRender(openMenu) {
   const ncols = [
     { k: "pin", label: "", fixed: true, cls: "pin-c", title: "pripeta naročila so vedno na vrhu", sort: (n) => (pins.has(n.id) ? 0 : 1),
       html: (n) => `<button type="button" class="pin ${pins.has(n.id) ? "on" : ""}" data-pin="${n.id}" title="${pins.has(n.id) ? "Odpni" : "Pripni na vrh (na tem računalniku)"}" aria-label="Pripni"><svg width="15" height="15" viewBox="0 0 24 24" fill="${pins.has(n.id) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/></svg></button>` },
-    { k: "number", label: "Naročilo", cls: "mono b", fixed: true, sort: (n) => { const k = narNumKey(n.number); return [k[1], k[2], k[3]]; }, group: (n) => narNumKey(n.number)[0],
-      title: "Razvrsti po letu in številki (N25-0869 = leto 25, naročilo 869)" },
+    { k: "number", label: "Naročilo", cls: "mono b", fixed: true, sort: (n) => { const k = narNumKey(narNo(n)); return [k[1], k[2], k[3]]; }, group: (n) => narNumKey(narNo(n))[0],
+      title: "Razvrsti po letu in številki (N25-0869 = leto 25, naročilo 869)",
+      html: (n) => `${esc(narNo(n))}${isOffer(n) ? ' <span class="badge warn">ponudba</span>' : n.offer_no ? ` <span class="small muted" title="iz ponudbe">· ${esc(n.offer_no)}</span>` : ""}` },
     { k: "name", label: "Naziv" },
     { k: "customer", label: "Kupec" },
     { k: "due_date", label: "Rok dobave", cls: "d-c", title: "rok dobave (rdeče = je že minil)", sort: (n) => n.due_date || "9999",

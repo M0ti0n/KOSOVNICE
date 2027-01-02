@@ -47,6 +47,9 @@ function fmtWhen(iso, time = true) {
   return `${+m[3]}. ${+m[2]}. ${m[1]}` + (time && m[4] ? ` ${m[4]}:${m[5]}` : "");
 }
 // who made and who last saved an artikel / order (fields created_by, created, author, updated)
+// an order is named by its order number; an offer (PONUDBA – no order number yet) by its offer number
+const narNo = (n) => String((n && (String(n.number || "").trim() || n.offer_no)) || "").trim();
+const isOffer = (n) => !!(n && String(n.offer_no || "").trim() && !String(n.number || "").trim());
 function whoInfo(o, long = false) {
   if (!o || !(o.created_by || o.author)) return "";
   const made = o.created_by || o.author, ed = o.author || made;

@@ -9,6 +9,7 @@ const NS_SECTIONS = [
   ["pravila", "Posebna pravila", "skupno"],
   ["zaloga", "Zaloga SAOP", "skupno · branje datoteke"],
   ["uvoz", "Profili podjetij", "skupno · uvoz, tiskanje risb"],
+  ["ponudbe", "Ponudbe", "skupno · številka ponudbe"],
   ["sistem", "Sistem", "skupno"],
   ["dnevnik", "Diagnostični dnevnik", "skupno · za iskanje napak"],
 ];
@@ -32,13 +33,13 @@ function nsRender() {
     </nav>
     <section class="ns-body">
       ${shared ? `<div class="banner" style="border-radius:8px;margin-bottom:14px">Skupne nastavitve veljajo za vse uporabnike.${Auth.required ? (Auth.isAdmin() ? "" : " Spremeni jih lahko samo skrbnik.") : App.company.has_password ? " Za shranjevanje je potrebno geslo." : ""}</div>` : ""}
-      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, uvoz: nsUvoz, sistem: nsSistem, dnevnik: nsDnevnik })[sec]()}</div>
+      <div id="ns_sec">${({ osebno: nsOsebno, tisk: nsTisk, izracun: nsIzracun, pravila: nsPravila, zaloga: nsZaloga, uvoz: nsUvoz, ponudbe: nsPonudbe, sistem: nsSistem, dnevnik: nsDnevnik })[sec]()}</div>
       ${shared && sec !== "sistem" && sec !== "uvoz" && sec !== "dnevnik" && !((sec === "izracun" || sec === "pravila") && !NS.calcOpen) ? `<div class="mactions" style="justify-content:flex-start"><button class="btn ${NS.dirty ? "primary" : ""}" id="ns_save">Shrani skupne nastavitve</button></div>` : ""}
     </section>
   </div>`;
   $$(".ns-nav a").forEach((a) => (a.onclick = (e) => { e.preventDefault(); NS.sec = a.dataset.sec; lsSet("kos_ns_sec", NS.sec); nsRender(); }));
   if ($("#ns_save")) $("#ns_save").onclick = nsSave;
-  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, uvoz: bindUvoz, sistem: bindSistem, dnevnik: bindDnevnik })[sec]();
+  ({ osebno: bindOsebno, tisk: bindTisk, izracun: bindIzracun, pravila: bindPravila, zaloga: bindZaloga, uvoz: bindUvoz, ponudbe: bindPonudbe, sistem: bindSistem, dnevnik: bindDnevnik })[sec]();
 }
 function nsTouch() { NS.dirty = true; const b = $("#ns_save"); if (b) b.classList.add("primary"); }
 async function nsSave() {
@@ -565,6 +566,29 @@ async function bindUvoz() {
 }
 
 // ================================================================ Sistem
+// ------------------------------------------------------------ Ponudbe: the suggested offer number
+function offerExample(f) {
+  const d = new Date(), z = (x) => String(x).padStart(2, "0");
+  return String(f || "").replace("{YYYY}", d.getFullYear()).replace("{YY}", z(d.getFullYear() % 100)).replace("{MM}", z(d.getMonth() + 1)).replace("{DD}", z(d.getDate())).replace("{#}", "1");
+}
+function nsPonudbe() {
+  const f = (NS.c.offers || {}).format || "";
+  return `<h2>Ponudbe</h2>
+    <p class="small muted" style="max-width:720px">Ponudba je zapis naročila s številko ponudbe in brez številke naročila: v njej izračunaš material,
+      v GNEZDU pa dele gnezdiš pod projektom, poimenovanim po številki ponudbe. Ko kupec potrdi, v isti zapis vpišeš številko naročila
+      (gumb <b>V naročilo</b>) – obe številki ostaneta, zato se nič ne uvaža ali gnezdi znova. SOVA ponudb ne prikazuje.</p>
+    ${row("Oblika številke ponudbe", `<input class="f mono" id="of_fmt" value="${esc(f)}" style="width:260px" spellcheck="false">
+      <div class="small muted" style="margin-top:4px">Primer danes: <b class="mono" id="of_ex">${esc(offerExample(f))}</b></div>`,
+      "{YYYY} leto, {YY} leto na dve mesti, {MM} mesec, {DD} dan, {#} zaporedna številka tisti dan. Brez presledkov – GNEZDO projekt prepozna po prvi besedi imena.")}`;
+}
+function bindPonudbe() {
+  $("#of_fmt").oninput = (e) => {
+    NS.c.offers = { ...(NS.c.offers || {}), format: e.target.value.trim() };
+    $("#of_ex").textContent = offerExample(NS.c.offers.format);
+    nsTouch();
+  };
+}
+
 // ------------------------------------------------------------ Diagnostični dnevnik (as in GNEZDO)
 function nsDnevnik() {
   return `<h2>Diagnostični dnevnik</h2>

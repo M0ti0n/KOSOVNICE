@@ -20,16 +20,22 @@ function homeNarocilo(host) {
         <span class="nticon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M10 8h7M10 12h7M10 16h7"/><path d="M6.5 8h.01M6.5 12h.01M6.5 16h.01" stroke-width="3"/></svg></span>
         <span class="nttitle">NOVO NAROČILO</span></a>
       <p>Vpiši številko naročila, nato dodaj postavke ročno ali uvozi seznam (PDF, preglednica ali stara KOSOVNICA). Obstoječi artikli se povežejo sami.</p>
+      <a class="btn sm" id="nt_offer" href="#/narocilo/new" style="justify-self:start;align-self:start;width:auto" title="Ponudba pred naročilom: izračun in gnezdenje pod številko ponudbe. Ko kupec potrdi, vpišeš številko naročila v isti zapis – nič se ne uvaža ali gnezdi znova.">+ Nova ponudba</a>
     </section>
     <section class="startcard wide listcard">
       <div class="starticon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg></div>
       <h2>OBSTOJEČE NAROČILO</h2>
-      <label class="fl lc">Številka, naziv ali kupec
+      <label class="fl lc">Številka, ponudba, naziv ali kupec
         <input class="f big" id="ns_q" placeholder="npr. N26-658 ali elevator" autocomplete="off"></label>
       <div class="results" id="ns_res"></div>
     </section>`;
   const q = $("#ns_q");
-  const draw = async () => narList($("#ns_res"), await App.api("GET", "/api/narocila?q=" + encodeURIComponent(q.value.trim())), q.value.trim());
+  $("#nt_offer").onclick = () => lsSet("kos_newoffer", "1");      // the new tab opens as an offer
+  const draw = async () => {
+    const kind = lsGet("kos_nkind", "vse");
+    narList($("#ns_res"), await App.api("GET", "/api/narocila?q=" + encodeURIComponent(q.value.trim()) + (kind === "vse" ? "" : "&kind=" + kind)), q.value.trim(),
+      { empty: kind === "ponudbe" ? "Ni odprtih ponudb." : undefined, kind, onKind: (k) => { lsSet("kos_nkind", k); draw(); } });
+  };
   let t;
   q.oninput = () => { clearTimeout(t); t = setTimeout(draw, 150); };
   q.onkeydown = (e) => { const a = $("#ns_res a.r"); if (e.key === "Enter" && a) location.hash = a.getAttribute("href"); };
@@ -41,9 +47,9 @@ const NAR_SORTS = [["upd", "Nazadnje spremenjena", "Nazadnje spremenjena na vrhu
                    ["asc", "Številka ↑", "Najstarejše naročilo na vrhu"]];
 function narRowHtml(r, pins, extra = "") {
   return `<a class="r" href="#/narocilo/${r.id}">
-        <span class="k2">${esc(r.number)}</span><span class="k3">${esc(r.name)}${r.customer ? ` <span class="muted">· ${esc(r.customer)}</span>` : ""}</span>
+        <span class="k2">${esc(narNo(r))}${r.number && r.offer_no ? `<span class="small muted" title="iz ponudbe"> · ${esc(r.offer_no)}</span>` : ""}</span><span class="k3">${esc(r.name)}${r.customer ? ` <span class="muted">· ${esc(r.customer)}</span>` : ""}</span>
         ${extra}<span class="small muted">${nn(r.n_lines, "postavk")}</span>
-        ${r.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : '<span class="badge">osnutek</span>'}
+        ${isOffer(r) ? '<span class="badge warn" title="še ni naročilo – ko kupec potrdi, vpiši številko naročila">ponudba</span>' : r.status === "potrjeno" ? '<span class="badge navy">potrjeno</span>' : '<span class="badge">osnutek</span>'}
         <button type="button" class="pin ${pins.has(r.id) ? "on" : ""}" data-pin="${r.id}" tabindex="-1"
           title="${pins.has(r.id) ? "Odpni" : "Pripni na vrh seznama (na tem računalniku)"}" aria-label="Pripni"><svg width="15" height="15" viewBox="0 0 24 24" fill="${pins.has(r.id) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4v2H6v-2l4-4z"/></svg></button>
         ${whoInfo(r)}</a>`;
@@ -53,7 +59,7 @@ function narSort(rows, sort) {
   if (sort === "upd") return rows;
   const dir = sort === "asc" ? 1 : -1;
   return rows.sort((x, y) => {
-    const a = narNumKey(x.number), b = narNumKey(y.number);
+    const a = narNumKey(narNo(x)), b = narNumKey(narNo(y));
     if (a[0] !== b[0]) return a[0] - b[0];               // numbers that don't look like N25-0869 go last
     for (let i = 1; i < 4; i++) if (a[i] !== b[i]) return (a[i] < b[i] ? -1 : 1) * dir;
     return 0;
@@ -65,12 +71,16 @@ function narList(el, all, term, opts = {}) {
     const sort = lsGet("kos_nsort", "upd"), pins = NarPins.get(), rows = narSort(all, sort);
     const pinned = rows.filter((r) => pins.has(r.id)), rest = rows.filter((r) => !pins.has(r.id));
     const row = (r) => narRowHtml(r, pins, opts.extra ? opts.extra(r) : "");
-    el.innerHTML = `<div class="rh"><span>${opts.title || (term ? `Zadetki (${rows.length})` : `Naročila (${rows.length})`)}</span>
-        <span class="sortseg" role="group" aria-label="Razvrsti">${NAR_SORTS.map(([k, l, t]) => `<button type="button" data-sort="${k}" class="${sort === k ? "on" : ""}" title="${t}">${l}</button>`).join("")}</span></div>
+    // home screen: all / orders only / offers only (PONUDBE – no order number yet)
+    const kinds = opts.onKind ? `<span class="sortseg" role="group" aria-label="Prikaži">${[["vse", "Vse"], ["narocila", "Naročila"], ["ponudbe", "Ponudbe"]].map(([k, l]) =>
+      `<button type="button" data-nkind="${k}" class="${(opts.kind || "vse") === k ? "on" : ""}" title="${k === "ponudbe" ? "ponudbe, ki še niso naročilo" : k === "narocila" ? "samo naročila" : "naročila in ponudbe"}">${l}</button>`).join("")}</span>` : "";
+    el.innerHTML = `<div class="rh"><span>${opts.title || (term ? `Zadetki (${rows.length})` : `${opts.kind === "ponudbe" ? "Ponudbe" : opts.kind === "narocila" ? "Naročila" : opts.onKind ? "Vse" : "Naročila"} (${rows.length})`)}</span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap">${kinds}<span class="sortseg" role="group" aria-label="Razvrsti">${NAR_SORTS.map(([k, l, t]) => `<button type="button" data-sort="${k}" class="${sort === k ? "on" : ""}" title="${t}">${l}</button>`).join("")}</span></span></div>
       <div class="rl">` +
       (rows.length ? (pinned.length ? `<div class="rsub">Pripeta</div>${pinned.map(row).join("")}${rest.length ? '<div class="rsub">Ostala</div>' : ""}` : "") + rest.map(row).join("")
         : `<div class="empty">${opts.empty || (term ? "Ni zadetkov." : "Ni naročil.")}</div>`) + `</div>`;
     $$("[data-sort]", el).forEach((b) => (b.onclick = () => { lsSet("kos_nsort", b.dataset.sort); show(); }));
+    $$("[data-nkind]", el).forEach((b) => (b.onclick = () => opts.onKind(b.dataset.nkind)));
     $$("[data-pin]", el).forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); NarPins.toggle(Number(b.dataset.pin)); show(); }));
   };
   show();
@@ -101,8 +111,15 @@ const Nar = {
     }
     let n;
     if (id.startsWith("new")) {
-      n = { id: null, number: lsGet("kos_newnar", ""), name: "", customer: "", note: "", status: "osnutek", lines: [], history: [], done: 0, frozen: false, updated: null };
+      n = { id: null, number: lsGet("kos_newnar", ""), offer_no: "", name: "", customer: "", note: "", status: "osnutek", lines: [], history: [], done: 0, frozen: false, updated: null };
       lsSet("kos_newnar", "");
+      if (lsGet("kos_newoffer", "") === "1") {    // NOVA PONUDBA: the suggested offer number, no order number
+        lsSet("kos_newoffer", "");
+        n.number = "";
+        try { n.offer_no = (await App.api("GET", "/api/narocila/ponudba", undefined, { quiet: true })).offer_no || ""; } catch { n.offer_no = ""; }
+        if (nav !== App.nav) return;
+        n.newOffer = true;
+      }
     } else {
       try { n = await App.api("GET", "/api/narocila/" + id); }
       catch { if (nav !== App.nav) return; if (prev) Docs.close(prev.key, true); $("#view").innerHTML = `<div class="empty-r">Naročilo ne obstaja. <a href="#/domov">Nazaj</a></div>`; return; }
@@ -119,7 +136,7 @@ const Nar = {
     Nar.count = st ? st.count || 1 : 1;
     Nar.render();
     Docs.render();
-    if (!Nar.n.id) $(Nar.n.number ? "#n_name" : "#n_num").focus();
+    if (!Nar.n.id) $(Nar.n.number || Nar.n.newOffer ? "#n_name" : "#n_num").focus();
   },
 
 
@@ -128,22 +145,27 @@ const Nar = {
     const key = Nar.n.id || Nar.n, keep = Nar._drawn === key && $("#ngrid") ? { g: ($(".pane-l.bom > .gridwrap") || {}).scrollTop || 0,
       r: ($("#nbody") || {}).scrollTop || 0, w: window.scrollY, tab: Nar.tab } : null;
     Nar._drawn = key;
-    const n = Nar.n, fr = Nar.frozen();
+    const n = Nar.n, fr = Nar.frozen(), offer = isOffer(n) || !!n.newOffer && !String(n.number || "").trim();
     const real = Nar.lines.filter((l) => l.drawing_no || l.artikel_id);
     const changed = Nar.lines.filter((l) => l.changed_after).length;
     $("#view").innerHTML = `
     <section class="ehead">
-      <label class="fl" style="flex:0 1 180px">Naročilo *<input class="f big mono" id="n_num" value="${esc(n.number)}" ${fr ? "disabled" : ""} placeholder="N26-0654"></label>
+      <label class="fl" style="flex:0 1 170px">${offer ? "Naročilo" : "Naročilo *"}<input class="f big mono" id="n_num" value="${esc(n.number)}" ${fr || offer && n.id ? "disabled" : ""} placeholder="${offer ? "—" : "N26-0654"}"
+        title="${offer && n.id ? "To je ponudba. Ko kupec potrdi, klikni »V naročilo« in vpiši številko naročila." : "Številka naročila"}"></label>
+      <label class="fl" style="flex:0 1 190px" title="Številka ponudbe. GNEZDO projekt poimenuj po njej – po potrditvi ostane povezan z naročilom.">Ponudba${offer ? " *" : ""}<input class="f big mono" id="n_offer" value="${esc(n.offer_no || "")}" ${fr ? "disabled" : ""} placeholder="—"></label>
       <label class="fl" style="flex:1 1 200px;max-width:340px">Naziv${n.id ? `<span class="lwho">${whoInfo(n, true)}</span>` : ""}<input class="f big" id="n_name" value="${esc(n.name)}" ${fr ? "disabled" : ""} placeholder="npr. ELEVATOR ET3"></label>
       <label class="fl" style="flex:0 1 220px">Kupec<input class="f big" id="n_cust" value="${esc(n.customer)}" ${fr ? "disabled" : ""}></label>
       <label class="fl" style="flex:0 1 130px" title="Številka naročila kupca (njihova naročilnica)">Naročilo kupca<input class="f big mono" id="n_cref" value="${esc(n.customer_ref || "")}" ${fr ? "disabled" : ""} placeholder="26/0123"></label>
       <label class="fl" style="flex:0 0 172px" title="Rok dobave – klik na koledar ali vpiši datum">Rok dobave<input class="f big ${dueLate(n) ? "late" : ""}" id="n_due" type="date" min="2000-01-01" max="2100-12-31" value="${esc(n.due_date || "")}" ${fr ? "disabled" : ""}></label>
+      ${offer ? '<span class="status warn" title="še ni naročilo">Ponudba</span>' : ""}
       ${n.id ? `<span class="status ${fr ? "navy" : n.done === real.length && real.length ? "ok" : "warn"}">${fr ? "Potrjeno" : `Kosovnice ${n.done}/${real.length}`}</span>` : `<span class="status">Novo · ni shranjeno</span>`}
       <div class="actions">
         ${n.id ? `<button class="btn" id="n_print">Natisni</button><button class="btn" id="n_xlsx">Izvoz</button>` : `<button class="btn" id="n_cancel">Prekliči</button>`}
         ${n.id && !fr ? `<button class="btn danger" id="n_del">Izbriši</button>` : ""}
         <button class="btn" disabled title="pride v naslednji različici">Izvoz SAOP (XML)</button>
-        ${n.id ? (fr ? `<button class="btn" id="n_unlock">Odkleni</button>` : `<button class="btn" id="n_confirm">Potrdi naročilo</button>`) : ""}
+        ${n.id ? (fr ? `<button class="btn" id="n_unlock">Odkleni</button>` : offer && n.offer
+          ? `<button class="btn" id="n_tooffer" title="Kupec je potrdil ponudbo: vpiši številko naročila. Postavke, artikli in GNEZDO projekt ostanejo.">V naročilo</button>`
+          : `<button class="btn" id="n_confirm">Potrdi naročilo</button>`) : ""}
         ${fr ? "" : `<button class="btn ${Nar.dirty ? "primary" : ""}" id="n_save">Shrani <kbd>Ctrl+S</kbd></button>`}
       </div>
     </section>
@@ -183,7 +205,7 @@ const Nar = {
       </aside>
     </div>`;
     const bindH = (sel, k) => { const el = $(sel); el.oninput = () => { n[k] = el.value; Nar.setDirty(); Docs.refresh(); }; };
-    bindH("#n_num", "number"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_cref", "customer_ref"); bindH("#n_due", "due_date");
+    bindH("#n_num", "number"); bindH("#n_offer", "offer_no"); bindH("#n_name", "name"); bindH("#n_cust", "customer"); bindH("#n_cref", "customer_ref"); bindH("#n_due", "due_date");
     $("#n_due").addEventListener("change", (e) => e.target.classList.toggle("late", dueLate(n)));
     $("#n_cust").addEventListener("change", () => Nar.loadSug());    // another customer: its company's sklopi
     Nar.loadSug();
@@ -194,6 +216,7 @@ const Nar = {
     if ($("#n_print")) $("#n_print").onclick = () => { if (Nar.dirty) { toast("Najprej shrani.", true); return; } window.open(`#/tisk/narocilo/${n.id}/kos/${Nar.count}`, "_blank"); };
     if ($("#n_del")) $("#n_del").onclick = Nar.del;
     if ($("#n_confirm")) $("#n_confirm").onclick = Nar.confirm;
+    if ($("#n_tooffer")) $("#n_tooffer").onclick = Nar.toOrder;
     if ($("#n_unlock")) $("#n_unlock").onclick = Nar.unlock;
     if ($("#nl_skf")) $("#nl_skf").onchange = (e) => {
       Nar.skFilter = e.target.value;
@@ -511,9 +534,9 @@ const Nar = {
   printDrawings(lines, label) {
     const n = Nar.n, ls = (lines || []).filter((l) => String(l.drawing_no || "").trim());
     if (!ls.length) { toast("Izbrane postavke nimajo številk risb.", true); return; }
-    if (!String(n.number || "").trim()) { toast("Naročilo nima številke – po njej se najde mapa z risbami.", true); return; }
+    if (!narNo(n)) { toast("Naročilo nima številke – po njej se najde mapa z risbami.", true); return; }
     const sk = (id) => ((Nar.skById(id) || {}).name || "");
-    lsSet("kos_risbe", JSON.stringify({ id: n.id || null, number: n.number, label: label || "", customer: n.customer || "",
+    lsSet("kos_risbe", JSON.stringify({ id: n.id || null, number: narNo(n), label: label || "", customer: n.customer || "",
       drawings: ls.map((l) => ({ drawing_no: l.drawing_no, name: l.name || "", sklop: sk(l.sklop) })), at: Date.now() }));
     window.open("#/tisk/risbe", "_blank");
   },
@@ -523,7 +546,7 @@ const Nar = {
     const n = Nar.n, sk = n.sklopi || [];
     const L = Nar.lines.filter((l) => String(l.drawing_no || "").trim());
     const warn = [];
-    if (!String(n.number || "").trim()) warn.push("Naročilo nima <b>številke</b>.");
+    if (!narNo(n)) warn.push("Naročilo nima <b>številke</b>.");
     if (!String(n.name || "").trim()) warn.push("Naročilo nima <b>naziva</b>.");
     if (!String(n.customer || "").trim()) warn.push("Naročilo nima <b>kupca</b>.");
     for (const id of sel) {
@@ -532,7 +555,7 @@ const Nar = {
       if (!ls.length) warn.push(`${name} nima dodeljenih risb.`);
     }
     const go = () => {
-      lsSet("kos_mapa", JSON.stringify({ id: n.id || null, number: n.number || "", name: n.name || "", customer: n.customer || "", sklopi: sk,
+      lsSet("kos_mapa", JSON.stringify({ id: n.id || null, number: narNo(n), offer: isOffer(n), name: n.name || "", customer: n.customer || "", sklopi: sk,
         lines: L.map((l) => ({ drawing_no: l.drawing_no, sklop: l.sklop || "" })), sel: sel.filter((x) => x !== ""), at: Date.now() }));
       window.open("#/tisk/mapa/x", "_blank");
     };
@@ -682,12 +705,12 @@ const Nar = {
       if (Nar.dirty && !Nar.frozen()) {
         e.preventDefault();
         const l = Nar.lines[Number(a.closest("tr").dataset.i)];
-        const how = await ask(`Naročilo ${Nar.n.number || ""} ima neshranjene spremembe.\n\n»Shrani in odpri« jih shrani (številka artikla, vpisana v naročilu, se prenese v artikel). »Odpri brez shranjevanja« jih pusti v zavihku naročila neshranjene.`,
+        const how = await ask(`${isOffer(Nar.n) ? "Ponudba" : "Naročilo"} ${narNo(Nar.n)} ima neshranjene spremembe.\n\n»Shrani in odpri« jih shrani (številka artikla, vpisana v naročilu, se prenese v artikel). »Odpri brez shranjevanja« jih pusti v zavihku naročila neshranjene.`,
           { title: "Shranim naročilo?", ok: "Shrani in odpri", alt: "Odpri brez shranjevanja" });
         if (!how) return;
         if (how === "alt") {
           if (!l.artikel_id) { toast("Ta postavka še nima artikla – najprej shrani naročilo.", true); return; }
-          lsSet("kos_back", JSON.stringify({ hash: location.hash, number: Nar.n.number, frozen: Nar.frozen(),
+          lsSet("kos_back", JSON.stringify({ hash: location.hash, number: narNo(Nar.n), frozen: Nar.frozen(),
             ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
           location.hash = `#/artikel/${l.artikel_id}`;
           return;
@@ -695,13 +718,13 @@ const Nar = {
         await Nar.save();
         if (Nar.dirty) return;   // not saved (the message says why)
         const id = (Nar.lines.find((x) => x === l || (x.pos === l.pos && x.drawing_no === l.drawing_no)) || {}).artikel_id || Number(a.dataset.open);
-        lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: Nar.n.number, frozen: Nar.frozen(),
+        lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: narNo(Nar.n), frozen: Nar.frozen(),
           ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
         location.hash = `#/artikel/${id}`;
         return;
       }
       // remember where we came from: the artikel shows a way back (and what to do on a confirmed order)
-      lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: Nar.n.number, frozen: Nar.frozen(),
+      lsSet("kos_back", JSON.stringify({ hash: "#/narocilo/" + Nar.n.id, number: narNo(Nar.n), frozen: Nar.frozen(),
         ids: Nar.lines.map((x) => x.artikel_id).filter(Boolean), at: Date.now() }));
     }));
     $$("[data-refresh]", tb).forEach((b) => (b.onclick = () => Nar.refreshLine(Number(b.dataset.refresh))));
@@ -715,7 +738,7 @@ const Nar = {
   copyRows() {
     const rows = Nar.lines.filter((l) => Nar.sel.has(l) && !Nar.isEmpty(l));
     if (!rows.length) return;
-    RowClip.put("narocilo", Nar.n.number || "novega naročila", rows.map((l) => ({
+    RowClip.put("narocilo", narNo(Nar.n) || "novega naročila", rows.map((l) => ({
       pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty,
       note: l.note, state: l.state === "potrjeno" ? "ok" : l.state, net: l.net, sklop_name: (Nar.skById(l.sklop) || {}).name || "" })));
     toast(`Kopirano: ${nn(rows.length, "postavk")} – v tem ali drugem naročilu klikni Prilepi.`);
@@ -1122,7 +1145,7 @@ const Nar = {
         // another tab is on screen now: the changes go into this order's put-aside state; it saves when opened
         const d = Docs.list.find((x) => x.state && x.state.n === n);
         if (d && changed) { Object.assign(d.state, { dirty: true, imp: null }); d.dirty = true; Docs.render(); }
-        toast(`DXF: posodobljenih ${done.length} kosovnic${failed.length ? ` · ${failed.length} napak` : ""}${changed ? ` – naročilo ${n.number || ""} ima nove postavke/sklope, odpri ga in shrani` : ""}.`, !!failed.length);
+        toast(`DXF: posodobljenih ${done.length} kosovnic${failed.length ? ` · ${failed.length} napak` : ""}${changed ? ` – naročilo ${narNo(n)} ima nove postavke/sklope, odpri ga in shrani` : ""}.`, !!failed.length);
         return;
       }
       Nar.imp = null;
@@ -1130,7 +1153,7 @@ const Nar = {
       else toast(`DXF: posodobljenih ${done.length} kosovnic.`);
       if (changed || Nar.dirty) {
         Nar.setDirty();
-        if (String(Nar.n.number || "").trim()) await Nar.save();
+        if (narNo(Nar.n)) await Nar.save();
         else { Nar.render(); toast("Vpiši številko naročila in shrani – nove postavke in sklopi še niso shranjeni.", true); }
       } else if (Nar.n.id) Nar.open(Nar.n.id);     // reload: the lines' state (nov → ✓) changed
       else Nar.render();
@@ -1149,6 +1172,16 @@ const Nar = {
     if (p.kind === "legacy") { box.innerHTML = `<div class="issues">To je kosovnica ene risbe – uvozi jo v ARTIKEL.</div>`; return; }
     const lines = p.lines.filter((l) => l.drawing_no || l.artikel_no);
     const notes = lines.some((l) => l.note);
+    // the order already has lines (e.g. the offer it came from): compare the customer's list with them, so what is
+    // already there is not added twice and a changed quantity or a dropped drawing is seen
+    const dk = (v) => String(v || "").toUpperCase().replace(/[\s\-_]+/g, "");
+    const have = Nar.lines.filter((x) => x.drawing_no || x.artikel_id);
+    const same = (l) => have.find((x) => (l.artikel && x.artikel_id === l.artikel.id) || (l.drawing_no && dk(x.drawing_no) === dk(l.drawing_no))
+      || (l.artikel_no && x.artikel_no && x.artikel_no === l.artikel_no));
+    const cmp = have.length ? lines.map(same) : lines.map(() => null);
+    const qDiff = lines.map((l, k) => cmp[k] && Math.abs((Number(cmp[k].qty) || 0) - (Number(l.qty) || 0)) > 1e-9);
+    const nDiff = qDiff.filter(Boolean).length, nSame = cmp.filter(Boolean).length;
+    const dropped = have.length ? have.filter((x) => !cmp.includes(x)) : [];
     if (p.note_sklop && Nar.impNoteSkFor !== p.token) { Nar.impNoteSk = true; Nar.impNoteSkFor = p.token; }   // the company's profile says: sklopi
     // suggested sklopi of the company the import found (else of the order's customer) – fetched once per import
     if (Nar.impSugFor !== p.token) {
@@ -1172,14 +1205,19 @@ const Nar = {
       <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${nn(lines.length, "postavk")}</span></div>
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
       ${headHtml}
+      ${have.length ? `<div class="issues" style="background:var(--bg2,#f4f6fa);border-color:var(--line,#d8dde6)">
+        <b>Primerjava s postavkami ${isOffer(Nar.n) || Nar.n.offer_no ? "ponudbe" : "naročila"}:</b> ${nSame} že vpisanih${nDiff ? `, od tega <b>${nDiff} z drugo količino</b>` : ""} · ${lines.length - nSame} novih${dropped.length ? ` · <b>${dropped.length} ni na seznamu</b>: <span class="mono">${dropped.slice(0, 12).map((x) => esc(x.drawing_no)).join(", ")}${dropped.length > 12 ? " …" : ""}</span>` : ""}
+        ${nDiff ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:4px"><input type="checkbox" id="ni_qty" checked> popravi količine po seznamu (${nDiff})</label>` : ""}
+        <div class="small muted">Že vpisane postavke se ne dodajo še enkrat.${dropped.length ? " Postavk, ki jih ni na seznamu, uvoz ne briše – preveri jih sam." : ""}</div></div>` : ""}
       ${Importer.mappingHtml(p)}
       ${notes ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="npr. »B10x10S - Obloge« pod nazivom postavke"><input type="checkbox" id="ni_sk" ${Nar.impNoteSk ? "checked" : ""}> opombe uporabi kot SKLOPE (postavke z isto opombo v isti sklop)</label>` : ""}
       ${sugHits ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin:0 0 8px" title="Nastavitve → Profili podjetij: predlagani sklopi z vzorci"><input type="checkbox" id="ni_sug" ${Nar.impSugOff ? "" : "checked"}> razporedi po predlaganih sklopih (${nn(sugHits, "postavk")} ustreza)</label>` : ""}
       <table class="t" style="font-size:12px">
         <tr><th><input type="checkbox" id="ni_all" checked aria-label="vse"></th><th>Poz.</th><th>Risba / artikel</th><th>Naziv</th><th class="num">Kos</th>${notes ? "<th>Opomba</th>" : ""}<th>Povezava</th></tr>
-        ${lines.map((l, k) => `<tr><td><input type="checkbox" data-inc="${k}" checked></td><td>${esc(l.pos)}</td>
+        ${lines.map((l, k) => `<tr><td><input type="checkbox" data-inc="${k}" ${cmp[k] && !qDiff[k] ? "" : "checked"}></td><td>${esc(l.pos)}</td>
           <td class="mono">${esc(l.drawing_no || "")}${l.artikel_no ? ` <span class="muted">${esc(l.artikel_no)}</span>` : ""}</td><td>${esc(l.name || "")}</td>
-          <td class="num">${fmtIn(l.qty)}${(l.warn || []).map((w) => `<div><span class="badge warn" style="white-space:normal">${esc(w)}</span></div>`).join("")}</td>${notes ? `<td class="small muted">${esc(l.note || "")}</td>` : ""}<td>${l.artikel ? '<span class="badge ok">obstaja</span>' : '<span class="badge bad">nov</span>'}</td></tr>`).join("")}
+          <td class="num">${fmtIn(l.qty)}${(l.warn || []).map((w) => `<div><span class="badge warn" style="white-space:normal">${esc(w)}</span></div>`).join("")}</td>${notes ? `<td class="small muted">${esc(l.note || "")}</td>` : ""}<td>${cmp[k] ? (qDiff[k] ? `<span class="badge warn" title="v naročilu ${fmtIn(cmp[k].qty)} kos">vpisano · ${fmtIn(cmp[k].qty)} → ${fmtIn(l.qty)}</span>` : '<span class="badge ok">že vpisano</span>')
+          : l.artikel ? '<span class="badge ok">obstaja</span>' : '<span class="badge bad">nov</span>'}</td></tr>`).join("")}
       </table>
       <div style="display:flex;gap:8px;align-items:center;margin-top:10px">
         <span class="small muted">obstoječi: ${lines.filter((l) => l.artikel).length} · novi artikli: ${lines.filter((l) => !l.artikel).length}</span>
@@ -1191,7 +1229,12 @@ const Nar = {
     if ($("#ni_sug", box)) $("#ni_sug", box).onchange = (e) => { Nar.impSugOff = !e.target.checked; };
     $("#ni_drop", box).onclick = () => { Nar.imp = null; Nar.render(); };
     $("#ni_ok", box).onclick = () => {
-      const inc = $$("[data-inc]", box).filter((c) => c.checked).map((c) => lines[Number(c.dataset.inc)]);
+      const picked = $$("[data-inc]", box).filter((c) => c.checked).map((c) => Number(c.dataset.inc));
+      // already in the order: only its quantity is corrected (when asked), no second line
+      const fixQty = !!($("#ni_qty", box) && $("#ni_qty", box).checked);
+      let fixed = 0;
+      picked.filter((k) => cmp[k]).forEach((k) => { if (qDiff[k] && fixQty) { cmp[k].qty = lines[k].qty; fixed++; } });
+      const inc = picked.filter((k) => !cmp[k]).map((k) => lines[k]);
       const add = inc.map((l) => ({ ...Nar.empty(), pos: l.pos || "", drawing_no: l.artikel ? l.artikel.drawing_no : l.drawing_no || "",
         name: l.name || (l.artikel ? l.artikel.drawing_name : ""), artikel_no: l.artikel_no || "", artikel_id: l.artikel ? l.artikel.id : null, qty: l.qty || 1,
         note: String(l.note || "").slice(0, 500) }));
@@ -1207,7 +1250,7 @@ const Nar = {
       Nar.imp = null; Nar.tab = "uvoz";
       Nar.setDirty();
       Nar.render();
-      toast(`Dodanih ${add.length} postavk${sg && sg.placed ? ` · v predlagane sklope: ${sg.placed}` : ""}${filled.length ? ` · vpisano: ${filled.join(", ")}` : ""} – shrani, da se povežejo.`);
+      toast(`Dodanih ${add.length} postavk${fixed ? ` · popravljenih količin: ${fixed}` : ""}${sg && sg.placed ? ` · v predlagane sklope: ${sg.placed}` : ""}${filled.length ? ` · vpisano: ${filled.join(", ")}` : ""} – shrani, da se povežejo.`);
     };
   },
   renderLegacy(box, p) {
@@ -1230,7 +1273,7 @@ const Nar = {
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
       <table class="t" style="font-size:12px">
         <tr><th>Risba</th><th>Naziv</th><th class="num">Kos</th><th class="num">Poz.</th><th></th></tr>
-        ${p.machine_lines.length ? `<tr><td class="mono">${esc(Nar.n.number || "…")}-SKUPNO</td><td>pozicije brez risbe</td><td class="num">1</td><td class="num">${p.machine_lines.length}</td><td><span class="badge bad">nov</span></td></tr>` : ""}
+        ${p.machine_lines.length ? `<tr><td class="mono">${esc(narNo(Nar.n) || "…")}-SKUPNO</td><td>pozicije brez risbe</td><td class="num">1</td><td class="num">${p.machine_lines.length}</td><td><span class="badge bad">nov</span></td></tr>` : ""}
         ${p.drawings.map((d) => {
           const bad = d.lines.filter((l) => l.status !== "ok").length;
           return `<tr><td class="mono">${esc(d.drawing_no)}</td><td>${esc(d.name)}</td><td class="num">${fmtIn(d.qty)}</td><td class="num">${d.lines.length}${bad ? ` <span class="badge warn">${bad}</span>` : ""}</td>
@@ -1242,13 +1285,13 @@ const Nar = {
       </div>`;
     $("#ni_drop", box).onclick = () => { Nar.imp = null; Nar.render(); };
     $("#ni_ok", box).onclick = async () => {
-      if (!String(Nar.n.number || "").trim()) { toast("Najprej vpiši številko naročila.", true); $("#n_num").focus(); return; }
+      if (!narNo(Nar.n)) { toast("Najprej vpiši številko naročila (ali ponudbe).", true); $("#n_num").focus(); return; }
       if (Nar.dirty || !Nar.n.id && Nar.lines.some((l) => l.drawing_no || l.artikel_no)) {
         // the list typed so far is saved first (its drawing numbers become artikli), then the file fills them
         await Nar.save();
         if (Nar.dirty || !Nar.n.id) return;
       }
-      const r = await App.api("POST", "/api/import/legacy-order", { preview: p, number: Nar.n.number, name: Nar.n.name, customer: Nar.n.customer, due_date: Nar.n.due_date || "",
+      const r = await App.api("POST", "/api/import/legacy-order", { preview: p, number: String(Nar.n.number || "").trim(), offer_no: String(Nar.n.offer_no || "").trim(), name: Nar.n.name, customer: Nar.n.customer, due_date: Nar.n.due_date || "",
         narocilo_id: Nar.n.id, existing: Nar.impOpts && Nar.impOpts.link_existing === false ? "overwrite" : "link" });
       Nar.dirty = false;
       Nar.imp = null;
@@ -1265,9 +1308,10 @@ const Nar = {
   async save() {
     const n = Nar.n;
     if (Nar.frozen() || Nar.saving) return;
-    if (!String(n.number || "").trim()) { toast("Vpiši številko naročila.", true); $("#n_num").focus(); return; }
-    const body = { number: n.number, name: n.name, customer: n.customer, customer_ref: n.customer_ref || "", due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
-      lines: Nar.lines.filter((l) => l.drawing_no || l.artikel_no || l.artikel_id).map((l) => ({ pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty, note: l.note, sklop: l.sklop || "" })) };
+    if (!narNo(n)) { toast(n.newOffer ? "Vpiši številko ponudbe." : "Vpiši številko naročila (ali številko ponudbe, če je to ponudba).", true); $(n.newOffer ? "#n_offer" : "#n_num").focus(); return; }
+    const withName = !!String(n.offer_no || "").trim();   // an offer line may have only a name (phone / sketch): KOS gives it a temporary drawing number
+    const body = { number: String(n.number || "").trim(), offer_no: String(n.offer_no || "").trim(), name: n.name, customer: n.customer, customer_ref: n.customer_ref || "", due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
+      lines: Nar.lines.filter((l) => l.drawing_no || l.artikel_no || l.artikel_id || withName && String(l.name || "").trim()).map((l) => ({ pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty, note: l.note, sklop: l.sklop || "" })) };
     const key = Docs.active, oldId = key ? key.split(":")[1] : null, isNew = !n.id;
     Nar.saving = true;
     const btn = $("#n_save"); if (btn) btn.disabled = true;
@@ -1275,12 +1319,12 @@ const Nar = {
     try { r = await App.api(n.id ? "PUT" : "POST", n.id ? `/api/narocila/${n.id}` : "/api/narocila", body); }
     catch { return; }
     finally { Nar.saving = false; const b2 = $("#n_save"); if (b2) b2.disabled = false; }
-    toast(r.created_artikli && r.created_artikli.length ? `Shranjeno · novi artikli brez kosovnice: ${r.created_artikli.join(", ")}` : `Shranjeno: ${r.number}`);
+    toast(r.created_artikli && r.created_artikli.length ? `Shranjeno · novi artikli brez kosovnice: ${r.created_artikli.join(", ")}` : `Shranjeno: ${narNo(r)}`);
     if (r.warnings && r.warnings.length) setTimeout(() => toast(r.warnings.join(" · "), true), 1200);
     if (Docs.active !== key || Nar.n !== n) {
       // another tab is on screen now: keep that one as it is, just point this tab at the saved order
       const d = isNew && oldId ? Docs.rekey("narocilo", oldId, r.id) : Docs.find(key);
-      if (d && d.state && d.state.n === n) { Object.assign(n, { id: r.id, updated: r.updated }); Object.assign(d, { label: r.number }); }
+      if (d && d.state && d.state.n === n) { Object.assign(n, { id: r.id, updated: r.updated }); Object.assign(d, { label: narNo(r) }); }
       Docs.render();
       return;
     }
@@ -1291,6 +1335,31 @@ const Nar = {
     if (isNew) { setHashSilently(`#/narocilo/${r.id}`); Docs.rekey("narocilo", oldId, r.id); Nar.tab = "struktura"; }
     Docs.refresh();
     Nar.render();
+  },
+
+  // PONUDBA → NAROČILO: the customer confirmed the offer; the order number goes into the same record
+  async toOrder() {
+    if (Nar.dirty) { toast("Najprej shrani.", true); return; }
+    const n = Nar.n;
+    const num = await new Promise((done) => {
+      modal(`<h2>Ponudba ${esc(n.offer_no)} potrjena</h2>
+        <p class="small muted" style="max-width:460px">Vpiši številko naročila. Postavke, artikli in sklopi ostanejo, številka ponudbe tudi
+          – GNEZDO projekt, poimenovan po ponudbi, ostane povezan. Naročilnico kupca lahko nato spustiš v <b>Uvoz ▾</b>: pokaže, kaj se razlikuje od ponudbe.</p>
+        <label class="fl">Številka naročila<input class="f big mono" id="to_num" placeholder="N26-0654" autocomplete="off"></label>
+        <div class="actions" style="margin-top:14px;justify-content:flex-end"><button class="btn" id="to_no" data-close>Prekliči</button><button class="btn primary" id="to_ok">V naročilo</button></div>`,
+      (box, close) => {
+        const inp = $("#to_num", box), ok = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } close(); done(v); };
+        inp.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+        $("#to_ok", box).onclick = ok;
+      });
+    });
+    if (!num) return;
+    const was = n.number;
+    n.number = num;
+    Nar.dirty = true;
+    await Nar.save();
+    if (Nar.dirty) { n.number = was; Nar.dirty = false; Nar.render(); return; }   // refused (e.g. the number exists): still an offer
+    toast(`Ponudba ${n.offer_no} je zdaj naročilo ${num}.`);
   },
 
   async confirm() {
@@ -1365,6 +1434,6 @@ const NAR_LOCK = "kos_poslock_nar";   // the order grid's lock at POZ. (the arti
 const NAR_KEYS = ["n", "lines", "dirty", "tab", "imp", "impOpts", "count", "view", "skFilter", "pSel", "sel", "mapSel", "dsort", "dsortCol", "dsortBase"];
 Docs.hooks.narocilo = {
   stash() { const st = {}; NAR_KEYS.forEach((k) => (st[k] = Nar[k])); return st; },
-  info: () => ({ label: (Nar.n && Nar.n.number) || "", title: (Nar.n && Nar.n.name) || "", dirty: !!Nar.dirty }),
+  info: () => ({ label: narNo(Nar.n), title: (Nar.n && Nar.n.name) || "", dirty: !!Nar.dirty }),
 };
 App.route(/^\/narocilo\/(new(?:-\d+)?|\d+)$/, (id) => Nar.open(id));

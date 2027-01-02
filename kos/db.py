@@ -67,6 +67,7 @@ TABLES = {
         ("sklopi", "T"),   # SKLOPI: groups of order lines for production (JSON list of {id, name, color})
         ("due_date", "S"), # ROK DOBAVE: YYYY-MM-DD or ""
         ("customer_ref", "S"),  # NAROČILO KUPCA: the customer's own order number (e.g. 26/0123)
+        ("offer_no", "S"),      # PONUDBA: offer number; a record with an offer number and no order number is an offer
     ],
     "nar_lines": [
         ("id", "ID"), ("narocilo_id", "I"), ("sort", "I"), ("pos", "S"), ("artikel_id", "I"),
@@ -108,6 +109,7 @@ INDEXES = [
     ("ix_artl_child", "art_lines", "child_id"),
     ("ix_artl_mat", "art_lines", "material_id"),
     ("ix_nar_number", "narocila", "number"),
+    ("ix_nar_offer", "narocila", "offer_no"),
     ("ix_narl_nar", "nar_lines", "narocilo_id"),
     ("ix_narl_art", "nar_lines", "artikel_id"),
     ("ix_hist", "history", "entity_id"),
