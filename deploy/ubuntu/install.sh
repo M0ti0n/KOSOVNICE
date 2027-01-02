@@ -88,6 +88,8 @@ say "3/8 Python okolje (venv) in knjižnice"
 [ -x "$APP/venv/bin/python" ] || sudo -u "$SVC_USER" python3 -m venv "$APP/venv"
 sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q --no-cache-dir --upgrade pip
 sudo -u "$SVC_USER" "$APP/venv/bin/pip" install -q --no-cache-dir -r "$APP/requirements.txt" -r "$APP/requirements-postgres.txt"
+# CADCraft: opens DWG drawings for SRAKA's engine (the second way of reading a parts list); never stops the install
+bash "$APP/deploy/ubuntu/cadcraft.sh" || echo "  (CADCraft ni bil nameščen – kasneje: sudo bash $APP/deploy/ubuntu/cadcraft.sh)"
 
 say "4/8 PostgreSQL: vloga $SVC_USER in baza $DBNAME"
 "${PSQL[@]}" -tAc "SELECT 1 FROM pg_roles WHERE rolname='$SVC_USER'" | grep -q 1 \

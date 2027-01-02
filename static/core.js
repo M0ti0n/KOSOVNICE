@@ -1095,7 +1095,8 @@ const MainMenu = {
         <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
         <dt>Baza</dt><dd>${dbName(mt.dialect)}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${nn(mt.artikli || 0, "artiklov", fmt(mt.artikli || 0, 0))} · ${nn(mt.narocila || 0, "naročil", fmt(mt.narocila || 0, 0))} · ${nn(mt.materials || 0, "materialov", fmt(mt.materials || 0, 0))}</dd>
         <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
-        <dt>Uvoz DWG</dt><dd>${mt.sraka ? `da – kosovnica z risbe s SRAKA ${mt.sraka !== "?" ? esc(mt.sraka) : ""}${mt.dwg ? ", drugo z ODA File Converter" : ""}` : mt.dwg ? "da (ODA File Converter) · za Inventorjeve risbe namesti SRAKA" : "ne – risbe shrani kot DXF ali namesti SRAKA"}</dd>
+        <dt>Uvoz DWG</dt><dd>${[mt.dwg ? "ODA File Converter" : "", mt.sraka && mt.cadcraft ? "pogon SRAKA (CADCraft)" : ""].filter(Boolean).join(" + ") || "ne – risbe shrani kot DXF"}${mt.dwg && !mt.cadcraft ? " · za drugi način branja (SRAKA) namesti CADCraft" : ""}</dd>
+        <dt>Kosovnica z risbe</dt><dd>${mt.sraka ? "prebrana na dva načina (neposredno / ODA in pogon SRAKA) – uporabi se boljši" : "en način (za pogon SRAKA manjka ezdxf)"}</dd>
         <dt>Izvoz .xls / .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>
         <dt>Uporabnik</dt><dd>${esc(App.user() || "—")}</dd>
       </dl>

@@ -88,6 +88,12 @@ if [ -f "$APP/deploy/ubuntu/kosovnice.service" ]; then
   systemctl daemon-reload
 fi
 
+# CADCraft for the second way of reading a drawing (SRAKA's engine) – once, since 2.28; never stops the update
+if [ -f "$APP/deploy/ubuntu/cadcraft.sh" ] && [ ! -x /opt/cadcraft/bin/cadcraft-cli ]; then
+  bash "$APP/deploy/ubuntu/cadcraft.sh" \
+    || echo "  (CADCraft ni bil nameščen – kosovnica z risbe DWG se bere samo z ODA; kasneje: sudo bash $APP/deploy/ubuntu/cadcraft.sh)"
+fi
+
 say "3/3 zagon"
 systemctl start kosovnice
 P="$(port)"; P="${P:-8080}"

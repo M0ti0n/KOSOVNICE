@@ -77,9 +77,9 @@ class App:
         conv = cfg.get("dwg", "converter", fallback="").strip()
         if conv:
             imports.DWG_CONVERTER = conv
-        srk = cfg.get("dwg", "sraka", fallback="").strip()      # SRAKA for the parts list of a DWG (found by itself on Linux)
-        if srk:
-            imports.SRAKA_PATH = srk
+        cc = cfg.get("dwg", "cadcraft", fallback="").strip()    # CADCraft: opens a DWG for SRAKA's engine (found by itself in /opt/cadcraft)
+        if cc:
+            imports.CADCRAFT_PATH = cc
         self._matcher = None
         self._matcher_key = None
         self.diag.write("start", f"Kosovnice {kos.VERSION} zagnane ({'PostgreSQL' if pg else 'SQL Server' if mssql else 'SQLite'}"
@@ -395,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                  "schema": self.app.db.schema_version, "schema_note": self.app.db.schema_note, "python": sys.version.split()[0],
                  "artikli": self.app.db.one("SELECT COUNT(*) AS n FROM artikli")["n"],
                  "narocila": self.app.db.one("SELECT COUNT(*) AS n FROM narocila")["n"],
-                 "dwg": bool(imports.find_converter()), "sraka": imports.sraka_version()})
+                 "dwg": bool(imports.find_converter()), **imports.engine_info()})
 
     def groups_get(self, qs):
         self.ok(self.repo.groups_public())
@@ -1093,7 +1093,7 @@ class Handler(BaseHTTPRequestHandler):
         tok = imports.store_upload(fname, data)
         prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
                                purpose=qs.get("purpose", "artikel"), company=_company_arg(qs.get("company")),
-                               customer=qs.get("customer", ""))
+                               customer=qs.get("customer", ""), way=qs.get("way") or None)
         prev["token"] = tok
         prev["filename"] = fname
         self.ok(prev)
@@ -1122,7 +1122,8 @@ class Handler(BaseHTTPRequestHandler):
         prev = imports.preview(self.app.db, self.repo, self.app.matcher, fname, data,
                                mapping_override=d.get("mapping"), sheet=d.get("sheet"),
                                purpose=d.get("purpose", "artikel"), company=_company_arg(d.get("company")),
-                               customer=d.get("customer") or "")
+                               customer=d.get("customer") or "", way=d.get("way") or None)
+        prev["way"] = d.get("way") or None      # a reading chosen in the review stays when a column is changed
         prev["token"] = d["token"]
         prev["filename"] = fname
         self.ok(prev)

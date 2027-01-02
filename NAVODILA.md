@@ -99,7 +99,7 @@ V bazo SAOP aplikacija **ne piše**. Ima svojo bazo.
 | SQL Server (priporočeno) | Obstoječi strežnik je v redu. IT ustvari **prazno bazo** (npr. `Kosovnice`) in prijavo z db_owner samo na tej bazi. |
 | ODBC Driver 18 for SQL Server | Microsoftov gonilnik. Na strežniku s SQL Serverjem je pogosto že nameščen. |
 | ODA File Converter (neobvezno) | Brezplačen. Potreben je samo za uvoz **DWG**. Namesti ga v privzeto mapo – aplikacija ga najde sama (po namestitvi jo ponovno zaženi). DXF, PDF in preglednice delujejo brez njega. |
-| SRAKA (priporočeno) | Naša pretvorba DWG → navaden DXF ([github.com/M0ti0n/SRAKA](https://github.com/M0ti0n/SRAKA)). Kosovnico z risbe DWG – posebej Inventorjeve – prebere bolje kot ODA, zato jo KOS za uvoz kosovnice uporabi, če je nameščena (Linux: `sudo bash deploy/ubuntu/sraka.sh`; Windows: config.ini `[dwg] sraka = mapa SRAKA`). Tudi DXF, v katerem KOS ne najde kosovnice, poskusi še enkrat skozi SRAKA. V pregledu uvoza je oznaka **SRAKA** ali **ODA**. Tiskanje risb in DXF za laser iz DWG ostaneta na ODA. |
+| CADCraft (samo strežnik) | Brezplačen (MIT/Apache). Odpre DWG za **pogon SRAKA** ([github.com/M0ti0n/SRAKA](https://github.com/M0ti0n/SRAKA)), ki je vgrajen v KOS. Kosovnico z risbe KOS prebere na dva načina – kot doslej (DWG z ODA, DXF neposredno) in s pogonom SRAKA, ki Inventorjeve poglede in objekte razstavi – in uporabi boljšega. Na Ubuntu strežniku ga namesti `update.sh` sam (`/opt/cadcraft`); Windows: config.ini `[dwg] cadcraft = pot do cadcraft-cli.exe`. DXF za pogon SRAKA CADCrafta ne potrebuje. |
 
 Brez SQL Serverja aplikacija uporablja datoteko SQLite v mapi `data`. To zadošča za preizkus in za
 manjšo ekipo.
@@ -428,6 +428,13 @@ Potrjenega naročila ni mogoče preurejati.
 »Dopolni po pozicijah«: obstoječe pozicije ostanejo z izračunanimi merami, dodajo se manjkajoče (cevi, profili …), vrsticam brez
 materiala se material dopolni. Če se pozicija ne ujema (npr. v kosovnici PL 5 iz DXF, na risbi PL 8 – napačno ime DXF), ali
 je v kosovnici pozicija, ki je na risbi ni, je vrstica označena »preveri« z opombo.
+
+**Kosovnica z risbe na dva načina:** risbo DWG ali DXF KOS prebere kot doslej (DWG pretvori ODA, DXF bere neposredno)
+in še s pogonom SRAKA (naša pretvorba, vgrajena), ki Inventorjeve poglede, bloke in objekte razstavi v navadne črte in
+besedila. Uporabi se boljši (najdena tabela, več vrstic; ob enakem SRAKA). V pregledu uvoza je ob imenu datoteke
+oznaka **SRAKA**, **ODA** ali **DXF** in kaj je dal drugi način (npr. »na dva načina: SRAKA 11 vrstic · ODA 9 vrstic«);
+s klikom **uporabi …** preklopiš na drugega – izbira ostane, tudi ko spremeniš stolpce. Tiskanje risb in DXF za
+laser iz DWG ostaneta na ODA.
 
 **Izbira stolpcev pri uvozu (»Vzemi iz uvoza«):** v pregledu uvoza s kljukicami izbereš, katere stolpce vzameš:
 Naziv in material, Kos, Mere, Korekcija, Opomba. Izbira se zapomni na tem računalniku.

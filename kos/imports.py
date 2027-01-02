@@ -98,12 +98,12 @@ def _collect(filename, sheet, rows):
     return list(out)
 
 
-def read_sheets(filename, data):
+def read_sheets(filename, data, way=None):
     """-> list of (sheet_name, rows). A damaged file or a file of another kind under this name gives a plain
     message (ValueError), never a server error."""
     try:
         # (name, rows) or (name, rows, title) – a DXF also brings its title block
-        return [(s[0], _collect(filename, s[0], s[1])) + tuple(s[2:]) for s in _read_sheets(filename, data)]
+        return [(s[0], _collect(filename, s[0], s[1])) + tuple(s[2:]) for s in _read_sheets(filename, data, way)]
     except ValueError:
         raise
     except MemoryError:
@@ -114,7 +114,7 @@ def read_sheets(filename, data):
                          f"({type(e).__name__}).") from e
 
 
-def _read_sheets(filename, data):
+def _read_sheets(filename, data, way=None):
     ext = Path(filename).suffix.lower()
     if ext in (".csv", ".txt", ".pdf") and not data.strip():
         raise ValueError(f"Datoteka {filename} je prazna.")
@@ -152,21 +152,10 @@ def _read_sheets(filename, data):
             raise ValueError(f"Datoteka {filename} ni PDF – je poškodovana ali ima napačno končnico.")
         rows, info = read_pdf(data)
         return [("pdf", rows, info)]
-    if ext == ".dxf":
-        rows, title = read_dxf(data)
-        if detect_header(rows)[0] is None and find_sraka():
-            # no parts list found (e.g. an Inventor DXF full of its own objects): once more, flattened by SRAKA
-            try:
-                r2, t2 = read_dxf(sraka_to_dxf(data, ".dxf"))
-                if detect_header(r2)[0] is not None:
-                    return [("dxf", r2, dict(t2, via="SRAKA"))]
-            except ValueError:
-                pass
-        return [("dxf", rows, title)]
-    if ext == ".dwg":
-        dxf, via = dwg_for_import(data)
-        sheets = read_sheets(Path(filename).stem + ".dxf", dxf)
-        return [s[:2] + (dict(s[2] if len(s) > 2 and s[2] else {}, via=via),) + tuple(s[3:]) for s in sheets]
+    if ext in (".dxf", ".dwg"):
+        if ext == ".dxf" and data[:22] == b"AutoCAD Binary DXF\r\n\x1a\x00":
+            raise ValueError("Binarni DXF ni podprt – shrani risbo kot ASCII DXF.")
+        return drawing_ways(filename, data, way)
     raise ValueError("Podprte datoteke: DWG, DXF, PDF, XLSX, XLS, CSV.")
 
 
@@ -220,107 +209,142 @@ def _headless_env():
     return env
 
 
-# ---------------------------------------------------------------- SRAKA (DWG, also Inventor's -> plain DXF)
-# SRAKA (github.com/M0ti0n/SRAKA) opens a DWG with CADCraft and writes the sheet as plain lines and texts: Inventor's
-# own objects, blocks and views are flattened, so the parts list and the title block read better than from ODA's DXF.
-# KOS uses it for a drawing's BOM when it is installed (Linux: the .deb, /usr/bin/sraka; Windows: the unpacked
-# SRAKA folder, config.ini [dwg] sraka = C:\SRAKA); otherwise ODA File Converter as before.
-SRAKA_PATH = os.environ.get("KOS_SRAKA", "")
+# ---------------------------------------------------------------- a drawing read two ways
+# 1. "kos": as before – a DWG converted by ODA File Converter, then KOS's own reader (read_dxf); a DXF read directly.
+# 2. "sraka": SRAKA's engine (kos/sraka_engine.py, from github.com/M0ti0n/SRAKA) flattens the drawing first –
+#    Inventor's views, blocks and own objects become plain lines and texts on the sheet – then the same reader.
+#    A DWG needs CADCraft for it (the engine opens the DWG with it: deploy/ubuntu/cadcraft.sh, or config.ini
+#    [dwg] cadcraft = path); a DXF needs nothing more.
+# Both are read when they can be and the better parts list is used (found header, more rows); the review says
+# which one and can switch to the other (preview(..., way=)).
+CADCRAFT_PATH = os.environ.get("KOS_CADCRAFT", "")
+WAYS = ("kos", "sraka")
 
 
-def find_sraka():
-    """-> the command that starts SRAKA's converter without a window, or [] when it is not there."""
+def find_cadcraft():
     import shutil
-    places = [SRAKA_PATH] if SRAKA_PATH else []
+    if CADCRAFT_PATH:                      # config.ini [dwg] cadcraft: that one, or none
+        return CADCRAFT_PATH if Path(CADCRAFT_PATH).is_file() else ""
+    places = [os.environ.get("CADCRAFT_CLI", "")]
     if os.name == "nt":
-        places += [str(Path(os.environ[v], *q)) for v, q in (("ProgramFiles", ("SRAKA",)), ("LOCALAPPDATA", ("Programs", "SRAKA")),
-                                                             ("LOCALAPPDATA", ("SRAKA",))) if os.environ.get(v)]
+        places += [str(Path(os.environ[v], *q, "cadcraft-cli.exe")) for v, q in (("ProgramFiles", ("ArtCraft", "CADCraft")), ("LOCALAPPDATA", ("Programs", "CADCraft")),
+                                                                              ("ProgramFiles", ("SRAKA", "cadcraft"))) if os.environ.get(v)]
     else:
-        places += ["/usr/bin/sraka", "/opt/sraka"]
+        places += ["/opt/cadcraft/bin/cadcraft-cli", "/opt/sraka/cadcraft/cadcraft-cli", "/usr/local/bin/cadcraft-cli"]
     for p in places:
-        p = Path(p)
-        conv = p / "convert.py" if p.is_dir() else p if p.name == "convert.py" else None
-        if conv is not None:
-            if not conv.is_file():
-                continue
-            py = next((x for x in (conv.parent / "python" / "bin" / "python3.13", conv.parent / "python" / "python.exe") if x.is_file()), None)
-            if py is None:
-                try:
-                    import ezdxf  # noqa: F401 – SRAKA's converter runs on our Python then
-                except ImportError:
-                    continue
-                py = Path(sys.executable)
-            return [str(py), "-I", "-B", "-X", "utf8", str(conv)]
-        if p.is_file() and os.access(p, os.X_OK):     # the starter of the Linux package
-            return [str(p)]
-    w = shutil.which("sraka")
-    return [w] if w and not SRAKA_PATH else []
+        if p and Path(p).is_file():
+            return p
+    return shutil.which("cadcraft-cli") or ""
 
 
-def sraka_version():
-    """The SRAKA that would be used, for Nastavitve → Sistem ('' when there is none)."""
-    cmd = find_sraka()
-    if not cmd:
-        return ""
-    conv = Path(cmd[-1])
-    if os.name != "nt":
-        try:   # the Linux package knows its version
-            v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "sraka"], capture_output=True, text=True, timeout=5).stdout.strip()
-            if v:
-                return v
-        except (OSError, subprocess.SubprocessError):
-            pass
-    for f in (conv.parent / "CHANGES.md", conv.parent.parent / "CHANGES.md", conv.parent / "README.txt"):
-        try:
-            m = re.search(r"\b(\d+\.\d+(?:\.\d+)?)\b", f.read_text(encoding="utf-8", errors="replace")[:400])
-            if m:
-                return m.group(1)
-        except OSError:
-            pass
-    return "?"
+def sraka_ready(ext=".dwg"):
+    """Can SRAKA's engine read this kind of file here? (ezdxf, and CADCraft for a DWG)"""
+    try:
+        import ezdxf  # noqa: F401
+    except ImportError:
+        return False
+    return ext == ".dxf" or bool(find_cadcraft())
+
+
+def engine_info():
+    """For KOSOVNICE → O programu."""
+    return {"sraka": sraka_ready(".dxf"), "cadcraft": bool(find_cadcraft())}
+
+
+_CACHE, _CACHE_LOCK = {}, __import__("threading").Lock()
+_ENGINE = __import__("threading").Semaphore(2)     # CADCraft and the engine are heavy: two drawings at a time
+
+
+def _cached(data, way, make):
+    """A conversion is made once per file (the review reads the file again when a column is changed)."""
+    import hashlib
+    key = (hashlib.sha1(data).hexdigest(), way)
+    with _CACHE_LOCK:
+        if key in _CACHE:
+            v = _CACHE.pop(key)
+            _CACHE[key] = v
+            if isinstance(v, Exception):
+                raise v
+            return v
+    try:
+        v = make()
+    except ValueError as e:
+        v = e
+    with _CACHE_LOCK:
+        _CACHE[key] = v
+        while len(_CACHE) > 24:
+            _CACHE.pop(next(iter(_CACHE)))
+    if isinstance(v, Exception):
+        raise v
+    return v
 
 
 def sraka_to_dxf(data, ext=".dwg"):
-    """A drawing (DWG or DXF) -> SRAKA's plain DXF of its sheet (no 1:1 views). ValueError with SRAKA's reason."""
-    cmd = find_sraka()
-    if not cmd:
-        raise ValueError("SRAKA ni nameščena.")
-    with tempfile.TemporaryDirectory(prefix="kos-sraka-") as t:
-        src, out = Path(t, "risba" + ext), Path(t, "out")
+    """A drawing (DWG or DXF) -> the plain DXF of its sheet from SRAKA's engine. ValueError with the engine's reason."""
+    if not sraka_ready(ext):
+        raise ValueError("Za DWG potrebuje pogon SRAKA program CADCraft (deploy/ubuntu/cadcraft.sh)." if ext == ".dwg" else "ezdxf ni nameščen.")
+    from . import sraka_engine as E
+    cc = find_cadcraft()
+    if cc:
+        os.environ["CADCRAFT_CLI"] = cc           # the engine looks for it there first
+    with _ENGINE, tempfile.TemporaryDirectory(prefix="kos-sraka-") as t:
+        src = Path(t, "risba" + ext)
         src.write_bytes(data)
         try:
-            r = subprocess.run(cmd + ["--to", str(out), "--real-size", "none", "--json", str(src)], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=300)
-        except subprocess.TimeoutExpired:
-            raise ValueError("SRAKA ni končala v 5 minutah.") from None
-        except OSError as e:
-            raise ValueError(f"SRAKA se ni zagnala: {e}") from None
-        res = None
-        for ln in reversed(r.stdout.splitlines()):
-            try:
-                res = json.loads(ln)
-                break
-            except ValueError:
-                continue
-        if not res or not res.get("ok"):
-            raise ValueError("SRAKA: " + ((res or {}).get("text") or (r.stderr.strip().splitlines() or ["ni odgovora"])[-1]))
-        f = out / (res.get("files") or ["risba.dxf"])[0]
+            r = E.convert(src, Path(t, "out"), "none")
+        except E.Problem as e:
+            raise ValueError(f"SRAKA: {e}") from None
+        except Exception as e:  # noqa – a drawing the engine can't handle must not stop the other way
+            raise ValueError(f"SRAKA: {type(e).__name__}: {e}") from None
+        f = Path(t, "out", (r.get("files") or ["risba.dxf"])[0])
         if not f.is_file():
             raise ValueError("SRAKA ni naredila DXF.")
         return f.read_bytes()
 
 
-def dwg_for_import(data):
-    """A DWG for reading its parts list -> (DXF bytes, 'SRAKA' | 'ODA'): SRAKA first when installed, else ODA."""
-    why = ""
-    if find_sraka():
+def _score(rows, title):
+    """How good a reading is: a parts list found, how many rows it has, how much of the title block."""
+    hi = detect_header(rows)[0] if rows else None
+    if hi is None:
+        return (0, 0, len(title or {}))
+    n = sum(1 for r in rows[hi + 1:] if sum(1 for c in r if str(c if c is not None else "").strip()) >= 2)
+    return (1, n, len(title or {}))
+
+
+def drawing_ways(filename, data, way=None):
+    """A DWG or DXF read both ways -> [("dxf", rows, title)] of the better one, or of `way` when it was chosen in the
+    review (and worked); title carries via (ODA / DXF / SRAKA), way (kos / sraka) and ways: what each gave."""
+    ext = Path(filename).suffix.lower()
+    got, ways = {}, []
+    if True:
+        label = "ODA" if ext == ".dwg" else "DXF"
         try:
-            return sraka_to_dxf(data, ".dwg"), "SRAKA"
+            dxf = _cached(data, "oda", lambda: dwg_to_dxf(data)) if ext == ".dwg" else data
+            got["kos"] = read_dxf(dxf)
+            ways.append({"way": "kos", "label": label, "ok": True, "rows": _score(*got["kos"])[1], "list": bool(_score(*got["kos"])[0])})
         except ValueError as e:
-            why = str(e)
-    if not find_converter() and why:
-        raise ValueError(f"{why} ODA File Converter tudi ni nameščen – risbo shrani kot DXF.")
-    return dwg_to_dxf(data), "ODA"
+            if ext == ".dwg" and not find_converter():
+                e = ValueError("ODA File Converter ni nameščen.")
+            ways.append({"way": "kos", "label": label, "ok": False, "error": str(e)})
+    if sraka_ready(ext):
+        try:
+            got["sraka"] = read_dxf(_cached(data, "sraka", lambda: sraka_to_dxf(data, ext)))
+            ways.append({"way": "sraka", "label": "SRAKA", "ok": True, "rows": _score(*got["sraka"])[1], "list": bool(_score(*got["sraka"])[0])})
+        except ValueError as e:
+            ways.append({"way": "sraka", "label": "SRAKA", "ok": False, "error": str(e)})
+    else:
+        ways.append({"way": "sraka", "label": "SRAKA", "ok": False,
+                     "error": "Za DWG potrebuje pogon SRAKA program CADCraft." if ext == ".dwg" else "ezdxf ni nameščen."})
+    if not got:
+        why = " · ".join(w["error"] for w in ways if not w["ok"]) or "ni pretvornika"
+        if ext == ".dwg":
+            raise ValueError(f"DWG ni mogoče prebrati ({why}). Namesti ODA File Converter ali CADCraft (deploy/ubuntu/cadcraft.sh), ali risbo shrani kot DXF.")
+        raise ValueError(why)
+    # the better one; the same score: SRAKA's (its texts are whole, not pieces of Inventor's objects)
+    best = way if way in got else max(got, key=lambda k: (_score(*got[k]), k == "sraka"))
+    rows, title = got[best]
+    label = next(w["label"] for w in ways if w["way"] == best)
+    return [("dxf", rows, dict(title or {}, via=label, way=best, ways=ways))]
 
 
 def dwg_to_dxf(data):
@@ -1755,9 +1779,9 @@ def save_profile(db, sig, mapping, headers=None, company_id=False, commit=True):
 
 
 def preview(db, repo, matcher, filename, data, mapping_override=None, sheet=None, purpose="artikel",
-            company=None, customer=""):
-    """-> dict for the review panel."""
-    sheets = read_sheets(filename, data)
+            company=None, customer="", way=None):
+    """-> dict for the review panel. way: read a drawing only one way ("kos" / "sraka"), see drawing_ways."""
+    sheets = read_sheets(filename, data, way if way in WAYS else None)
     title = {}
     legacy = is_legacy(sheets)
     if legacy:

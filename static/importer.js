@@ -180,15 +180,27 @@ const Importer = {
         <select data-map="${k}" style="font-size:12px;border:0;background:transparent">${opts.map(([v, l]) => `<option value="${v}" ${(prev.mapping[k] || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : "").join("")}
       </div></div>`;
   },
+  // a drawing is read two ways (ODA or directly / SRAKA's engine): which one is used, what the other gave, switch
+  waysHtml(prev) {
+    const t = prev.title || {}, ws = t.ways || [];
+    if (!t.via) return "";
+    const cur = ws.find((w) => w.way === t.way) || {}, other = ws.find((w) => w.way !== t.way);
+    const gave = (w) => (w.list ? nn(w.rows, "vrstic") : "brez kosovnice");
+    const tip = { SRAKA: "prebrano s pogonom SRAKA (Inventorjevi pogledi in objekti razstavljeni)", ODA: "DWG pretvorjen z ODA File Converter", DXF: "DXF prebran neposredno" }[t.via] || "";
+    return `<span class="badge navy" title="${esc(tip)}">${esc(t.via)}</span>${other ? other.ok
+      ? ` <span class="small muted">na dva načina: ${esc(t.via)} ${gave(cur)} · ${esc(other.label)} ${gave(other)}</span> <a href="#" class="small" data-way="${other.way}">uporabi ${esc(other.label)}</a>`
+      : ` <span class="small muted" title="${esc(other.error || "")}">· ${esc(other.label)} ni uspel</span>` : ""}`;
+  },
   bindMapping(box, prev, purpose, rerender) {
     const remap = async (o = {}) => {
       const mapping = {};
       $$("[data-map]", box).forEach((s) => { if (s.value) mapping[s.dataset.map] = s.value; });
       const p = await App.api("POST", "/api/import/remap", { token: prev.token, purpose, customer: prev.customer || "",
-        company: "company" in o ? o.company : prev.company_sel,
-        mapping: o.sheet || "company" in o ? null : mapping, sheet: o.sheet || prev.sheet });
+        company: "company" in o ? o.company : prev.company_sel, way: "way" in o ? o.way : prev.way || null,
+        mapping: o.sheet || "company" in o || "way" in o ? null : mapping, sheet: o.sheet || prev.sheet });
       rerender(p);
     };
+    $$("[data-way]", box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); remap({ way: a.dataset.way }); }));
     $$("[data-map]", box).forEach((s) => (s.onchange = () => remap()));
     const sh = $("[data-sheet]", box);
     if (sh) sh.onchange = () => remap({ sheet: sh.value });

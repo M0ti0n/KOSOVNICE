@@ -1202,7 +1202,7 @@ const Nar = {
         <b>Iz naročilnice:</b> ${head.map(([k, lab, v, show]) => `<label style="margin-right:14px;white-space:nowrap"><input type="checkbox" data-oh="${k}" ${n[k] ? "" : "checked"}> ${lab}: <b>${esc(show)}</b>${n[k] ? ` <span class="muted small">(zdaj ${esc(k === "due_date" ? fmtD(n[k]) : n[k])})</span>` : ""}</label>`).join("")}
         ${o.dates_note ? `<div class="small muted">${esc(o.dates_note)}</div>` : ""}</div>` : "";
     box.innerHTML = `
-      <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${nn(lines.length, "postavk")}</span></div>
+      <div style="margin-bottom:8px"><span class="mono" style="font-weight:600">${esc(p.filename)}</span> <span class="small muted">· ${nn(lines.length, "postavk")}</span> ${Importer.waysHtml(p)}</div>
       ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
       ${headHtml}
       ${have.length ? `<div class="issues" style="background:var(--bg2,#f4f6fa);border-color:var(--line,#d8dde6)">

@@ -1,92 +1,126 @@
-"""SRAKA for a drawing's parts list: a DWG is read through SRAKA when it is installed (ODA otherwise), a DXF in which
-no parts list is found is tried once more through SRAKA, the review says which one read it (title "via").
+"""A drawing's parts list read two ways: "kos" (a DWG through ODA File Converter, a DXF directly, then KOS's reader)
+and "sraka" (SRAKA's engine, kos/sraka_engine.py, flattens the drawing first; a DWG needs CADCraft). The better
+reading is used (a parts list found, more rows; the same = SRAKA's), the review says which and what the other gave,
+and can switch (remap with way), which stays when a column is changed.
 
-The real SRAKA needs CADCraft; here a stand-in with SRAKA's command line (--to FOLDER --real-size none --json FILE)
-writes a DXF with a parts list, or fails, as asked. Run with KOS_TEST_REAL_SRAKA=<folder of convert.py> (and
-CADCRAFT_CLI) to use the real one on a real Inventor drawing in KOS_TEST_DWG."""
-import json
+Made-up drawings only. With CADCraft here (/opt/cadcraft, or CADCRAFT_CLI) and KOS_TEST_DWG=<a DWG>, the real DWG
+is read through the engine too."""
 import os
-import stat
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from harness import Checks, dxf_table  # noqa: E402
+from harness import dxf_table, suite, upload  # noqa: E402
 from kos import imports  # noqa: E402
 
-print("Kosovnice – SRAKA za kosovnico z risbe")
-chk = Checks()
-tmp = Path(tempfile.mkdtemp(prefix="kos_srk_"))
-table = dxf_table([["Poz", "Naziv", "Št.kos", "Material"], ["1", "Pl. 10x120x300", "2", "S235"], ["2", "Cev 40x20x2 x630", "1", "S235"]])
-(tmp / "table.dxf").write_bytes(table)
-fake = tmp / "sraka"
-fake.write_text(f"""#!{sys.executable}
-import json, sys, shutil
-from pathlib import Path
-a = sys.argv[1:]
-out = Path(a[a.index("--to") + 1]); src = Path(a[-1])
-mode = Path({str(tmp)!r}, "mode").read_text().strip() if Path({str(tmp)!r}, "mode").exists() else "ok"
-Path({str(tmp)!r}, "calls").open("a").write(" ".join(a[:-1]) + " " + src.suffix + "\\n")
-if mode == "fail":
-    print(json.dumps({{"ok": False, "why": "open", "text": "CADCraft could not open it"}})); sys.exit(1)
-out.mkdir(parents=True, exist_ok=True)
-shutil.copy({str(tmp / 'table.dxf')!r}, out / (src.stem + ".dxf"))
-print(json.dumps({{"ok": True, "files": [src.stem + ".dxf"], "made": ["sheet"]}}))
-""")
-fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-calls = tmp / "calls"
-mode = tmp / "mode"
+TABLE = dxf_table([["Poz", "Naziv", "Št.kos", "Material"], ["1", "Pl. 10x120x300", "2", "S235"], ["2", "Cev 40x20x2 x630", "1", "S235"],
+                   ["3", "Pl. 5x50x60", "4", "S235"]])
 
-chk.head("finding SRAKA")
-imports.SRAKA_PATH = str(fake)
-chk.ok("config.ini [dwg] sraka = the starter: found", imports.find_sraka() == [str(fake)], imports.find_sraka())
-imports.SRAKA_PATH = str(tmp / "ni-je")
-chk.ok("a path where it isn't: not found (no guessing past the setting)", imports.find_sraka() == [], imports.find_sraka())
-imports.SRAKA_PATH = str(fake)
+with suite("Kosovnice – kosovnica z risbe na dva načina (ODA / pogon SRAKA)", signin=True) as (chk, srv):
+    try:
+        import ezdxf  # noqa: F401
+        have_ezdxf = True
+    except ImportError:
+        have_ezdxf = False
 
-chk.head("DWG")
-sh = imports.read_sheets("R-1.dwg", b"AC1032 not really a dwg")
-chk.ok("a DWG is read through SRAKA (sheet only: --real-size none)", "--real-size none" in calls.read_text() and ".dwg" in calls.read_text(), calls.read_text())
-chk.ok("…its parts list comes out", len(sh) == 1 and imports.detect_header(sh[0][1])[0] is not None, sh[0][1][:3])
-chk.ok("…and the review is told: via SRAKA", sh[0][2].get("via") == "SRAKA", sh[0][2])
-mode.write_text("fail")
-old_conv = imports.DWG_CONVERTER
-imports.DWG_CONVERTER = str(tmp / "ni-oda")
-try:
-    imports.read_sheets("R-2.dwg", b"AC1032")
-    chk.ok("SRAKA fails and there is no ODA: a message with SRAKA's reason", False)
-except ValueError as e:
-    chk.ok("SRAKA fails and there is no ODA: a message with SRAKA's reason", "CADCraft could not open it" in str(e) and "ODA" in str(e), str(e))
-imports.DWG_CONVERTER = old_conv
-mode.write_text("ok")
+    chk.head("a DXF, both ways")
+    sh = imports.read_sheets("R-1.dxf", TABLE)
+    t = sh[0][2]
+    ways = {w["way"]: w for w in t.get("ways", [])}
+    chk.ok("read directly: the parts list, 3 rows", ways.get("kos", {}).get("ok") and ways["kos"].get("rows") == 3, t.get("ways"))
+    if have_ezdxf:
+        chk.ok("…and through SRAKA's engine: the same 3 rows", ways.get("sraka", {}).get("ok") and ways["sraka"].get("rows") == 3, t.get("ways"))
+        chk.ok("the same result: SRAKA's reading is used (via SRAKA)", t.get("via") == "SRAKA" and t.get("way") == "sraka", t)
+    sh = imports.read_sheets("R-1.dxf", TABLE, way="kos")
+    chk.ok("way=kos (chosen in the review): the direct reading, the other still shown", sh[0][2].get("via") == "DXF"
+           and "kos" in [w["way"] for w in sh[0][2]["ways"]], sh[0][2])
+    if have_ezdxf:
+        sh = imports.read_sheets("R-1.dxf", TABLE, way="sraka")
+        chk.ok("way=sraka: SRAKA's", sh[0][2].get("via") == "SRAKA", sh[0][2])
 
-chk.head("DXF")
-calls.write_text("")
-sh = imports.read_sheets("R-3.dxf", table)
-chk.ok("a DXF with a parts list: read as it is, SRAKA not asked", calls.read_text() == "" and not sh[0][2].get("via"), (calls.read_text(), sh[0][2]))
-empty = dxf_table([["OGRAJA"], ["1:10"]])
-sh = imports.read_sheets("R-4.dxf", empty)
-chk.ok("a DXF without a parts list: tried once more through SRAKA, whose list is used", ".dxf" in calls.read_text()
-       and imports.detect_header(sh[0][1])[0] is not None and sh[0][2].get("via") == "SRAKA", (calls.read_text(), sh[0][2]))
-mode.write_text("fail")
-sh = imports.read_sheets("R-5.dxf", empty)
-chk.ok("…SRAKA fails too: the DXF as it was (no error)", not sh[0][2].get("via"), sh[0][2])
-mode.write_text("ok")
+    chk.head("the better one wins")
+    empty = dxf_table([["OGRAJA"], ["1 : 10"]])
+    real_sraka = imports.sraka_to_dxf
+    imports._CACHE.clear()
+    imports.sraka_to_dxf = lambda data, ext=".dwg": TABLE          # SRAKA finds the list the direct reading misses
+    try:
+        if have_ezdxf:
+            sh = imports.read_sheets("R-2.dxf", empty)
+            chk.ok("only SRAKA finds a parts list: SRAKA's is used", sh[0][2].get("via") == "SRAKA" and imports.detect_header(sh[0][1])[0] is not None, sh[0][2])
+        imports._CACHE.clear()
+        imports.sraka_to_dxf = lambda data, ext=".dwg": empty       # and the other way round
+        sh = imports.read_sheets("R-3.dxf", TABLE)
+        chk.ok("only the direct reading finds it: that one is used", sh[0][2].get("via") == "DXF", sh[0][2])
+        imports._CACHE.clear()
 
-chk.head("without SRAKA")
-imports.SRAKA_PATH = str(tmp / "ni-je")
-calls.write_text("")
-sh = imports.read_sheets("R-6.dxf", empty)
-chk.ok("not installed: a DXF reads as before", calls.read_text() == "" and not sh[0][2].get("via"))
-chk.ok("version for O programu: '' when not installed", imports.sraka_version() == "")
+        def broken(data, ext=".dwg"):
+            raise ValueError("SRAKA: the drawing is empty")
+        imports.sraka_to_dxf = broken
+        sh = imports.read_sheets("R-4.dxf", TABLE)
+        w = {x["way"]: x for x in sh[0][2]["ways"]}
+        chk.ok("SRAKA's engine fails: the direct reading, the reason kept for the review", sh[0][2].get("via") == "DXF"
+               and (not have_ezdxf or (w["sraka"]["ok"] is False and "empty" in w["sraka"]["error"])), sh[0][2])
+    finally:
+        imports.sraka_to_dxf = real_sraka
+        imports._CACHE.clear()
 
-real = os.environ.get("KOS_TEST_REAL_SRAKA")
-if real and os.environ.get("KOS_TEST_DWG"):
-    chk.head("the real SRAKA")
-    imports.SRAKA_PATH = real
-    sh = imports.read_sheets(Path(os.environ["KOS_TEST_DWG"]).name, Path(os.environ["KOS_TEST_DWG"]).read_bytes())
-    chk.ok("a real Inventor drawing: parts list through SRAKA", sh[0][2].get("via") == "SRAKA" and imports.detect_header(sh[0][1])[0] is not None,
-           (sh[0][2], sh[0][1][:3]))
+    chk.head("DWG")
+    old_oda, old_cc = imports.DWG_CONVERTER, imports.CADCRAFT_PATH
+    imports.DWG_CONVERTER, imports.CADCRAFT_PATH = "/ni/oda", "/ni/cadcraft"
+    try:
+        chk.ok("config.ini [dwg] cadcraft = a path that isn't there: not found (no guessing past the setting)", imports.find_cadcraft() == "", imports.find_cadcraft())
+        try:
+            imports.read_sheets("R-5.dwg", b"AC1032 not a real dwg")
+            chk.ok("no ODA and no CADCraft: a message naming both", False)
+        except ValueError as e:
+            chk.ok("no ODA and no CADCraft: a message naming both", "ODA" in str(e) and "CADCraft" in str(e), str(e))
+    finally:
+        imports.DWG_CONVERTER, imports.CADCRAFT_PATH = old_oda, old_cc
+    dwg = os.environ.get("KOS_TEST_DWG")
+    if dwg and imports.find_cadcraft() and have_ezdxf:
+        sh = imports.read_sheets(Path(dwg).name, Path(dwg).read_bytes())
+        w = {x["way"]: x for x in sh[0][2]["ways"]}
+        chk.ok("a real DWG through CADCraft + SRAKA's engine: a parts list", w.get("sraka", {}).get("list") is True, sh[0][2]["ways"])
 
-chk.summary()
+    chk.head("the review (API)")
+    a = srv.client("Admin")
+    code, p = upload(a, "R-6.dxf", TABLE, "artikel")
+    chk.ok("preview: title with via and both ways", code == 200 and p["title"].get("via") in ("SRAKA", "DXF")
+           and len(p["title"].get("ways", [])) == 2, (code, p.get("title") if isinstance(p, dict) else p))
+    code, r = a.post("/api/import/remap", {"token": p["token"], "purpose": "artikel", "way": "kos"})
+    chk.ok("remap way=kos: read directly, and the choice is kept (way in the answer)", code == 200 and r["title"].get("via") == "DXF"
+           and r.get("way") == "kos", (code, r.get("title"), r.get("way")))
+    chk.ok("…the lines come out the same", len(r.get("lines", [])) == 3, len(r.get("lines", [])))
+
+    if have_ezdxf:
+        chk.head("the review (screen)")
+        from playwright.sync_api import sync_playwright
+        f = Path(tempfile.mkdtemp(prefix="kos_srk_")) / "R-7.dxf"
+        f.write_bytes(TABLE)
+        errs = []
+        with sync_playwright() as pw:
+            br = pw.chromium.launch()
+            pg = br.new_page(viewport={"width": 1500, "height": 900})
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            pg.goto(srv.base + "/")
+            pg.wait_for_timeout(800)
+            pg.fill("#si_name", "Admin")
+            pg.click(".si-go")
+            pg.wait_for_timeout(1200)
+            pg.goto(srv.base + "/#/artikel/new")
+            pg.wait_for_timeout(1200)
+            pg.set_input_files("#a_imp [data-file]", str(f))
+            pg.wait_for_timeout(3000)
+            t = pg.text_content("body")
+            chk.ok("the review: 'na dva načina: SRAKA … · DXF …' and 'uporabi DXF'", "na dva načina" in t and pg.locator('[data-way="kos"]').count() == 1,
+                   t[t.find("R-7.dxf"):][:300])
+            pg.click('[data-way="kos"]')
+            pg.wait_for_timeout(2000)
+            chk.ok("…clicked: read directly, and the link now offers SRAKA", pg.locator('[data-way="sraka"]').count() == 1,
+                   pg.text_content("body")[:0])
+            pg.locator('[data-map]').first.select_option(index=0) if pg.locator('[data-map]').count() else None
+            pg.wait_for_timeout(1500)
+            chk.ok("…a column changed: still read directly", pg.locator('[data-way="sraka"]').count() == 1)
+            br.close()
+        chk.ok("no script errors", not errs, errs)
