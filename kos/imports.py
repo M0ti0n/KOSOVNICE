@@ -13,6 +13,7 @@ import os
 import re
 import zipfile
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -153,9 +154,19 @@ def _read_sheets(filename, data):
         return [("pdf", rows, info)]
     if ext == ".dxf":
         rows, title = read_dxf(data)
+        if detect_header(rows)[0] is None and find_sraka():
+            # no parts list found (e.g. an Inventor DXF full of its own objects): once more, flattened by SRAKA
+            try:
+                r2, t2 = read_dxf(sraka_to_dxf(data, ".dxf"))
+                if detect_header(r2)[0] is not None:
+                    return [("dxf", r2, dict(t2, via="SRAKA"))]
+            except ValueError:
+                pass
         return [("dxf", rows, title)]
     if ext == ".dwg":
-        return read_sheets(Path(filename).stem + ".dxf", dwg_to_dxf(data))
+        dxf, via = dwg_for_import(data)
+        sheets = read_sheets(Path(filename).stem + ".dxf", dxf)
+        return [s[:2] + (dict(s[2] if len(s) > 2 and s[2] else {}, via=via),) + tuple(s[3:]) for s in sheets]
     raise ValueError("Podprte datoteke: DWG, DXF, PDF, XLSX, XLS, CSV.")
 
 
@@ -207,6 +218,109 @@ def _headless_env():
     if os.name != "nt" and not env.get("DISPLAY") and not shutil.which("xvfb-run"):
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
     return env
+
+
+# ---------------------------------------------------------------- SRAKA (DWG, also Inventor's -> plain DXF)
+# SRAKA (github.com/M0ti0n/SRAKA) opens a DWG with CADCraft and writes the sheet as plain lines and texts: Inventor's
+# own objects, blocks and views are flattened, so the parts list and the title block read better than from ODA's DXF.
+# KOS uses it for a drawing's BOM when it is installed (Linux: the .deb, /usr/bin/sraka; Windows: the unpacked
+# SRAKA folder, config.ini [dwg] sraka = C:\SRAKA); otherwise ODA File Converter as before.
+SRAKA_PATH = os.environ.get("KOS_SRAKA", "")
+
+
+def find_sraka():
+    """-> the command that starts SRAKA's converter without a window, or [] when it is not there."""
+    import shutil
+    places = [SRAKA_PATH] if SRAKA_PATH else []
+    if os.name == "nt":
+        places += [str(Path(os.environ[v], *q)) for v, q in (("ProgramFiles", ("SRAKA",)), ("LOCALAPPDATA", ("Programs", "SRAKA")),
+                                                             ("LOCALAPPDATA", ("SRAKA",))) if os.environ.get(v)]
+    else:
+        places += ["/usr/bin/sraka", "/opt/sraka"]
+    for p in places:
+        p = Path(p)
+        conv = p / "convert.py" if p.is_dir() else p if p.name == "convert.py" else None
+        if conv is not None:
+            if not conv.is_file():
+                continue
+            py = next((x for x in (conv.parent / "python" / "bin" / "python3.13", conv.parent / "python" / "python.exe") if x.is_file()), None)
+            if py is None:
+                try:
+                    import ezdxf  # noqa: F401 – SRAKA's converter runs on our Python then
+                except ImportError:
+                    continue
+                py = Path(sys.executable)
+            return [str(py), "-I", "-B", "-X", "utf8", str(conv)]
+        if p.is_file() and os.access(p, os.X_OK):     # the starter of the Linux package
+            return [str(p)]
+    w = shutil.which("sraka")
+    return [w] if w and not SRAKA_PATH else []
+
+
+def sraka_version():
+    """The SRAKA that would be used, for Nastavitve → Sistem ('' when there is none)."""
+    cmd = find_sraka()
+    if not cmd:
+        return ""
+    conv = Path(cmd[-1])
+    if os.name != "nt":
+        try:   # the Linux package knows its version
+            v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "sraka"], capture_output=True, text=True, timeout=5).stdout.strip()
+            if v:
+                return v
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for f in (conv.parent / "CHANGES.md", conv.parent.parent / "CHANGES.md", conv.parent / "README.txt"):
+        try:
+            m = re.search(r"\b(\d+\.\d+(?:\.\d+)?)\b", f.read_text(encoding="utf-8", errors="replace")[:400])
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    return "?"
+
+
+def sraka_to_dxf(data, ext=".dwg"):
+    """A drawing (DWG or DXF) -> SRAKA's plain DXF of its sheet (no 1:1 views). ValueError with SRAKA's reason."""
+    cmd = find_sraka()
+    if not cmd:
+        raise ValueError("SRAKA ni nameščena.")
+    with tempfile.TemporaryDirectory(prefix="kos-sraka-") as t:
+        src, out = Path(t, "risba" + ext), Path(t, "out")
+        src.write_bytes(data)
+        try:
+            r = subprocess.run(cmd + ["--to", str(out), "--real-size", "none", "--json", str(src)], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=300)
+        except subprocess.TimeoutExpired:
+            raise ValueError("SRAKA ni končala v 5 minutah.") from None
+        except OSError as e:
+            raise ValueError(f"SRAKA se ni zagnala: {e}") from None
+        res = None
+        for ln in reversed(r.stdout.splitlines()):
+            try:
+                res = json.loads(ln)
+                break
+            except ValueError:
+                continue
+        if not res or not res.get("ok"):
+            raise ValueError("SRAKA: " + ((res or {}).get("text") or (r.stderr.strip().splitlines() or ["ni odgovora"])[-1]))
+        f = out / (res.get("files") or ["risba.dxf"])[0]
+        if not f.is_file():
+            raise ValueError("SRAKA ni naredila DXF.")
+        return f.read_bytes()
+
+
+def dwg_for_import(data):
+    """A DWG for reading its parts list -> (DXF bytes, 'SRAKA' | 'ODA'): SRAKA first when installed, else ODA."""
+    why = ""
+    if find_sraka():
+        try:
+            return sraka_to_dxf(data, ".dwg"), "SRAKA"
+        except ValueError as e:
+            why = str(e)
+    if not find_converter() and why:
+        raise ValueError(f"{why} ODA File Converter tudi ni nameščen – risbo shrani kot DXF.")
+    return dwg_to_dxf(data), "ODA"
 
 
 def dwg_to_dxf(data):

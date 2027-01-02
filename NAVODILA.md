@@ -99,6 +99,7 @@ V bazo SAOP aplikacija **ne piše**. Ima svojo bazo.
 | SQL Server (priporočeno) | Obstoječi strežnik je v redu. IT ustvari **prazno bazo** (npr. `Kosovnice`) in prijavo z db_owner samo na tej bazi. |
 | ODBC Driver 18 for SQL Server | Microsoftov gonilnik. Na strežniku s SQL Serverjem je pogosto že nameščen. |
 | ODA File Converter (neobvezno) | Brezplačen. Potreben je samo za uvoz **DWG**. Namesti ga v privzeto mapo – aplikacija ga najde sama (po namestitvi jo ponovno zaženi). DXF, PDF in preglednice delujejo brez njega. |
+| SRAKA (priporočeno) | Naša pretvorba DWG → navaden DXF ([github.com/M0ti0n/SRAKA](https://github.com/M0ti0n/SRAKA)). Kosovnico z risbe DWG – posebej Inventorjeve – prebere bolje kot ODA, zato jo KOS za uvoz kosovnice uporabi, če je nameščena (Linux: `sudo bash deploy/ubuntu/sraka.sh`; Windows: config.ini `[dwg] sraka = mapa SRAKA`). Tudi DXF, v katerem KOS ne najde kosovnice, poskusi še enkrat skozi SRAKA. V pregledu uvoza je oznaka **SRAKA** ali **ODA**. Tiskanje risb in DXF za laser iz DWG ostaneta na ODA. |
 
 Brez SQL Serverja aplikacija uporablja datoteko SQLite v mapi `data`. To zadošča za preizkus in za
 manjšo ekipo.

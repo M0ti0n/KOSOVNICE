@@ -207,6 +207,10 @@ py tools/test/mcp_agent_test.py
   over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
   the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
   learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
+* `sraka_test.py` – SRAKA for a drawing's parts list (with a stand-in of its command line): found by the setting,
+  a DWG read through it (sheet only), its reason when it fails and there is no ODA, a DXF with a list read as it
+  is, a DXF without one tried once more through SRAKA, nothing changes without SRAKA. With KOS_TEST_REAL_SRAKA
+  (+ CADCRAFT_CLI) and KOS_TEST_DWG: the real SRAKA on a real Inventor drawing.
 * `imp_cols_test.py` – choosing the columns of an import: the drawing's BOM without sizes, then laser DXF with only
   sizes (pieces and materials stay, a different count in a file name marked, a position not in the list not added,
   choices remembered), and the other way (DXF first, then the drawing's material and pieces; DXF sizes stay, a replaced

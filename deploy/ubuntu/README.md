@@ -175,6 +175,21 @@ sudo systemctl restart kosovnice
 
 Check: logo menu → O programu → DWG import is available.
 
+## 5a. Recommended: SRAKA for the parts list of DWG drawings
+
+[SRAKA](https://github.com/M0ti0n/SRAKA) turns a DWG – Inventor's too – into a plain DXF (Inventor's own objects and
+blocks flattened), from which the parts list and the title block read better than from ODA's DXF. Kosovnice uses it
+for a drawing's BOM when it is installed (`/usr/bin/sraka`, found by itself, no restart needed) and ODA for the rest
+(printing drawings, laser parts from DWG); without SRAKA it falls back to ODA. This downloads the newest release
+from GitHub and installs it:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/sraka.sh
+```
+
+Check: logo menu → O programu → "Uvoz DWG: da – kosovnica z risbe s SRAKA …". The import review shows a small
+SRAKA badge next to the file name.
+
 ## 5a. Optional: printers (drawings straight to the printer)
 
 An order's drawings can go from the server straight to the printer of their format – for example A4 and A3 to

@@ -77,6 +77,9 @@ class App:
         conv = cfg.get("dwg", "converter", fallback="").strip()
         if conv:
             imports.DWG_CONVERTER = conv
+        srk = cfg.get("dwg", "sraka", fallback="").strip()      # SRAKA for the parts list of a DWG (found by itself on Linux)
+        if srk:
+            imports.SRAKA_PATH = srk
         self._matcher = None
         self._matcher_key = None
         self.diag.write("start", f"Kosovnice {kos.VERSION} zagnane ({'PostgreSQL' if pg else 'SQL Server' if mssql else 'SQLite'}"
@@ -392,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
                  "schema": self.app.db.schema_version, "schema_note": self.app.db.schema_note, "python": sys.version.split()[0],
                  "artikli": self.app.db.one("SELECT COUNT(*) AS n FROM artikli")["n"],
                  "narocila": self.app.db.one("SELECT COUNT(*) AS n FROM narocila")["n"],
-                 "dwg": bool(imports.find_converter())})
+                 "dwg": bool(imports.find_converter()), "sraka": imports.sraka_version()})
 
     def groups_get(self, qs):
         self.ok(self.repo.groups_public())

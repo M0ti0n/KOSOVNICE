@@ -1348,6 +1348,7 @@ function renderArtImport(box) {
       <span class="mono" style="font-weight:600">${esc(p.filename)}</span>
       <span class="small muted">${p.kind === "legacy" ? "stara KOSOVNICA" : "tabela"} · ${nn(lines.length, "vrstic")}</span>
       ${p.title && p.title.drawing_no ? `<span class="badge navy">glava: ${esc(p.title.drawing_no)} ${esc(p.title.drawing_name || "")}</span>` : ""}
+      ${p.title && p.title.via ? `<span class="badge" title="${p.title.via === "SRAKA" ? "risba prebrana s SRAKA (Inventorjevi objekti razstavljeni)" : "risba pretvorjena z ODA File Converter"}">${esc(p.title.via)}</span>` : ""}
     </div>
     ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
     ${hasRows ? `<div class="seg" style="margin-bottom:8px" role="radiogroup" aria-label="Kako uvozim">

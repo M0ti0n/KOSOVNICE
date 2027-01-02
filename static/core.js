@@ -1095,7 +1095,7 @@ const MainMenu = {
         <dt>Podjetje</dt><dd>${esc(p.company || "—")}</dd>
         <dt>Baza</dt><dd>${dbName(mt.dialect)}${mt.schema ? ` · različica ${mt.schema}` : ""} · ${nn(mt.artikli || 0, "artiklov", fmt(mt.artikli || 0, 0))} · ${nn(mt.narocila || 0, "naročil", fmt(mt.narocila || 0, 0))} · ${nn(mt.materials || 0, "materialov", fmt(mt.materials || 0, 0))}</dd>
         <dt>Strežnik</dt><dd>${esc(location.host)} · Python ${esc(mt.python || "—")}</dd>
-        <dt>Uvoz DWG</dt><dd>${mt.dwg ? "da (ODA File Converter)" : "ne – risbe shrani kot DXF"}</dd>
+        <dt>Uvoz DWG</dt><dd>${mt.sraka ? `da – kosovnica z risbe s SRAKA ${mt.sraka !== "?" ? esc(mt.sraka) : ""}${mt.dwg ? ", drugo z ODA File Converter" : ""}` : mt.dwg ? "da (ODA File Converter) · za Inventorjeve risbe namesti SRAKA" : "ne – risbe shrani kot DXF ali namesti SRAKA"}</dd>
         <dt>Izvoz .xls / .ods</dt><dd>${mt.ods ? "da (LibreOffice)" : "ne – LibreOffice ni nameščen"}</dd>
         <dt>Uporabnik</dt><dd>${esc(App.user() || "—")}</dd>
       </dl>
