@@ -207,6 +207,9 @@ py tools/test/mcp_agent_test.py
   over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
   the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
   learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
+* `cadcraft_test.py` – updating CADCraft from Nastavitve → Sistem against a stand-in GitHub: status, the newest
+  release, a wrong checksum changes nothing, the update (data folder, used), nothing newer after it, going back to
+  the earlier one, a version not installed, only an admin, the screen.
 * `sraka_test.py` – a drawing's parts list read two ways (directly / ODA, and SRAKA's engine): both ways on a made-up
   DXF, the same result → SRAKA's, the better one wins either way, the engine failing (reason kept), a way chosen in the
   review (kept when a column changes, the other still shown), a DWG with neither ODA nor CADCraft, the config path,

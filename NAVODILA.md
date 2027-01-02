@@ -436,6 +436,13 @@ oznaka **SRAKA**, **ODA** ali **DXF** in kaj je dal drugi način (npr. »na dva 
 s klikom **uporabi …** preklopiš na drugega – izbira ostane, tudi ko spremeniš stolpce. Tiskanje risb in DXF za
 laser iz DWG ostaneta na ODA.
 
+**Posodobitev CADCrafta (Nastavitve → Sistem, samo skrbnik):** vrstica CADCraft pove, katera različica se uporablja.
+**Preveri novo različico** pogleda najnovejšo izdajo na GitHubu; **Posodobi na …** jo prenese (~100 MB), preveri s
+kontrolno vsoto iz izdaje (SHA256SUMS.txt) in preizkusi, šele nato jo začne uporabljati. Prejšnje različice ostanejo
+(zadnje tri): če po posodobitvi risbe DWG berejo slabše, klikni **uporabi** ob prejšnji. Če je CADCraft določen v
+config.ini (`[dwg] cadcraft`), se posodablja tam. Vrstica **ODA File Converter** pokaže nameščeno različico in povezavo
+na opendesign.com – ODA posodobi IT ročno (paket zahteva sprejem licence).
+
 **Izbira stolpcev pri uvozu (»Vzemi iz uvoza«):** v pregledu uvoza s kljukicami izbereš, katere stolpce vzameš:
 Naziv in material, Kos, Mere, Korekcija, Opomba. Izbira se zapomni na tem računalniku.
 * **Dodaj / Zamenjaj** (nova kosovnica): neizbrani stolpci ostanejo prazni (kos = 1); naziv ali material je vedno zraven.

@@ -655,9 +655,62 @@ function nsSistem() {
         ${App.company.has_password ? '<button class="btn sm" id="s_pw_rm">Odstrani geslo</button>' : ""}`,
       "neobvezno – ščiti skupne nastavitve in Prepoznavanje (oblike, pripone). Pozabljeno geslo: na strežniku v mapi aplikacije zaženi ponastavi_geslo.bat (podatki ostanejo)")}
     ${row("Baza", `${dbName(App.meta.dialect)} · ${App.meta.materials} materialov
-        ${(App.meta.dialect || "sqlite") === "sqlite" && Auth.isAdmin() ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}`;
+        ${(App.meta.dialect || "sqlite") === "sqlite" && Auth.isAdmin() ? ' · <a href="/api/backup">prenesi varnostno kopijo</a>' : ""}`)}
+    ${!Auth.required || Auth.isAdmin() ? row("ODA File Converter", '<div id="oda_box" class="small muted">…</div>',
+      "pretvori DWG za prvi način branja kosovnice, za tiskanje risb in DXF za laser. Posodobi ga IT: nov paket z opendesign.com namesti na strežnik (zahteva sprejem licence, zato tu ni gumba).") : ""}
+    ${!Auth.required || Auth.isAdmin() ? row("CADCraft", '<div id="cc_box" class="small muted">…</div>',
+      "odpre DWG za pogon SRAKA – drugi način branja kosovnice z risbe. Nova različica se preveri s kontrolno vsoto in preizkusi; prejšnje ostanejo, da se lahko vrneš.") : ""}`;
 }
+
+// ---- CADCraft: installed, the newest on GitHub, update, go back
+async function ccDraw(rel) {
+  const box = $("#cc_box");
+  if (!box) return;
+  let st;
+  try { st = await App.api("GET", "/api/cadcraft", undefined, { quiet: true }); } catch (e) { box.textContent = e.message; return; }
+  const a = st.active, j = st.job || {};
+  if ($("#oda_box")) {
+    $("#oda_box").className = "";
+    $("#oda_box").innerHTML = `${st.oda ? `Nameščen${st.oda !== "?" ? `: <b class="mono">${esc(st.oda)}</b>` : ""}` : '<span style="color:var(--bad)">ni nameščen</span>'}
+      · <a href="https://www.opendesign.com/guestfiles/oda_file_converter" target="_blank" rel="noopener">najnovejša različica na opendesign.com</a>`;
+  }
+  const others = (st.versions || []).filter((v) => !a || v.version !== a.version);
+  box.className = "";
+  box.innerHTML = `
+    <div>${a ? `Uporabljen: <b class="mono">${esc(a.version)}</b> <span class="small muted">(${a.where === "sistem" ? "nameščen na strežniku" : "posodobljen iz nastavitev"})</span>`
+      : '<span style="color:var(--bad)">ni nameščen</span> – DWG se bere samo z ODA'}
+      ${st.fixed ? `<div class="small muted">Določen v config.ini: <span class="mono">${esc(st.fixed_path)}</span> – posodobiš ga tam.</div>` : ""}</div>
+    ${others.length ? `<div class="small" style="margin-top:4px">Tudi nameščeno: ${others.map((v) => `<span class="mono">${esc(v.version)}</span> <a href="#" data-ccuse="${esc(v.version)}">uporabi</a>`).join(" · ")}</div>` : ""}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+      ${j.running ? `<span class="small">Posodabljam: ${esc(j.step || "…")}</span>`
+        : st.fixed ? "" : `<button class="btn sm" id="cc_check">Preveri novo različico</button>`}
+      ${rel && !j.running ? rel.newer ? `<span class="small">Na voljo: <b class="mono">${esc(rel.version)}</b> (${esc(rel.date)})</span>
+          ${rel.url ? `<button class="btn sm primary" id="cc_update">Posodobi na ${esc(rel.version)}</button>` : '<span class="small" style="color:var(--bad)">brez paketa za ta sistem</span>'}`
+        : `<span class="small muted">Najnovejša je ${esc(rel.version)} – ${rel.installed ? "že nameščena" : "nič novega"}.</span>` : ""}
+    </div>
+    ${j.error ? `<div class="small" style="color:var(--bad);margin-top:4px">Posodobitev ni uspela: ${esc(j.error)} Ostaja prejšnja različica.</div>` : ""}
+    ${j.done && !j.running ? `<div class="small" style="color:var(--ok);margin-top:4px">Posodobljeno na ${esc(j.done)}. Če risbe DWG berejo slabše, se vrni na prejšnjo (»uporabi«).</div>` : ""}`;
+  if ($("#cc_check")) $("#cc_check").onclick = async () => {
+    $("#cc_check").disabled = true;
+    try { ccDraw(await App.api("POST", "/api/cadcraft/check", {})); } catch { $("#cc_check").disabled = false; }
+  };
+  if ($("#cc_update")) $("#cc_update").onclick = async () => {
+    if (!(await ask(`CADCraft ${rel.version} se prenese z GitHuba (~100 MB), preveri s kontrolno vsoto in preizkusi. Prejšnja različica ostane – nanjo se lahko vrneš.`,
+      { title: `Posodobim CADCraft na ${rel.version}?`, ok: "Posodobi" }))) return;
+    try { await App.api("POST", "/api/cadcraft/update", {}); } catch { return; }
+    ccPoll();
+  };
+  $$("[data-ccuse]", box).forEach((x) => (x.onclick = async (e) => {
+    e.preventDefault();
+    await App.api("POST", "/api/cadcraft/use", { version: x.dataset.ccuse });
+    toast(`CADCraft ${x.dataset.ccuse} je v uporabi.`);
+    ccDraw();
+  }));
+  if (j.running) setTimeout(ccPoll, 1500);
+}
+function ccPoll() { if ($("#cc_box")) ccDraw(); }
 async function bindSistem() {
+  ccDraw();
   $("#s_floor_ok").onclick = async () => { await App.api("PUT", "/api/settings", { ident_floor: $("#s_floor").value }); await App.refreshMeta(); toast("Shranjeno."); };
   if ($("#s_pw_ok")) $("#s_pw_ok").onclick = async () => {
     const pw = $("#s_pw").value;

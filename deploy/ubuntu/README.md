@@ -218,6 +218,11 @@ themselves (once, ~95 MB download, checked against its checksum). By hand:
 sudo bash /opt/kosovnice/deploy/ubuntu/cadcraft.sh
 ```
 
+A newer CADCraft can be installed later from the app itself: Nastavitve → Sistem → CADCraft → "Preveri novo
+različico" / "Posodobi na …" (admin only). It goes into the data folder (`data/tools/cadcraft/<version>`, the
+service can write there), is checked against the release's SHA256SUMS.txt and tried before it is used; the
+earlier versions stay, one click goes back. The one in `/opt/cadcraft` is never changed.
+
 Check: logo menu → O programu → "Uvoz DWG: ODA File Converter + pogon SRAKA (CADCraft)". The import review shows
 SRAKA / ODA / DXF next to the file name and what the other way gave, with a link to switch.
 

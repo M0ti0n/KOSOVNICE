@@ -225,6 +225,10 @@ def find_cadcraft():
     import shutil
     if CADCRAFT_PATH:                      # config.ini [dwg] cadcraft: that one, or none
         return CADCRAFT_PATH if Path(CADCRAFT_PATH).is_file() else ""
+    from . import cadcraft                 # the one chosen in Nastavitve → Sistem (updated there), else the newest installed
+    a = cadcraft.active()
+    if a:
+        return a["path"]
     places = [os.environ.get("CADCRAFT_CLI", "")]
     if os.name == "nt":
         places += [str(Path(os.environ[v], *q, "cadcraft-cli.exe")) for v, q in (("ProgramFiles", ("ArtCraft", "CADCraft")), ("LOCALAPPDATA", ("Programs", "CADCraft")),
@@ -244,6 +248,22 @@ def sraka_ready(ext=".dwg"):
     except ImportError:
         return False
     return ext == ".dxf" or bool(find_cadcraft())
+
+
+def oda_version():
+    """The ODA File Converter that would be used -> '25.12', '?' (found, version unknown) or '' (not installed)."""
+    exe = find_converter()
+    if not exe:
+        return ""
+    if os.name != "nt":
+        try:
+            v = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "odafileconverter"], capture_output=True, text=True, timeout=5).stdout.strip()
+            if v:
+                return v
+        except (OSError, subprocess.SubprocessError):
+            pass
+    m = re.findall(r"(\d{2}\.\d{1,2}(?:\.\d+)?)", str(Path(exe).resolve()))
+    return m[-1] if m else "?"
 
 
 def engine_info():

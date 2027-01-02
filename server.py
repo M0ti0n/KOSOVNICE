@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from kos import dxfgeom, imports, mapa, mcp as _mcp_mod, orderdrw, printing, risbe, xlsx  # noqa: F401  (kos.mcp)
+from kos import cadcraft as _cadcraft_mod, dxfgeom, imports, mapa, mcp as _mcp_mod, orderdrw, printing, risbe, xlsx  # noqa: F401  (kos.mcp)
 from kos.stock import Stock, clean_settings as stock_clean
 from kos.db import Database, now
 from kos.diaglog import DiagLog, cut
@@ -77,6 +77,7 @@ class App:
         conv = cfg.get("dwg", "converter", fallback="").strip()
         if conv:
             imports.DWG_CONVERTER = conv
+        kos.cadcraft.set_data_dir(self.data_dir)     # a CADCraft updated from Nastavitve → Sistem lives in data/tools
         cc = cfg.get("dwg", "cadcraft", fallback="").strip()    # CADCraft: opens a DWG for SRAKA's engine (found by itself in /opt/cadcraft)
         if cc:
             imports.CADCRAFT_PATH = cc
@@ -1256,6 +1257,45 @@ class Handler(BaseHTTPRequestHandler):
         self.ok({"id": nid, "created": created, "filled": filled, "linked": linked, "notes": notes})
 
     # ------------------------------------------------------------ naročila
+    # ---- CADCraft (opens DWG for SRAKA's engine): Nastavitve → Sistem
+    def cadcraft_status(self, qs):
+        self.require_admin()
+        self.ok(kos.cadcraft.status())
+
+    def cadcraft_check(self, qs):
+        self.require_admin()
+        try:
+            rel = kos.cadcraft.latest()
+        except ValueError as e:
+            raise AppError(str(e))
+        a = kos.cadcraft.active()
+        rel["newer"] = bool(rel["version"]) and (not a or kos.cadcraft._vkey(rel["version"]) > kos.cadcraft._vkey(a["version"]))
+        rel["installed"] = any(v["version"] == rel["version"] for v in kos.cadcraft.versions())
+        self.ok(rel)
+
+    def cadcraft_update(self, qs):
+        self.require_admin()
+        from kos import imports
+        if imports.CADCRAFT_PATH:
+            raise AppError("CADCraft je določen v config.ini ([dwg] cadcraft) – posodobi ga tam.")
+        try:
+            rel = kos.cadcraft.latest()
+        except ValueError as e:
+            raise AppError(str(e))
+        if not kos.cadcraft.start_update(rel, log=lambda m: self.app.diag.write("sistem", m, user=self.user)):
+            raise Conflict("Posodobitev že teče.")
+        self.ok(kos.cadcraft.status())
+
+    def cadcraft_use(self, qs):
+        self.require_admin()
+        v = str(self.js().get("version") or "")
+        try:
+            kos.cadcraft.use(v)
+        except ValueError as e:
+            raise AppError(str(e))
+        self.app.diag.write("sistem", f"CADCraft: uporabljen {v}", user=self.user)
+        self.ok(kos.cadcraft.status())
+
     def narocila_list(self, qs):
         self.ok(self.repo.search_narocila(qs.get("q", ""), qs.get("status", ""), qs.get("kind", "")))
 
@@ -1486,6 +1526,10 @@ ROUTES = [
     (r"/api/import/profile", "POST", H.import_profile),
     (r"/api/import/attach", "POST", H.import_attach),
     (r"/api/import/legacy-order", "POST", H.import_legacy_order),
+    (r"/api/cadcraft", "GET", H.cadcraft_status),
+    (r"/api/cadcraft/check", "POST", H.cadcraft_check),
+    (r"/api/cadcraft/update", "POST", H.cadcraft_update),
+    (r"/api/cadcraft/use", "POST", H.cadcraft_use),
     (r"/api/narocila", "GET", H.narocila_list),
     (r"/api/narocila/ponudba", "GET", H.narocila_next_offer),
     (r"/api/narocila", "POST", H.narocilo_save),

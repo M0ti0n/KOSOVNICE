@@ -10,3 +10,4 @@ test_screens/
 venv/
 .cache/
 data/logs/
+data/tools/
