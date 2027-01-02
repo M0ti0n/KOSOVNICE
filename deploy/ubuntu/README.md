@@ -175,7 +175,38 @@ sudo systemctl restart kosovnice
 
 Check: logo menu → O programu → DWG import is available.
 
-## 5a. CADCraft: the second way of reading a drawing (SRAKA's engine)
+## 5a. Optional: printers (drawings straight to the printer)
+
+An order's drawings can go from the server straight to the printer of their format – for example A4 and A3 to
+the copier, A2 and A1 to the plotter – without the browser's print window. The printers are added on the server
+without a driver (IPP Everywhere / AirPrint); on the printer IPP (AirPrint) must be switched on.
+
+Install the printing system and see what is there:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh
+```
+
+Add each printer with a short name and its IP address (examples – use your addresses):
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh KONICA 192.168.1.50
+```
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh PLOTTER 192.168.1.51
+```
+
+One A4 test page:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/printers.sh --test KONICA
+```
+
+Then in Kosovnice: Nastavitve → Tiskanje → Tiskalniki – choose the printer for each format. A format left on
+»v brskalniku« prints as before, from the browser's print window (that button stays on the drawings page too).
+
+## 5b. CADCraft: the second way of reading a drawing (SRAKA's engine)
 
 Kosovnice reads a drawing's parts list two ways and uses the better one: as before (a DWG converted by ODA, a DXF
 directly) and through SRAKA's engine (built in, from [SRAKA](https://github.com/M0ti0n/SRAKA)), which flattens
@@ -189,3 +220,136 @@ sudo bash /opt/kosovnice/deploy/ubuntu/cadcraft.sh
 
 Check: logo menu → O programu → "Uvoz DWG: ODA File Converter + pogon SRAKA (CADCraft)". The import review shows
 SRAKA / ODA / DXF next to the file name and what the other way gave, with a link to switch.
+
+## 6. Optional: order folders on the Windows server
+
+Printing an order's drawings, laser folders and the SAOP stock file read Windows shares. Mount the share on the
+Ubuntu server (read-only is enough) and enter the Linux path (e.g. `/mnt/narocila`) in Nastavitve.
+
+```
+sudo apt install -y cifs-utils
+```
+
+```
+sudo mkdir -p /mnt/narocila
+```
+
+Put the Windows account into a file only root can read:
+
+```
+sudo nano /etc/kosovnice-smb
+```
+
+```
+username=WINDOWS_USER
+password=WINDOWS_PASSWORD
+domain=WORKGROUP_OR_DOMAIN
+```
+
+```
+sudo chmod 600 /etc/kosovnice-smb
+```
+
+Add one line to `/etc/fstab` (`sudo nano /etc/fstab`), with the real server and share name:
+
+```
+//WINDOWS_SERVER/NAROCILA  /mnt/narocila  cifs  credentials=/etc/kosovnice-smb,ro,iocharset=utf8,uid=kosovnice,gid=kosovnice,nofail,_netdev  0  0
+```
+
+```
+sudo mount -a && ls /mnt/narocila | head
+```
+
+Then in Kosovnice: Nastavitve → Tiskanje → Risbe naročila → Mapa z naročili = `/mnt/narocila`.
+
+## 7. Backups
+
+Night copies are in `/var/backups/kosovnice`. A copy by hand:
+
+```
+sudo systemctl start kosovnice-backup
+```
+
+Restore a copy (stops Kosovnice, replaces the whole database):
+
+```
+sudo systemctl stop kosovnice
+```
+
+```
+sudo -u kosovnice pg_restore --clean --if-exists --dbname="dbname=kosovnice" /var/backups/kosovnice/kosovnice_YYYYMMDD_HHMM.dump
+```
+
+```
+sudo systemctl start kosovnice
+```
+
+Keep copies on another machine too (the server has one disk): mount a share of another server as in step 6
+(read-write, without `ro`) and add its folder to the copy, or copy `/var/backups/kosovnice` there regularly.
+
+## 8. Updates (from the repository)
+
+Is a newer version out?
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh --check
+```
+
+Update to the newest version:
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh
+```
+
+A given version (also to go back to an older one; 2.13.2 or newer):
+
+```
+sudo bash /opt/kosovnice/deploy/ubuntu/update.sh 2.13.2
+```
+
+Each update makes a database copy first (`/var/backups/kosovnice/kosovnice_pred_posodobitvijo_…dump`), keeps
+`config.ini`, the data and the database, installs new libraries if the version needs them, restarts the service
+and checks that it answers. When the new version changes the database structure, the program upgrades it itself
+on start (with one more copy in `/var/lib/kosovnice/backup`). Going back to an older version after such an
+upgrade needs the database copy restored as well (see Backups) – the update says so if it happens. Afterwards
+reload Kosovnice in the browsers (**Ctrl+F5**).
+
+An installation made earlier from the zip becomes a repository clone by running the new `install.sh` once (as
+in steps 1–2); `config.ini`, the data and the database stay.
+
+## Everyday commands
+
+```
+systemctl status kosovnice
+```
+
+```
+journalctl -u kosovnice -f
+```
+
+```
+sudo systemctl restart kosovnice
+```
+
+Forgotten admin password (removes the passwords of all admins; data stays):
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/python /opt/kosovnice/server.py --config /opt/kosovnice/config.ini --reset-password
+```
+
+## Tests on the server (optional)
+
+The whole test suite can run against a throw-away database on this PostgreSQL (it creates and drops its own
+`kos_test_…` databases, never touches `kosovnice`). Once, the library that builds test PDFs:
+
+```
+sudo -u kosovnice /opt/kosovnice/venv/bin/pip install -r /opt/kosovnice/requirements-test.txt
+```
+
+Then:
+
+```
+cd /tmp && sudo -u postgres env KOS_TEST_PG="dbname=postgres" /opt/kosovnice/venv/bin/python /opt/kosovnice/tools/test/run_all.py --quick --out /tmp/kosovnice-test
+```
+
+The report is then in `/tmp/kosovnice-test/RESULTS.md`.
