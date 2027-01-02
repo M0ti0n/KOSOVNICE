@@ -115,6 +115,64 @@ with suite("Kosovnice – ponudbe (offer → naročilo)", signin=True) as (chk, 
     chk.ok("now it can be frozen", code == 200, (code, e))
     a.post(f"/api/narocila/{O['id']}/unlock", {})
 
+    chk.head("offers as SOVA, DETEL and the AI agent see them")
+    _, P = a.post("/api/narocila", {"offer_no": "P-FIX_1", "name": "STROJ ZA TEST", "lines": [{"pos": "1", "name": "SKICA A", "qty": 2}]})
+    tdn = P["lines"][0]["drawing_no"]
+    err, L = call("list_orders", {"include_offers": True})
+    lo = [o for o in L["orders"] if o.get("offer_no") == "P-FIX_1"]
+    chk.ok("MCP: an offer has number \"\" (the key is there, not left out)", lo and "number" in lo[0] and lo[0]["number"] == "", lo)
+    err, G = call("get_order", {"number": "P-FIX_1"})
+    chk.ok("…get_order the same", not err and "number" in G and G["number"] == "", (err, str(G)[:200]))
+    err, A = call("get_artikel", {"drawing_no": tdn})
+    u = (A.get("used_in_orders") or [{}])[0] if not err else {}
+    chk.ok("get_artikel used_in_orders: the offer with offer_no, offer: true, name and pieces",
+           u.get("offer") is True and u.get("offer_no") == "P-FIX_1" and u.get("number") == "" and u.get("name") == "STROJ ZA TEST" and u.get("pieces") == 2, (err, A))
+    for tool in ("list_order_files", "get_order_drawings"):
+        err, r = call(tool, {"order": "P-FIX_1"})
+        chk.ok(f"{tool} for an offer: not refused for the missing order number (here: no folder set)", "ni nastavljena" in str(r) and "številk" not in str(r), (err, r))
+    err, W = call("list_warnings", {})
+    ino = [x["drawing_no"] for x in W.get("artikli_only_in_offers_without_bom", [])]
+    ord_ = [x["drawing_no"] for x in W.get("artikli_in_orders_without_bom", [])]
+    chk.ok("list_warnings: an artikel only in an offer is listed apart (not as order work)", tdn in ino and tdn not in ord_, (ino, ord_))
+    _, att = a.get("/api/artikli/attention")
+    chk.ok("Opozorila: the same split, with the offers / orders each one is in",
+           any(x["drawing_no"] == tdn and x.get("offers") == ["P-FIX_1"] for x in att.get("in_offers", []))
+           and all(x.get("orders") for x in att.get("empty", [])), att)
+    chk.ok("history: '1 postavka' (not '1 postavk')", any("1 postavka" in h.get("text", "") for h in P.get("history", [])), P.get("history"))
+
+    # renaming an offer: its temporary artikli follow; a new line doesn't get a number a renamed one takes
+    _, cur = a.get(f"/api/narocila/{P['id']}")
+    code, R = a.put(f"/api/narocila/{P['id']}", dict(cur, offer_no="P-FIX_2", lines=cur["lines"] + [{"pos": "2", "name": "SKICA B", "qty": 1}]))
+    dns = [l["drawing_no"] for l in R.get("lines", [])]
+    chk.ok("offer renamed P-FIX_1 → P-FIX_2: temp artikel renamed to P-FIX_2-01, the new line gets -02",
+           code == 200 and dns == ["P-FIX_2-01", "P-FIX_2-02"] and R["lines"][0]["artikel_id"] == P["lines"][0]["artikel_id"], (code, dns))
+    chk.ok("…history notes the new offer number", any("P-FIX_1 → P-FIX_2" in h.get("text", "") for h in R.get("history", [])), R.get("history"))
+    _, s1 = a.get("/api/search/all?q=P-FIX_2-01")
+    chk.ok("…search finds it by the new number", any(x.get("drawing_no") == "P-FIX_2-01" for x in s1.get("artikli", [])), s1.get("artikli"))
+    # a temp artikel also used in another order keeps its number
+    _, X = a.post("/api/narocila", {"number": "N26-0990", "lines": [{"pos": "1", "drawing_no": "P-FIX_2-02", "qty": 1}]})
+    _, cur = a.get(f"/api/narocila/{P['id']}")
+    code, R2 = a.put(f"/api/narocila/{P['id']}", dict(cur, offer_no="P-FIX_3"))
+    dns = [l["drawing_no"] for l in R2.get("lines", [])]
+    chk.ok("renamed again: the temp artikel used in order N26-0990 keeps its number, the other follows",
+           code == 200 and dns == ["P-FIX_3-01", "P-FIX_2-02"], (code, dns))
+
+    # get_order by short forms and by the whole GNEZDO project name
+    err, G = call("get_order", {"number": "N26-902"})
+    chk.ok("get_order('N26-902') finds N26-0902 (leading zeros)", not err and G.get("number") == "N26-0902", (err, str(G)[:150]))
+    err, G = call("get_order", {"number": f"P-{dpart}_1 ELEVATOR"})
+    chk.ok("get_order by the whole project name '<offer> ELEVATOR' finds the order", not err and G.get("number") == "N26-0902", (err, str(G)[:150]))
+
+    # deleting an offer: with temp=1 its temporary artikli go too, unless used elsewhere
+    code, _ = a.call("DELETE", f"/api/narocila/{P['id']}?temp=1")
+    _, s2 = a.get("/api/search/all?q=P-FIX")
+    left = sorted(x["drawing_no"] for x in s2.get("artikli", []) if x["drawing_no"].startswith("P-FIX"))
+    chk.ok("offer deleted with temp=1: its temp artikel gone, the one in N26-0990 stays", code == 200 and left == ["P-FIX_2-02"], (code, left))
+    _, D = a.post("/api/narocila", {"offer_no": "P-FIX_9", "lines": [{"pos": "1", "name": "OSTANE", "qty": 1}]})
+    code, _ = a.call("DELETE", f"/api/narocila/{D['id']}")
+    _, s3 = a.get("/api/search/all?q=P-FIX_9")
+    chk.ok("…without temp=1 the temp artikel stays (old behaviour, for other callers)", code == 200 and [x["drawing_no"] for x in s3.get("artikli", []) if x["drawing_no"].startswith("P-FIX_9")] == ["P-FIX_9-01"], s3.get("artikli"))
+
     chk.head("screen")
     from playwright.sync_api import sync_playwright
     errs = []
@@ -152,6 +210,33 @@ with suite("Kosovnice – ponudbe (offer → naročilo)", signin=True) as (chk, 
         chk.ok("»V naročilo«: the order number saved, the offer number stays, Potrdi naročilo appears",
                p.input_value("#n_num") == "N26-0903" and p.input_value("#n_offer") == f"P-{dpart}_2" and p.locator("#n_confirm").count() == 1,
                (p.input_value("#n_num"), p.input_value("#n_offer")))
+        # changing the offer number of an order breaks the GNEZDO link: asked first; Prekliči keeps it
+        p.fill("#n_offer", "P-DRUGA_1")
+        p.keyboard.press("Control+s")
+        p.wait_for_timeout(700)
+        t = p.text_content(".askbox") if p.locator(".askbox").count() else ""
+        chk.ok("order: changing the offer number asks first (GNEZDO link), naming both numbers",
+               "Spremenim številko ponudbe" in t and f"P-{dpart}_2" in t and "P-DRUGA_1" in t, t)
+        p.click(".askbox [data-no]")
+        p.wait_for_timeout(500)
+        _, cur = a.get(f"/api/narocila/{p.evaluate('Nar.n.id')}")
+        chk.ok("…Prekliči: nothing saved", cur.get("offer_no") == f"P-{dpart}_2", cur.get("offer_no"))
+        p.fill("#n_offer", f"P-{dpart}_2")
+        p.wait_for_timeout(200)
+        # deleting an offer: the dialog names its temporary artikli and deletes them with it
+        _, Dl = a.post("/api/narocila", {"offer_no": "P-DEL_1", "name": "BRIŠEM", "lines": [{"pos": "1", "name": "SKICA", "qty": 1}]})
+        p.goto(srv.base + f"/#/narocilo/{Dl['id']}")
+        p.wait_for_timeout(1500)
+        p.click("#n_del")
+        p.wait_for_timeout(500)
+        t = p.text_content(".askbox") if p.locator(".askbox").count() else ""
+        chk.ok("delete an offer: 'Izbrisana bo ponudba …, 1 postavka', names temp artikel P-DEL_1-01",
+               "Izbrisana bo ponudba P-DEL_1" in t and "1 postavka" in t and "P-DEL_1-01" in t and "z njo" in t, t)
+        p.click(".askbox [data-yes]")
+        p.wait_for_timeout(1200)
+        _, s4 = a.get("/api/search/all?q=P-DEL_1")
+        chk.ok("…deleted together with its temp artikel", not [x for x in s4.get("artikli", []) if x["drawing_no"].startswith("P-DEL_1")]
+               and a.get(f"/api/narocila/{Dl['id']}")[0] == 404, s4.get("artikli"))
         p.goto(srv.base + "/#/domov")
         p.wait_for_timeout(1200)
         p.click('[data-nkind="ponudbe"]')

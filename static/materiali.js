@@ -441,7 +441,13 @@ App.route(/^\/materiali\/opozorila$/, async () => {
   html += sec("art_flags", "Artikli s pozicijami za preveriti", "uvožene vrstice z negotovim ali neznanim materialom" + (att.flagged_total > flagged.length ? ` · prikazanih ${flagged.length} od ${att.flagged_total}` : ""), att.flagged_total,
     `<table class="t">${flagged.map((a) => `<tr class="click" onclick="location.hash='#/artikel/${a.id}'"><td class="mono"><b>${esc(a.drawing_no)}</b></td><td>${esc(a.drawing_name)}</td><td><span class="badge warn">${a.n_flags} preveri</span></td></tr>`).join("") || "<tr><td class='muted'>—</td></tr>"}</table>`);
   html += sec("art_empty", "Artikli brez kosovnice", "v naročilih, kosovnica še ni vnesena" + (att.empty_total > empty.length ? ` · prikazanih ${empty.length} od ${att.empty_total}` : ""), att.empty_total,
-    `<table class="t">${empty.map((a) => `<tr class="click" onclick="location.hash='#/artikel/${a.id}'"><td class="mono"><b>${esc(a.drawing_no)}</b></td><td>${esc(a.drawing_name)}</td><td class="small muted">${esc((a.created || "").slice(0, 10))}</td></tr>`).join("") || "<tr><td class='muted'>—</td></tr>"}</table>`);
+    `<table class="t">${empty.map((a) => `<tr class="click" onclick="location.hash='#/artikel/${a.id}'"><td class="mono"><b>${esc(a.drawing_no)}</b></td><td>${esc(a.drawing_name)}</td><td class="small muted mono">${esc((a.orders || []).slice(0, 3).join(", "))}</td><td class="small muted">${esc((a.created || "").slice(0, 10))}</td></tr>`).join("") || "<tr><td class='muted'>—</td></tr>"}</table>`);
+  // only in offers (not confirmed yet, many never won): apart and without the warning colour
+  const inOff = att.in_offers || [];
+  html += `<details class="opo" data-key="art_offers" ${open.has("art_offers") ? "open" : ""} style="background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:10px">
+    <summary style="padding:12px 16px;cursor:pointer;display:flex;gap:10px;align-items:center"><b>Artikli brez kosovnice v ponudbah</b><span class="badge">${att.in_offers_total || 0}</span>
+      <span class="small muted" style="flex:1">samo v ponudbah, ki še niso naročilo – ko ponudbo potrdiš, se prestavijo v seznam zgoraj; izgubljeno ponudbo izbriši</span></summary>
+    <div style="padding:0 16px 12px"><table class="t">${inOff.map((a) => `<tr class="click" onclick="location.hash='#/artikel/${a.id}'"><td class="mono"><b>${esc(a.drawing_no)}</b></td><td>${esc(a.drawing_name)}</td><td class="small muted mono">${esc((a.offers || []).slice(0, 3).join(", "))}</td><td class="small muted">${esc((a.created || "").slice(0, 10))}</td></tr>`).join("") || "<tr><td class='muted'>—</td></tr>"}</table></div></details>`;
   for (const [type, [title, help]] of Object.entries(OPO_TYPES)) {
     const list = by[type] || [];
     html += sec(type, title, help, list.length, `<table class="t">${list.map((p) => `<tr>

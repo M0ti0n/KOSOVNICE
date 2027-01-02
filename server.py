@@ -1322,7 +1322,8 @@ class Handler(BaseHTTPRequestHandler):
         self.ok(n)
 
     def narocilo_delete(self, qs, nid):
-        self.repo.delete_narocilo(nid, self.user)
+        # temp=1: an offer's temporary artikli (<offer>-01 …) that nothing else uses go with it
+        self.repo.delete_narocilo(nid, self.user, drop_temp=qs.get("temp") == "1")
         self.ok({"ok": True})
 
     def narocilo_confirm(self, qs, nid):

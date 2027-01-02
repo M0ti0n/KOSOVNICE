@@ -185,6 +185,18 @@ def clean_offer_format(v):
     return f
 
 
+def n_postavk(n):
+    """1 postavka, 2 postavki, 3 postavke, 5 postavk (101 postavka …)."""
+    k = n % 100
+    return f"{n} " + ("postavka" if k == 1 else "postavki" if k == 2 else "postavke" if k in (3, 4) else "postavk")
+
+
+def okey(v):
+    """An order or offer number as GNEZDO, SOVA and DETEL compare it: letters and numbers, leading zeros dropped
+    (N26-0879 = N26-879 = n26 879)."""
+    return "|".join(t.lstrip("0") or "0" if t.isdigit() else t for t in re.findall(r"[A-Z]+|\d+", str(v or "").upper()))
+
+
 def is_offer(n):
     """An offer: it has an offer number and no order number yet."""
     return bool((n.get("offer_no") or "").strip()) and not (n.get("number") or "").strip()
@@ -1048,10 +1060,27 @@ class Repo:
         flagged = self.db.q("""SELECT a.id, a.drawing_no, a.drawing_name, a.artikel_no, COUNT(*) AS n_flags
                                FROM art_lines l JOIN artikli a ON a.id = l.artikel_id WHERE l.flag<>''
                                GROUP BY a.id, a.drawing_no, a.drawing_name, a.artikel_no""")
-        empty = self.db.q("""SELECT DISTINCT a.id, a.drawing_no, a.drawing_name, a.artikel_no, a.created
-                             FROM nar_lines n JOIN artikli a ON a.id = n.artikel_id
-                             WHERE NOT EXISTS (SELECT 1 FROM art_lines l WHERE l.artikel_id = a.id)""")
-        return {"flagged": flagged[:limit], "flagged_total": len(flagged), "empty": empty[:limit], "empty_total": len(empty)}
+        rows = self.db.q("""SELECT a.id, a.drawing_no, a.drawing_name, a.artikel_no, a.created, o.number, o.offer_no
+                            FROM nar_lines n JOIN artikli a ON a.id = n.artikel_id JOIN narocila o ON o.id = n.narocilo_id
+                            WHERE NOT EXISTS (SELECT 1 FROM art_lines l WHERE l.artikel_id = a.id)""")
+        # an artikel in a real order is "brez kosovnice"; one only in offers (PONUDBE – maybe never won) is listed apart,
+        # with the offers it is in, so lost offers don't fill the warnings
+        by = {}
+        for r in rows:
+            a = by.setdefault(r["id"], {k: r[k] for k in ("id", "drawing_no", "drawing_name", "artikel_no", "created")} | {"orders": set(), "offers": set()})
+            if (r["number"] or "").strip():
+                a["orders"].add(r["number"])
+            elif (r["offer_no"] or "").strip():
+                a["offers"].add(r["offer_no"])
+        empty, in_offers = [], []
+        for a in by.values():
+            orders, offers = sorted(a.pop("orders")), sorted(a.pop("offers"))
+            if orders:
+                empty.append(dict(a, orders=orders))
+            else:
+                in_offers.append(dict(a, offers=offers))
+        return {"flagged": flagged[:limit], "flagged_total": len(flagged), "empty": empty[:limit], "empty_total": len(empty),
+                "in_offers": in_offers[:limit], "in_offers_total": len(in_offers)}
 
     def artikel_full(self, aid):
         a = self.artikel(aid)
@@ -1413,13 +1442,22 @@ class Repo:
         return n
 
     def narocilo_by_no(self, no):
-        """An order by its order number or its offer number (GNEZDO projects may be named after either)."""
-        k = nkey(no)
-        if not k:
+        """An order by its order number or its offer number (GNEZDO projects may be named after either). Also as GNEZDO
+        writes them: N26-879 for N26-0879 (leading zeros), and a whole project name ("P-2027-01-02_1 ELEVATOR": its first word)."""
+        words = str(no or "").split()
+        if not words or not nkey(no):
             return None
         rows = self.db.q("SELECT id, number, offer_no FROM narocila")
-        hit = next((r for r in rows if nkey(r["number"]) == k), None) or next((r for r in rows if nkey(r["offer_no"]) == k), None)
-        return self.narocilo(hit["id"]) if hit else None
+        for want in dict.fromkeys([str(no), words[0]]):       # as written, then the first word only
+            for key in (nkey, okey):
+                k = key(want)
+                if not k:
+                    continue
+                for fld in ("number", "offer_no"):
+                    hit = [r for r in rows if r[fld] and key(r[fld]) == k]
+                    if len(hit) == 1:                          # N26-1 that fits two orders is not guessed
+                        return self.narocilo(hit[0]["id"])
+        return None
 
     def next_offer_no(self, today=None):
         """The suggested number for a new offer, from the pattern in Nastavitve → Ponudbe."""
@@ -1619,7 +1657,31 @@ class Repo:
         sk_ids = {x["id"] for x in sklopi}
         if not isinstance(data.get("lines") or [], list) or not all(isinstance(l, dict) for l in data.get("lines") or []):
             raise AppError("Postavke naročila niso prave oblike.")
-        taken = set()
+        old_offer = ((prev or {}).get("offer_no") or "").strip()
+        if old_offer and offer_no and nkey(old_offer) != nkey(offer_no) and isinstance(data.get("lines"), list):
+            # the offer got another number: its temporary artikli (<offer>-01 …) follow, unless used somewhere else.
+            # Before new temporary numbers are given, so a new line can't get the number a renamed one takes.
+            pat = re.compile(re.escape(old_offer) + r"-(\d{2,3})$", re.I)
+            for ln in data["lines"]:
+                if not isinstance(ln, dict):
+                    continue
+                dn0 = clean_text(ln.get("drawing_no"), 120)
+                m = pat.match(dn0)
+                t = m and self.artikel_by_drawing(dn0)
+                if not t:
+                    continue
+                to = f"{offer_no}-{m.group(1)}"
+                others = self.db.q("SELECT DISTINCT narocilo_id FROM nar_lines WHERE artikel_id=? AND narocilo_id<>?", (t["id"], nid or 0))
+                parents = self.db.q("SELECT 1 FROM art_lines WHERE child_id=?", (t["id"],))
+                if others or parents or self.artikel_by_drawing(to):
+                    continue
+                with self.db.transaction():
+                    self.db.update("artikli", t["id"], {"drawing_no": to, "dkey": nkey(to), "updated": now(), "author": who})
+                    self.log("artikel", t["id"], who, f"začasna številka {dn0} → {to} (ponudba {old_offer} → {offer_no})")
+                self._aidx_put(t["id"], self.artikel(t["id"], with_lines=False))
+                ln["drawing_no"] = to
+        # drawing numbers already on the lines are not given again as a temporary number
+        taken = {nkey(clean_text(l.get("drawing_no"), 120)) for l in data.get("lines") or [] if isinstance(l, dict)} - {""}
         for ln in data.get("lines") or []:
             dn = clean_text(ln.get("drawing_no"), 120)
             an = re.sub(r"\D", "", str(ln.get("artikel_no") or ""))
@@ -1699,10 +1761,13 @@ class Repo:
             for i, ln in enumerate(lines):
                 ln.update(narocilo_id=nid, sort=i)
                 self.db.insert("nar_lines", ln)
-            self.log("narocilo", nid, who, f"shranjeno · {len(lines)} postavk"
+            self.log("narocilo", nid, who, f"shranjeno · {n_postavk(len(lines))}"
                      + (f" · novi artikli: {', '.join(created)}" if created else ""))
             if offer_no and number and not (prev or {}).get("number"):
                 self.log("narocilo", nid, who, f"ponudba {offer_no} potrjena → naročilo {number}")
+            if prev and nkey(prev.get("offer_no") or "") != nkey(offer_no):
+                self.log("narocilo", nid, who, f"številka ponudbe: {prev.get('offer_no') or '—'} → {offer_no or '—'}"
+                         + (" (GNEZDO projekt s prejšnjo številko ni več povezan)" if number and prev.get("offer_no") else ""))
         return nid, created
 
     def _load_frozen(self, snap):
@@ -1871,7 +1936,24 @@ class Repo:
             rep["issues"].insert(0, "Postavke brez artikla: " + ", ".join(missing))
         return rep
 
-    def delete_narocilo(self, nid, who=""):
+    def temp_artikli(self, nid):
+        """An offer's temporary artikli (<offer>-01 …, made for lines with only a name) that nothing else uses."""
+        n = self.db.one("SELECT offer_no FROM narocila WHERE id=?", (nid,))
+        if not n or not (n["offer_no"] or "").strip():
+            return []
+        pat = re.compile(re.escape(n["offer_no"].strip()) + r"-\d{2,3}$", re.I)
+        out = []
+        for r in self.db.q("SELECT DISTINCT a.id, a.drawing_no FROM nar_lines l JOIN artikli a ON a.id=l.artikel_id WHERE l.narocilo_id=?", (nid,)):
+            if not pat.match(r["drawing_no"] or ""):
+                continue
+            if self.db.q("SELECT 1 FROM nar_lines WHERE artikel_id=? AND narocilo_id<>?", (r["id"], nid)) or \
+               self.db.q("SELECT 1 FROM art_lines WHERE child_id=?", (r["id"],)):
+                continue
+            out.append(r)
+        return out
+
+    def delete_narocilo(self, nid, who="", drop_temp=False):
+        temps = self.temp_artikli(nid) if drop_temp else []
         with self.db.transaction():
             cur = self.db.one("SELECT status FROM narocila WHERE id=?", (nid,))
             if not cur:
@@ -1880,4 +1962,9 @@ class Repo:
                 raise AppError("Naročilo je potrjeno – ne morem ga izbrisati. Najprej ga odkleni.")
             self.db.exec("DELETE FROM nar_lines WHERE narocilo_id=?", (nid,))
             self.db.exec("DELETE FROM narocila WHERE id=?", (nid,))
-            self.log("narocilo", nid, who, "izbrisano")
+            self.log("narocilo", nid, who, "izbrisano" + (f" · z začasnimi artikli {', '.join(t['drawing_no'] for t in temps)}" if temps else ""))
+        for t in temps:
+            try:
+                self.delete_artikel(t["id"], who)
+            except AppError:
+                pass        # used again in the meantime: it stays

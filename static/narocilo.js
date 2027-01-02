@@ -127,6 +127,7 @@ const Nar = {
     }
     Docs.open("narocilo", id);
     Nar.n = n;
+    Nar.savedOffer = n.offer_no || "";   // what the offer number was when loaded: changing it on an order is asked about
     Nar.lines = Nar.n.lines.map((l) => ({ ...l }));
     if (!Nar.lines.length && !Nar.frozen()) Nar.lines.push(Nar.empty());
     Nar.dirty = false; Nar.imp = null; Nar.impOpts = {}; Nar.dsort = ""; Nar.dsortCol = ""; Nar.dsortBase = null;
@@ -1309,6 +1310,14 @@ const Nar = {
     const n = Nar.n;
     if (Nar.frozen() || Nar.saving) return;
     if (!narNo(n)) { toast(n.newOffer ? "Vpiši številko ponudbe." : "Vpiši številko naročila (ali številko ponudbe, če je to ponudba).", true); $(n.newOffer ? "#n_offer" : "#n_num").focus(); return; }
+    // an order that came from an offer: its offer number links it to the offer's GNEZDO project – changing it is asked
+    const k = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (n.id && String(n.number || "").trim() && Nar.savedOffer && k(Nar.savedOffer) !== k(n.offer_no)) {
+      const to = String(n.offer_no || "").trim();
+      if (!(await ask(`Številka ponudbe ${Nar.savedOffer} povezuje to naročilo z GNEZDO projektom te ponudbe.\n\n`
+        + `Če jo ${to ? `spremeniš v ${to}` : "pobrišeš"}, KOS, SOVA in DETEL delov iz projekta ${Nar.savedOffer} ne bodo več povezali s tem naročilom.`,
+        { title: to ? "Spremenim številko ponudbe?" : "Pobrišem številko ponudbe?", ok: to ? "Spremeni" : "Pobriši" }))) return;
+    }
     const withName = !!String(n.offer_no || "").trim();   // an offer line may have only a name (phone / sketch): KOS gives it a temporary drawing number
     const body = { number: String(n.number || "").trim(), offer_no: String(n.offer_no || "").trim(), name: n.name, customer: n.customer, customer_ref: n.customer_ref || "", due_date: n.due_date || "", note: n.note, base_updated: n.updated, sklopi: n.sklopi,
       lines: Nar.lines.filter((l) => l.drawing_no || l.artikel_no || l.artikel_id || withName && String(l.name || "").trim()).map((l) => ({ pos: l.pos, drawing_no: l.drawing_no, name: l.name, artikel_no: l.artikel_no, artikel_id: l.artikel_id, qty: l.qty, note: l.note, sklop: l.sklop || "" })) };
@@ -1329,6 +1338,7 @@ const Nar = {
       return;
     }
     Nar.n = r;
+    Nar.savedOffer = r.offer_no || "";
     if (!Array.isArray(Nar.n.sklopi)) Nar.n.sklopi = [];
     Nar.lines = r.lines.map((l) => ({ ...l }));
     Nar.dirty = false;
@@ -1421,10 +1431,15 @@ const Nar = {
     Nar.render();
   },
   async del() {
-    const n = Nar.n, what = [n.name, n.customer].filter(Boolean).join(" · ");
-    if (!(await ask(`Izbrisano bo naročilo ${n.number}${what ? ` (${what})` : ""}, ${nn(Nar.lines.filter((l) => !Nar.isEmpty(l)).length, "postavk")}.\n\nArtikli in njihove kosovnice ostanejo. Brisanja ni mogoče razveljaviti.`,
-      { title: "Izbriši naročilo?", ok: "Izbriši naročilo", danger: true }))) return;
-    await App.api("DELETE", `/api/narocila/${Nar.n.id}`);
+    const n = Nar.n, what = [n.name, n.customer].filter(Boolean).join(" · "), kind = isOffer(n) ? "ponudba" : "naročilo";
+    // an offer's temporary artikli (<offer>-01 …, made for lines with only a name) go with it, when nothing else uses them
+    const off = String(n.offer_no || "").trim();
+    const temps = off ? [...new Set(Nar.lines.map((l) => String(l.drawing_no || "")).filter((d) => d.toUpperCase().startsWith(off.toUpperCase() + "-") && /-\d{2,3}$/.test(d)))] : [];
+    if (!(await ask(`${kind === "ponudba" ? "Izbrisana bo ponudba" : "Izbrisano bo naročilo"} ${narNo(n)}${what ? ` (${what})` : ""}, ${nn(Nar.lines.filter((l) => !Nar.isEmpty(l)).length, "postavk")}.\n\n`
+      + (temps.length ? `Začasni artikli ${temps.join(", ")} se izbrišejo ${kind === "ponudba" ? "z njo" : "z njim"} (če jih ne uporablja nič drugega). Drugi artikli in njihove kosovnice ostanejo.` : "Artikli in njihove kosovnice ostanejo.")
+      + " Brisanja ni mogoče razveljaviti.",
+      { title: isOffer(n) ? "Izbriši ponudbo?" : "Izbriši naročilo?", ok: isOffer(n) ? "Izbriši ponudbo" : "Izbriši naročilo", danger: true }))) return;
+    await App.api("DELETE", `/api/narocila/${Nar.n.id}${temps.length ? "?temp=1" : ""}`);
     Nar.dirty = false;
     Docs.close(Docs.key("narocilo", Nar.n.id), true);
   },

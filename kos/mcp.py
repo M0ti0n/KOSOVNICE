@@ -52,10 +52,13 @@ def _r(v, d=3):
     return v
 
 
+KEEP_EMPTY = {"number"}      # an order's number is there even when empty: an offer has none yet (its offer_no says it)
+
+
 def _clean(d):
     """Drop empty values and round floats: shorter answers for the model."""
     if isinstance(d, dict):
-        return {k: _clean(v) for k, v in d.items() if v not in (None, "", {})}
+        return {k: _clean(v) for k, v in d.items() if v not in (None, "", {}) or (k in KEEP_EMPTY and v == "")}
     if isinstance(d, list):
         return [_clean(x) for x in d]
     return _r(d)
@@ -99,8 +102,8 @@ TOOLS = [
     {"name": "get_order",
      "title": "Order with its lines",
      "description": "One order (naročilo) with its lines (drawing, artikel, pieces, sklop, state) and sklopi. "
-                    "Give id or number (e.g. N26-0654); the offer number it came from (offer_no, e.g. P-2026-12-16_1) "
-                    "finds it too. An offer not confirmed yet has offer: true and no order number. GNEZDO projects "
+                    "Give id or number (e.g. N26-0654; N26-654 and a whole GNEZDO project name like 'N26-0654 MACHINE' work too); the "
+                    "offer number it came from (offer_no, e.g. P-2026-12-16_1) finds it too. An offer not confirmed yet has offer: true and no order number. GNEZDO projects "
                     "may be named after either number.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}, "number": {"type": "string"}}}},
     {"name": "list_orders",
@@ -240,7 +243,7 @@ class _Tools2:
         return {"found": len(out), "companies": out}
 
     def _folder(self, order):
-        if not str(order.get("number") or "").strip():
+        if not nar_label(order):     # an offer: by its offer number, as the drawings page looks for it
             raise ToolError("The order has no number – its folder is found by the number.")
         root = (self.repo.company().get("drawings") or {}).get("root") or ""
         od = risbe.order_folder(root, nar_label(order)) if root and Path(root).is_dir() else None
@@ -591,7 +594,8 @@ class Mcp(_Tools2):
                 "updated": (a.get("updated") or ""), "updated_by": a.get("author"),
                 "lines": lines,
                 "used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
-                "used_in_orders": [{"id": u["id"], "number": u["number"], "offer_no": u.get("offer_no") or "", "status": u.get("status")} for u in a.get("used_in_nar") or []][:50],
+                "used_in_orders": [{"id": u["id"], "number": u["number"] or "", "offer_no": u.get("offer_no") or "", "offer": bool(u.get("offer")),
+                                    "name": u.get("name") or "", "status": u.get("status"), "pieces": u.get("qty")} for u in a.get("used_in_nar") or []][:50],
                 "url": self._url("artikel", aid)}
 
     def t_get_order(self, p):
@@ -681,8 +685,12 @@ class Mcp(_Tools2):
                 "artikli_with_lines_to_check": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"],
                                                  "lines_to_check": a["n_flags"], "url": self._url("artikel", a["id"])} for a in att["flagged"][:lim]],
                 "artikli_in_orders_without_bom_found": att["empty_total"],
-                "artikli_in_orders_without_bom": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"],
-                                                   "url": self._url("artikel", a["id"])} for a in att["empty"][:lim]]}
+                "artikli_in_orders_without_bom": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"], "orders": a.get("orders"),
+                                                   "url": self._url("artikel", a["id"])} for a in att["empty"][:lim]],
+                # only in offers (PONUDBE, not confirmed – many are never won): apart, so they don't read as order work
+                "artikli_only_in_offers_without_bom_found": att.get("in_offers_total", 0),
+                "artikli_only_in_offers_without_bom": [{"id": a["id"], "drawing_no": a["drawing_no"], "name": a["drawing_name"], "offers": a.get("offers"),
+                                                        "url": self._url("artikel", a["id"])} for a in att.get("in_offers", [])[:lim]]}
 
 
 IMPORT_EXT = {".xlsx", ".xlsm", ".xls", ".ods", ".csv", ".pdf", ".dxf", ".dwg"}

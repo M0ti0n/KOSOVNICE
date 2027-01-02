@@ -58,6 +58,12 @@ odprejo v brskalniku, brez nameščanja.
   na seznamu (uvoz jih ne briše). Ponudbe se ne potrjujejo (zamrznejo) – to je za naročila. Na začetnem zaslonu
   izbereš **Vse / Naročila / Ponudbe**; ponudba ima oznako »ponudba«, naročilo iz ponudbe pa za številko še številko
   ponudbe. SOVA in DETEL ponudb ne vidita (MCP `list_orders` jih izpusti, razen z `include_offers`).
+  Če ponudbo preštevilčiš, se njeni začasni artikli preimenujejo z njo (`P-…_1-01` → `P-…_2-01`), razen tistih, ki
+  so uporabljeni še kje drugje. Številko ponudbe pri naročilu lahko še popraviš, a KOS prej vpraša: z njo se izgubi
+  povezava z GNEZDO projektom, poimenovanim po stari številki. Ko ponudbo **izbrišeš**, gredo z njo tudi njeni začasni
+  artikli (če jih ne uporablja nič drugega). V **Materiali → Opozorila** so artikli brez kosovnice, ki so samo v
+  ponudbah, v svojem razdelku »Artikli brez kosovnice v ponudbah« – izgubljene ponudbe tako ne polnijo opozoril.
+  Agent AI najde naročilo tudi po krajši številki (`N27-1` za `N27-0001`) ali po celem imenu projekta iz GNEZDA.
 * **NAROČILO**: seznam artiklov s količinami. V glavi so številka, naziv, kupec, **Naročilo kupca** (številka
   njihove naročilnice, npr. 26/0123; po njej se tudi išče) in **Rok dobave** (klik na
   koledarček ali vpiši datum; minuli rok je rdeč – tudi v seznamu naročil v Iskanju, kjer se da po roku razvrstiti;

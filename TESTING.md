@@ -224,7 +224,11 @@ py tools/test/mcp_agent_test.py
   lists and search (kind / nar_kind), print label and Excel, MCP (list_orders leaves offers out unless
   include_offers, get_order by either number), offer → order (same lines and artikli, history line, no way back),
   screen: + Nova ponudba, the fields, »V naročilo«, Vse / Naročila / Ponudbe on Domov, the customer's list compared
-  with the offer's lines (changed quantities corrected, nothing added twice, missing lines kept).
+  with the offer's lines (changed quantities corrected, nothing added twice, missing lines kept). Also how other
+  apps see offers: MCP number "" (key kept), get_artikel used_in_orders with offer/name/pieces, order files and
+  drawings for an offer, list_warnings / Opozorila split (artikli only in offers apart), renaming an offer renames
+  its temporary artikli (not ones used elsewhere), get_order by short number and by the whole GNEZDO project name,
+  delete with temp=1, the warning before changing an order's offer number and the delete dialog on screen.
 * `sklopi_test.py` – suggested sklopi: the shared list (admin only with sign-in) and a company's own (kept through
   export → import and restarts), which ones an order of a customer gets, the Sklop column's 'Predlagani', the Sklopi
   tab (one, or all with lines – note, name words, drawing patterns; lines in a sklop stay), import into them,

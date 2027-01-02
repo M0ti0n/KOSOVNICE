@@ -151,7 +151,7 @@ def order_drawings(app, order, subs=True, only=None, with_sheets=False):
     keep = {nkey(x) for x in only or [] if nkey(x)}
     dr = [{"drawing_no": l["drawing_no"], "name": l.get("name") or "", "sklop": sk.get(l.get("sklop")) or ""}
           for l in order.get("lines") or [] if str(l.get("drawing_no") or "").strip() and (not keep or nkey(l["drawing_no"]) in keep)]
-    if not str(order.get("number") or "").strip():
+    if not nar_label(order):      # an offer is found by its offer number (as on the drawings page)
         raise AppError("Naročilo nima številke – po njej se najde mapa z risbami.")
     P = plan(app, nar_label(order), dr, subs, order.get("customer") or "")
     cond = P["print"]
