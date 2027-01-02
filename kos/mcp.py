@@ -96,9 +96,16 @@ TOOLS = [
      "title": "Artikel with its BOM",
      "description": "One artikel with its BOM lines (material, IDENT, pieces, sizes, correction), its state and the "
                     "issues to check, mass of one piece, and where it is used (other artikli, orders). Give one of "
-                    "id, drawing_no or artikel_no.",
+                    "id, drawing_no or artikel_no (id is only the artikel's id, never a number). With order (an order's "
+                    "id from get_order / list_orders): for a confirmed order (status potrjeno) the artikel as it is frozen "
+                    "in that order – the BOM the order's report uses, even if the artikel was changed or deleted since – "
+                    "with frozen: true; otherwise today's, with frozen: false. Add line (line_id of the order line from "
+                    "get_order, also for its sub-assemblies) to get exactly what that line uses: an artikel in two lines "
+                    "may be frozen differently after one line's BOM was taken over anew; without line the newest counts.",
      "inputSchema": {"type": "object", "properties": {
-         "id": {"type": "integer"}, "drawing_no": {"type": "string"}, "artikel_no": {"type": "string"}}}},
+         "id": {"type": "integer"}, "drawing_no": {"type": "string"}, "artikel_no": {"type": "string"},
+         "order": {"type": "integer", "description": "id of an order: a confirmed order gives its frozen BOM"},
+         "line": {"type": "integer", "description": "with order: line_id of the order line the artikel is in (or under)"}}}},
     {"name": "get_order",
      "title": "Order with its lines",
      "description": "One order (naročilo) with its lines (drawing, artikel, pieces, sklop, state) and sklopi. "
@@ -520,6 +527,33 @@ class Mcp(_Tools2):
             raise ToolError(f"No artikel '{v}' (looked for id, drawing number and artikel number).")
         return a["id"]
 
+    @staticmethod
+    def _as_id(v):
+        """An id as an app gives it: an integer (or only digits), else None. Never a number of something."""
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, int):
+            return v if 0 < v < 2 ** 53 else None
+        if isinstance(v, str) and v.strip().isdigit() and 0 < int(v.strip()) < 2 ** 53:
+            return int(v.strip())
+        return None
+
+    def _artikel_by_id(self, v):
+        i = self._as_id(v)
+        if i is None or not self.repo.artikel(i, with_lines=False):
+            raise ToolError(f"No artikel with the id {v!r}.")
+        return i
+
+    def _order_ref(self, v):
+        """get_artikel's order: an order's id (an order number also works). Anything else: None, no error."""
+        i = self._as_id(v)
+        if i is not None:
+            return i if self.repo.narocilo(i) else None
+        if isinstance(v, str) and v.strip():
+            hit = self.repo.narocilo_by_no(v.strip()[:120])
+            return hit["id"] if hit else None
+        return None
+
     def _order_id(self, v):
         v = str(v if v is not None else "").strip()
         if not v:
@@ -560,18 +594,14 @@ class Mcp(_Tools2):
                         "url": self._url("narocilo", n["id"])} for n in nars[:lim]],
         }
 
-    def t_get_artikel(self, p):
-        key = p.get("id") if p.get("id") is not None else (p.get("drawing_no") or p.get("artikel_no"))
-        aid = self._artikel_id(key)
-        a = self.repo.artikel_full(aid)
-        st, rep = self.repo._art_state(aid)
-        lines = []
-        for l in a["lines"]:
-            m = l.get("material") or {}
+    def _bom_rows(self, lines, mat_of, child_of):
+        rows = []
+        for l in lines:
+            m = mat_of(l) or {}
             kind = "sub-assembly" if l["kind"] == "sub" else ("material" if l.get("material_id") else "text")
             row = {"pos": l["pos"], "type": kind, "qty": l["qty"], "note": l.get("note"), "to_check": l.get("flag") or None}
             if kind == "sub-assembly":
-                ch = self.repo.artikel(l["child_id"], with_lines=False) or {}
+                ch = child_of(l["child_id"]) or {}
                 row.update(drawing_no=ch.get("drawing_no"), name=ch.get("drawing_name"), artikel_no=ch.get("artikel_no"),
                            artikel_id=l["child_id"])
             else:
@@ -586,20 +616,80 @@ class Mcp(_Tools2):
                 else:
                     row.update(length_mm=l.get("length"), width_mm=l.get("width"))
                 row.update(correction=l.get("corr"), correction_formula=l.get("corr_expr"))
-            lines.append(row)
+            rows.append(row)
+        return rows
+
+    @staticmethod
+    def _used_in(a):
+        return {"used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
+                "used_in_orders": [{"id": u["id"], "number": u["number"] or "", "offer_no": u.get("offer_no") or "", "offer": bool(u.get("offer")),
+                                    "name": u.get("name") or "", "status": u.get("status"), "pieces": u.get("qty")} for u in a.get("used_in_nar") or []][:50]}
+
+    def t_get_artikel(self, p):
+        by_id = p.get("id") is not None
+        key = "" if by_id else (_str(p, "drawing_no", 120) or _str(p, "artikel_no", 120))
+        nid = self._order_ref(p.get("order")) if p.get("order") not in (None, "") else None
+        live = None
+        if by_id:
+            i = self._as_id(p["id"])
+            live = i if i is not None and self.repo.artikel(i, with_lines=False) else None
+        elif key:
+            try:
+                live = self._artikel_id(key)
+            except ToolError:
+                live = None
+        if nid:
+            # a confirmed order: the artikel as frozen in it (also one renamed or deleted since)
+            lid = self._as_id(p.get("line"))
+            if by_id:
+                fz = self.repo.frozen_artikel(nid, aid=self._as_id(p["id"]), line_id=lid) if self._as_id(p["id"]) is not None else None
+            elif live is not None:
+                fz = self.repo.frozen_artikel(nid, aid=live, line_id=lid)
+            else:
+                fz = self.repo.frozen_artikel(nid, drawing_no=_str(p, "drawing_no", 120), artikel_no=_str(p, "artikel_no", 120), line_id=lid)
+            if fz:
+                return self._frozen_answer(fz, live)
+        aid = self._artikel_by_id(p["id"]) if by_id else self._artikel_id(key)
+        a = self.repo.artikel_full(aid)
+        st, rep = self.repo._art_state(aid)
         one = self.repo.report_artikel(aid, 1)
-        return {"id": aid, "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
-                "state": st, "issues": rep["issues"][:30], "net_kg_per_piece": one["net"], "gross_kg_per_piece": one["gross"],
+        out = {"id": aid, "drawing_no": a["drawing_no"], "name": a["drawing_name"], "artikel_no": a["artikel_no"],
+               "state": st, "issues": rep["issues"][:30], "net_kg_per_piece": one["net"], "gross_kg_per_piece": one["gross"],
+               "created": (a.get("created") or "")[:16], "created_by": a.get("created_by"),
+               "updated": (a.get("updated") or ""), "updated_by": a.get("author"),
+               "lines": self._bom_rows(a["lines"], lambda l: l.get("material"),
+                                       lambda cid: self.repo.artikel(cid, with_lines=False)),
+               **self._used_in(a),
+               "url": self._url("artikel", aid)}
+        if p.get("order") not in (None, ""):
+            out["frozen"] = False      # asked for an order, but it is not confirmed (or the artikel is not in it): today's
+        return out
+
+    def _frozen_answer(self, fz, live):
+        a, arts, mats, rep, n = fz["artikel"], fz["arts"], fz["mats"], fz["report"], fz["order"]
+        now_a = self.repo.artikel_full(live) if live is not None else None
+        return {"id": a["id"], "drawing_no": a.get("drawing_no"), "name": a.get("drawing_name"), "artikel_no": a.get("artikel_no"),
+                "state": fz["state"], "issues": rep["issues"][:30], "net_kg_per_piece": rep["net"], "gross_kg_per_piece": rep["gross"],
                 "created": (a.get("created") or "")[:16], "created_by": a.get("created_by"),
                 "updated": (a.get("updated") or ""), "updated_by": a.get("author"),
-                "lines": lines,
-                "used_in_artikli": [{"id": u["id"], "drawing_no": u["drawing_no"], "name": u.get("drawing_name")} for u in a.get("used_in_art") or []][:50],
-                "used_in_orders": [{"id": u["id"], "number": u["number"] or "", "offer_no": u.get("offer_no") or "", "offer": bool(u.get("offer")),
-                                    "name": u.get("name") or "", "status": u.get("status"), "pieces": u.get("qty")} for u in a.get("used_in_nar") or []][:50],
-                "url": self._url("artikel", aid)}
+                "lines": self._bom_rows(a.get("lines") or [], lambda l: mats.get(l.get("material_id")) if l.get("material_id") else None,
+                                        lambda cid: arts.get(int(cid)) if cid is not None else None),
+                "frozen": True,
+                "frozen_in_order": {"id": n["id"], "number": n.get("number") or "", "offer_no": n.get("offer_no") or ""},
+                "frozen_at": (fz.get("frozen_at") or "")[:16] or None,
+                # today: changed since, or deleted (then still given, from the order)
+                "changed_since": bool(now_a) and (now_a.get("updated") or "") != (a.get("updated") or ""),
+                "deleted_since": now_a is None or None,
+                **(self._used_in(now_a) if now_a else {"used_in_artikli": [], "used_in_orders": []}),
+                "url": self._url("artikel", a["id"]) if now_a else self._url("narocilo", n["id"])}
 
     def t_get_order(self, p):
-        nid = self._order_id(p.get("id") if p.get("id") is not None else p.get("number"))
+        if p.get("id") is not None:     # an id is only an id, never an order number with the same digits
+            nid = self._as_id(p["id"])
+            if nid is None or not self.repo.narocilo(nid):
+                raise ToolError(f"No order with the id {p['id']!r}.")
+        else:
+            nid = self._order_id(p.get("number"))
         n = self.repo.narocilo_full(nid)
         sk = {s["id"]: s["name"] for s in n.get("sklopi") or []}
         return {"id": nid, "number": n["number"], "offer_no": n.get("offer_no") or "", "offer": bool(n.get("offer")),
@@ -609,7 +699,7 @@ class Mcp(_Tools2):
                 "updated": (n.get("updated") or ""), "updated_by": n.get("author"), "note": n.get("note"),
                 "sklopi": [s["name"] for s in n.get("sklopi") or []],
                 "lines_with_bom": n.get("done"),
-                "lines": [{"pos": l["pos"], "drawing_no": l["drawing_no"], "name": l["name"], "artikel_no": l["artikel_no"],
+                "lines": [{"line_id": l["id"], "pos": l["pos"], "drawing_no": l["drawing_no"], "name": l["name"], "artikel_no": l["artikel_no"],
                            "artikel_id": l["artikel_id"], "qty": l["qty"], "sklop": sk.get(l.get("sklop")),
                            "state": l.get("state"), "net_kg_per_piece": l.get("net"), "note": l.get("note")} for l in n["lines"]],
                 "url": self._url("narocilo", nid)}

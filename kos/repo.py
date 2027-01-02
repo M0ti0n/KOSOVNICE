@@ -1487,14 +1487,64 @@ class Repo:
     def _art_state(self, aid):
         """ok / preveri / nov for an artikel (looks through sub-artikli)."""
         rep = self.report_artikel(aid, 1)
-        a = self.artikel(aid)
-        if not a["lines"]:
-            return "nov", rep
+        return self._state_of(self.artikel(aid)["lines"], rep), rep
+
+    @staticmethod
+    def _state_of(lines, rep):
+        if not lines:
+            return "nov"
         flagged = any(t.get("flag") for t in rep["tree"] if t["type"] == "mat")
         empty_sub = any(x in i for i in rep["issues"] for x in (
             "kosovnica še ni vnesena", ": prazne pozicije ", "podsestav ne obstaja več", "vsebuje samega sebe",
             "negativna masa", " – manjka dolžina", " – manjka mera", " – ni količine", " – masa ni znana"))
-        return ("preveri" if flagged or empty_sub else "ok"), rep
+        return "preveri" if flagged or empty_sub else "ok"
+
+    def frozen_artikel(self, nid, aid=None, drawing_no="", artikel_no="", line_id=None):
+        """An artikel as it is frozen in a confirmed order (its snapshot), or None: the order is not confirmed,
+        doesn't exist, or the artikel is not in it. The artikel may be in several lines and a line may have been
+        taken over anew (»Prevzemi novo«): then the newest frozen version counts. Also an artikel deleted since.
+        Returns the artikel (with lines), the frozen data its tree uses, its report and state."""
+        n = self.narocilo(nid) if isinstance(nid, int) and not isinstance(nid, bool) and 0 < nid < 2 ** 53 else None
+        if not n or n.get("status") != "potrjeno" or not n.get("snapshot"):
+            return None
+        try:
+            snap = json.loads(n["snapshot"])
+        except ValueError:
+            return None
+        # every place a frozen copy lives: the snapshot taken at confirmation, then each line taken over anew
+        views = [(None, snap)] + [(lid, self._line_snap(snap, lid)) for lid in (snap.get("line_over") or {})]
+        if line_id is not None and any(str(l["id"]) == str(line_id) for l in n["lines"]):
+            # one line asked for: exactly what that line uses (one artikel in two lines may be frozen twice, differently)
+            lid = str(line_id)
+            views = [(lid if lid in (snap.get("line_over") or {}) else None, self._line_snap(snap, lid))]
+
+        def find(arts):
+            if aid is not None:
+                return arts.get(str(aid))
+            for a in arts.values():
+                if drawing_no and nkey(a.get("drawing_no")) == nkey(drawing_no):
+                    return a
+                if artikel_no and (a.get("artikel_no") or "") == str(artikel_no).strip():
+                    return a
+            return None
+        best = None
+        for lid, v in views:
+            a = find(v.get("artikli") or {})
+            # later views win a tie: a line taken over anew is newer than the confirmation
+            if a and (best is None or (a.get("updated") or "") >= (best[0].get("updated") or "")):
+                best = (a, v, lid)
+        if not best:
+            return None
+        a, v, lid = best
+        load, mats = self._load_frozen(v)
+        rep = calc.explode(load, mats, [(a["id"], 1, None)], self.groups, snap.get("whole_sheet"))
+        when = n.get("confirmed_at")
+        if lid is not None:
+            root = next((l["artikel_id"] for l in n["lines"] if str(l["id"]) == str(lid)), None)
+            ats = [r.get("at") or "" for r in snap.get("refreshed") or [] if r.get("artikel_id") == root]
+            when = max(ats) if ats else when
+        return {"artikel": a, "arts": {int(k): x for k, x in (v.get("artikli") or {}).items()}, "mats": mats,
+                "report": rep, "state": self._state_of(a.get("lines") or [], rep), "order": n, "frozen_at": when}
 
     def artikel_states(self, ids):
         """Current ok / preveri / nov and net mass of artikli (an order tab with unsaved changes asks for these

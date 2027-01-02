@@ -224,6 +224,12 @@ materialov, prepoznavanje imena materiala (kot pri uvozu), seznam stvari za prev
 materiali – iz mape naročila ali datoteka, ki jo AI pošlje; shrani se nič, uvozite sami) in **risbe naročila**
 (katera datoteka, format, merilo, ali se natisne in zakaj ne). Ničesar ne shrani in ne spremeni, v SAOP pa sploh ne seže.
 
+**Potrjeno naročilo.** Artikel z naročilom (`get_artikel` z `order`) AI, SOVA in DETEL dobijo tak, kot je zamrznjen v
+potrjenem naročilu – isto kosovnico, kot jo uporablja izpis naročila, tudi če je bil artikel medtem spremenjen ali
+izbrisan (oznaka `frozen`). Z `line` (postavka iz `get_order`) dobijo točno tisto, kar uporablja ta postavka: po
+»Prevzemi novo« pri eni postavki je lahko isti artikel v dveh postavkah zamrznjen različno. Nepotrjeno naročilo: današnja
+kosovnica. `id` pomeni samo id (ne številke artikla ali naročila z enakimi števkami).
+
 **Tiskanje risb (neobvezno):** če skrbnik obkljuka **AI sme tiskati risbe naročil**, dobi AI še 13. orodje: natisne
 risbe naročila na tiskalnike strežnika (format → tiskalnik iz Nastavitve → Tiskanje → Tiskalniki). AI najprej pove,
 kaj bi natisnil in kam, in natisne šele, ko potrdite; formati brez tiskalnika ostanejo za brskalnik. Vsak tisk se

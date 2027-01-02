@@ -219,6 +219,11 @@ py tools/test/mcp_agent_test.py
   sizes (pieces and materials stay, a different count in a file name marked, a position not in the list not added,
   choices remembered), and the other way (DXF first, then the drawing's material and pieces; DXF sizes stay, a replaced
   material marked, nothing deleted); nothing ticked = the old "Dopolni po pozicijah".
+* `frozen_test.py` – frozen BOMs of a confirmed order over MCP: pieces counted from get_order + get_artikel {id, order}
+  (sub-assemblies too) equal the order's report before and after a quantity, a name and a sub-assembly change;
+  without order today's; an artikel deleted after confirmation still given; »Prevzemi novo« (newest version; with
+  line = line_id exactly that line's, so the count matches the report again); unlocked → today's; a wrong order or
+  line ignored; by drawing_no; an id is only an id in get_artikel and get_order.
 * `ponudba_test.py` – offers (PONUDBA): the suggested number and its pattern (no spaces, needs {#}), numbers unique
   across orders and offers, offer lines with only a name (temporary drawing numbers), no freezing of an offer,
   lists and search (kind / nar_kind), print label and Excel, MCP (list_orders leaves offers out unless
