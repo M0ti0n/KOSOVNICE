@@ -428,6 +428,23 @@ Potrjenega naročila ni mogoče preurejati.
 materiala se material dopolni. Če se pozicija ne ujema (npr. v kosovnici PL 5 iz DXF, na risbi PL 8 – napačno ime DXF), ali
 je v kosovnici pozicija, ki je na risbi ni, je vrstica označena »preveri« z opombo.
 
+**Izbira stolpcev pri uvozu (»Vzemi iz uvoza«):** v pregledu uvoza s kljukicami izbereš, katere stolpce vzameš:
+Naziv in material, Kos, Mere, Korekcija, Opomba. Izbira se zapomni na tem računalniku.
+* **Dodaj / Zamenjaj** (nova kosovnica): neizbrani stolpci ostanejo prazni (kos = 1); naziv ali material je vedno zraven.
+* **Dopolni po pozicijah** (kosovnica že ima vrstice): izbrani stolpci prepišejo isto pozicijo, neizbrani ostanejo, kot
+  so; razlika v nazivu ali kosih pri neizbranih je označena »preveri«. Zamenjan material je tudi označen »preveri«
+  (opomba »uvoz: prej …«). Kljukica **dodaj nove pozicije** pove, ali se dodajo pozicije, ki jih v kosovnici še ni.
+  V pregledu stolpec »V kosovnici« pove za vsako vrstico, kaj se bo zgodilo (npr. »kos 5 → 4«).
+* **DXF za laser** (»Vzemi iz DXF«): **mere in korekcijo**, **število kosov iz imena datoteke** in **dodaj nove
+  pozicije**. Če številka kosov ni izbrana, se drugačno število v imenu datoteke le označi »preveri«
+  (»DXF 5 kos, kosovnica 4 kos«); če nove pozicije niso izbrane, se DXF pozicije, ki je v kosovnici ni, ne doda
+  (»ne doda – napačna mapa ali ime?«). Opomba, ki je že v vrstici, ostane – ime DXF se doda zraven.
+
+Primer: najprej uvoziš kosovnico z risbe in odkljukaš Mere in Korekcija (točne pozicije, nazivi, materiali, kosi),
+nato DXF istega dela z izbranim samo »mere in korekcijo« – mere pridejo iz DXF, drugo ostane z risbe, napačno
+razporejene ali napačno poimenovane datoteke pa so označene. Gre tudi obratno: najprej DXF, nato risba z izbranima
+Naziv in material ter Kos.
+
 **Obroč (rondela z luknjo):** v stolpec Dolž. vpiši `D320/D100`.
 
 Staro KOSOVNICO cele naprave (.xls/.xlsx) uvozite v **NAROČILO**. Nastane artikel za vsako risbo in

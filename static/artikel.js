@@ -991,7 +991,8 @@ function planPartFiles(files, lines, o, thickOver) {
     if (!ln) return;
     const c = calcOfLine(ln);
     if (ln.material && c !== "B") r.warn.push(`${ln.material.name} se ne računa po površini (izračun ${c}) – mere niso vpisane`);
-    if (r.name.qty != null && r.action === "update" && Number(ln.qty) !== r.name.qty) r.warn.push(`kosovnica ima ${fmtIn(ln.qty)} kos, datoteka ${r.name.qty}`);
+    if (r.name.qty != null && r.action === "update" && Number(ln.qty) !== r.name.qty && !isPlaceholder(ln))
+      r.warn.push(`kosovnica ima ${fmtIn(ln.qty)} kos, datoteka ${r.name.qty}${o.qty ? " – vzame datoteko" : " – označi »preveri«"}`);
   });
   return rows;
 }
@@ -1045,11 +1046,17 @@ async function applyPartRows(sel, lines, o, found = {}) {
     try { r = (await App.api("GET", "/api/materials?limit=20&q=" + encodeURIComponent(name), undefined, { quiet: true })).items.find((m) => m.name.toUpperCase().replace(/\s+/g, " ") === name.toUpperCase()); } catch { r = null; }
     return (found[name] = r || null);
   };
-  const add = [];
+  const add = [], skipped = [];
+  let marked = 0;
   for (const r of sel) {
     const v = partValues(r, o), src = r.line >= 0 ? lines[r.line] : null;
     const dims = (ln) => { if (!ln.material || calcOfLine(ln) === "B") { const { area, ...rest } = v; Object.assign(ln, rest); } };
-    const note = (ln) => { ln.note = `DXF ${r.f.filename}`; ln.source = "DXF"; };
+    // the file name goes into the note; a note already written there stays
+    const note = (ln) => {
+      const t = `DXF ${r.f.filename}`;
+      ln.note = !ln.note || /^DXF /.test(ln.note) ? t : ln.note.includes(t) ? ln.note : `${ln.note} · ${t}`.slice(0, 480);
+      ln.source = "DXF";
+    };
     const sh = r.sheet || {}, swapTo = (ln) => {
       const cur = ln.material && plThick(ln.material.name);
       if (o.swap && cur && sh.t != null && Math.abs(cur.t - sh.t) > 1e-9) want.set(ln, ("PL " + fmtIn(sh.t) + cur.rest).trim());
@@ -1057,10 +1064,19 @@ async function applyPartRows(sel, lines, o, found = {}) {
     if (r.action === "update" || r.action === "split") {
       const ln = lines[r.line];
       if (r.action === "split") ln.pos = r.name.pos;
-      dims(ln); note(ln); swapTo(ln);
+      if (o.dims !== false) dims(ln);
+      note(ln); swapTo(ln);
       if (!ln.material && !ln.child && sh.t != null) want.set(ln, plName(sh.t, sh.g));   // line still without material: the folder's sheet
       else if (!ln.material && !ln.child && !ln.naziv) Object.assign(ln, { naziv: "IZBERI MATERIAL", flag: "unknown", calc: "B" });   // empty position, no thickness known
       if (o.qty && r.name.qty != null) ln.qty = r.name.qty;
+      else if (r.name.qty != null && ln.qty != null && Math.abs(Number(ln.qty) - r.name.qty) > 1e-9 && !isPlaceholder(ln)) {
+        // pieces not taken from the file: a different count in the file name is pointed out (wrong folder, wrong name?)
+        ln.flag = "ambiguous";
+        ln.note = `${ln.note} · DXF ${fmtIn(r.name.qty)} kos, kosovnica ${fmtIn(ln.qty)} kos – preveri`.slice(0, 480);
+        marked++;
+      }
+    } else if (o.newPos === false) {
+      skipped.push(r.name.pos);      // a position the kosovnica doesn't have: not added (only sizes of the existing ones)
     } else {
       const ln = src ? { ...JSON.parse(JSON.stringify(src)), id: undefined } : emptyLine();
       if (!src) {
@@ -1098,7 +1114,7 @@ async function applyPartRows(sel, lines, o, found = {}) {
     lines.splice(at, 0, ln);
   }
   if (o.fill !== false) fillPositions(lines);
-  return sel.length;
+  return { n: sel.length - skipped.length, skipped, marked };
 }
 // positions 1 … the last one all get a row: a missing number becomes a row with only the position (to fill in by hand)
 const FILL_MAX = 150;
@@ -1124,7 +1140,14 @@ function fillPositions(lines) {
 }
 // Nastavitve → Posebna pravila → Luknje v DXF pozicijah: subtract on/off and how much of the hole area
 const holeRule = () => { const r = App.company && App.company.rules && App.company.rules.dxf_holes; return r || { on: true, pct: 100 }; };
-const partOpts = () => ({ holes: holeRule().on, qty: true, thick: null, group: "", swap: false, fill: true });
+// what a DXF import takes into positions already in the kosovnica (remembered on this computer): sizes (dims, with the
+// area correction), pieces from the file name (qty), the sheet's thickness as material (swap), new positions (newPos)
+function partOpts() {
+  let c = {};
+  try { c = JSON.parse(lsGet("kos_impcols_parts", "{}")) || {}; } catch { c = {}; }
+  return { holes: holeRule().on, qty: c.qty ?? true, thick: null, group: "", swap: c.swap ?? false, fill: true, dims: c.dims ?? true, newPos: c.newPos ?? true };
+}
+const savePartCols = (o) => lsSet("kos_impcols_parts", JSON.stringify({ qty: o.qty, swap: o.swap, dims: o.dims, newPos: o.newPos }));
 function partValues(r, o) {
   const g = r.geo, L = Math.round(g.length * 10) / 10, W = Math.round(g.width * 10) / 10;
   const area = g.area - (o.holes ? g.holes.reduce((s, h) => s + h, 0) * (holeRule().pct ?? 100) / 100 : 0);
@@ -1143,7 +1166,14 @@ function renderPartsImport(box) {
   const all = planParts(p), rows = all.filter((r) => !r.other), others = all.filter((r) => r.other);
   const otherList = Object.entries(others.reduce((m, r) => ((m[r.name.drawing_no] = (m[r.name.drawing_no] || 0) + 1), m), {}));
   const anyHoles = rows.some((r) => r.geo && r.geo.holes.length);
-  const act = (r) => partActionHtml(r, ED.lines);
+  // what the row does with the choices above: a position the kosovnica doesn't have is not added without »nove pozicije«,
+  // a different count of pieces is marked when the pieces are not taken from the file
+  const act = (r) => {
+    if (!r.error && (r.action === "copy" || r.action === "new") && o.newPos === false)
+      return `<span class="badge">ne doda</span> <span class="small muted">poz. <b>${esc(r.name && r.name.pos)}</b> ni v kosovnici – napačna mapa ali ime?</span>`;
+    const ln = (r.action === "update" || r.action === "split") && ED.lines[r.line];
+    return partActionHtml(r, ED.lines) + (ln && o.dims === false ? ` <span class="small muted">(mere ostanejo)</span>` : "");
+  };
   box.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px">
       <span class="mono" style="font-weight:600">${esc(p.filename)}</span><span class="small muted">DXF pozicij za laser · ${rows.filter((r) => r.geo).length} kontur</span>
@@ -1152,8 +1182,13 @@ function renderPartsImport(box) {
       ${others.length} datotek drugih risb je preskočenih: ${otherList.slice(0, 8).map(([d, n]) => `<span class="mono">${esc(d)}</span> (${n})`).join(", ")}${otherList.length > 8 ? " …" : ""}.
       Za te odpri njihov artikel in uvozi isto mapo.</div>` : ""}
     <p class="small muted" style="margin:0 0 8px">Dolžina × širina = očrtani pravokotnik dela, korekcija = pravokotnik − točna površina konture (− luknje in okna). Neto masa je tako točno izrezani del.</p>
+    <div class="impcols" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:13px;margin-bottom:6px">
+      <span class="small muted" title="Kaj DXF prinese v pozicije, ki so že v kosovnici (npr. iz risbe). Drugo ostane, kot je.">Vzemi iz DXF:</span>
+      <label style="display:flex;gap:5px;align-items:center" title="dolžina × širina očrtanega pravokotnika in korekcija (točna površina konture)"><input type="checkbox" id="pi_dims" ${o.dims !== false ? "checked" : ""}> mere in korekcijo</label>
+      <label style="display:flex;gap:5px;align-items:center" title="sicer se drugačno število v imenu datoteke le označi »preveri«"><input type="checkbox" id="pi_qty" ${o.qty ? "checked" : ""}> število kosov iz imena datoteke</label>
+      <label style="display:flex;gap:5px;align-items:center" title="DXF za pozicijo, ki je v kosovnici ni – sicer se ne doda (napačna mapa ali ime?)"><input type="checkbox" id="pi_new" ${o.newPos !== false ? "checked" : ""}> dodaj nove pozicije</label>
+    </div>
     <div style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:8px;font-size:13px">
-      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pi_qty" ${o.qty ? "checked" : ""}> število kosov iz imena datoteke</label>
       <label style="display:flex;gap:6px;align-items:center" title="za datoteke, pri katerih mapa ne pove debeline">Debelina za vse <input class="f num" id="pi_t" value="${o.thick != null ? fmtIn(o.thick) : ""}" placeholder="mm" style="width:56px;padding:2px 6px"> mm</label>
       <label style="display:flex;gap:6px;align-items:center" title="material novih vrstic (če ga ne pove mapa)">Material <select class="f" id="pi_g" style="padding:2px 6px">${((App.meta && App.meta.groups) || []).map((g) => `<option value="${esc(g.name)}" ${(o.group || (g.is_default ? g.name : "")) === g.name ? "selected" : ""}>${esc(g.name)}${g.suffix ? " (" + esc(g.suffix) + ")" : ""}</option>`).join("")}</select></label>
       ${rows.some((r) => r.warn.some((w) => w.startsWith("kosovnica: "))) ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pi_swap" ${o.swap ? "checked" : ""}> zamenjaj debelino v kosovnici po mapi</label>` : ""}
@@ -1183,13 +1218,15 @@ function renderPartsImport(box) {
   const offSync = () => { $$("[data-pi]:not(:disabled)", box).forEach((c) => (c.checked ? p.off.delete(Number(c.dataset.pi)) : p.off.add(Number(c.dataset.pi)))); };
   $("#pi_all", box).onchange = (e) => { $$("[data-pi]:not(:disabled)", box).forEach((c) => (c.checked = e.target.checked)); offSync(); };
   $$("[data-pi]", box).forEach((c) => (c.onchange = offSync));
-  $("#pi_qty", box).onchange = (e) => { o.qty = e.target.checked; };
+  $("#pi_qty", box).onchange = (e) => { o.qty = e.target.checked; savePartCols(o); renderPartsImport(box); };
+  $("#pi_dims", box).onchange = (e) => { o.dims = e.target.checked; savePartCols(o); renderPartsImport(box); };
+  $("#pi_new", box).onchange = (e) => { o.newPos = e.target.checked; savePartCols(o); renderPartsImport(box); };
   $("#pi_fill", box).onchange = (e) => { o.fill = e.target.checked; };
   if ($("#pi_zr", box)) $("#pi_zr", box).onchange = (e) => { o.zrHalf = e.target.checked; renderPartsImport(box); };
   $$("[data-zm]", box).forEach((sel) => (sel.onchange = () => { p.zrMode[sel.dataset.zm] = sel.value; renderPartsImport(box); }));
   $("#pi_t", box).onchange = (e) => { o.thick = num(e.target.value); renderPartsImport(box); };
   $("#pi_g", box).onchange = (e) => { o.group = e.target.value; renderPartsImport(box); };
-  if ($("#pi_swap", box)) $("#pi_swap", box).onchange = (e) => { o.swap = e.target.checked; renderPartsImport(box); };
+  if ($("#pi_swap", box)) $("#pi_swap", box).onchange = (e) => { o.swap = e.target.checked; savePartCols(o); renderPartsImport(box); };
   $$("[data-pt]", box).forEach((inp) => (inp.onchange = () => { (p.thickOver || (p.thickOver = {}))[inp.dataset.pt] = num(inp.value); renderPartsImport(box); }));
   if ($("#pi_holes", box)) $("#pi_holes", box).onchange = (e) => { o.holes = e.target.checked; renderPartsImport(box); };
   $("#ri_drop", box).onclick = () => { ED.imp = null; renderArtikel(); };
@@ -1199,25 +1236,43 @@ function renderPartsImport(box) {
     if (!sel.length) { toast("Nič izbranega.", true); return; }
     if (!ED.a.drawing_no) { const dns = [...new Set(sel.map((r) => r.name.drawing_no))]; if (dns.length === 1) ED.a.drawing_no = dns[0]; }
     const a0 = ED.a, lines0 = ED.lines;
-    await applyPartRows(sel, lines0, o);
+    const res = await applyPartRows(sel, lines0, o);
+    const more = `${res.skipped.length ? ` · ne dodane (niso v kosovnici): ${res.skipped.join(", ")}` : ""}${res.marked ? ` · ${res.marked} označenih »preveri« (drugo število kosov)` : ""}`;
     if (ED.a !== a0) {
       // another tab is on screen now: the rows went into this artikel's own (put aside) kosovnica
       const d = Docs.list.find((x) => x.state && x.state.a === a0);
       if (d) { Object.assign(d.state, { dirty: true, imp: null }); d.dirty = true; Docs.render(); }
-      toast(`DXF: ${sel.length} pozicij vpisanih v ${a0.drawing_no} – odpri zavihek in shrani.`);
+      toast(`DXF: ${res.n} pozicij vpisanih v ${a0.drawing_no}${more} – odpri zavihek in shrani.`);
       return;
     }
     ED.imp = null;
     dirty();
     renderArtikel();
-    toast(`DXF: ${sel.length} pozicij vpisanih – preveri in shrani.`);
+    toast(`DXF: ${res.n} pozicij vpisanih${more} – preveri in shrani.`);
   };
 }
 
 // ---------------------------------------------------------------- drawing BOM into a kosovnica that already has rows
 // (e.g. made from laser DXF files): match by position, add what is missing, point out what does not fit
 const nameKey = (s) => String(s || "").toUpperCase().replace(/\s+/g, " ").trim();
-function planMerge(imp) {
+// Columns of an import: which of them are taken (Uvoz → "Vzemi iz uvoza"). In "Dopolni po pozicijah" the ticked
+// ones overwrite the same position already in the kosovnica (e.g. sizes from laser DXF stay, the drawing gives the
+// names, materials and pieces); in "Dodaj" / "Zamenjaj" the unticked ones are left empty. Remembered per mode.
+const IMP_COLS = [["naziv", "Naziv in material"], ["qty", "Kos"], ["dims", "Mere"], ["corr", "Korekcija"], ["note", "Opomba"]];
+function impCols(mode) {
+  const merge = mode === "merge";
+  const def = merge ? { naziv: false, qty: false, dims: false, corr: false, note: false, new: true } : { naziv: true, qty: true, dims: true, corr: true, note: true };
+  let saved = {};
+  try { saved = JSON.parse(lsGet(merge ? "kos_impcols_merge" : "kos_impcols_add", "{}")) || {}; } catch { saved = {}; }
+  const c = { ...def, ...saved };
+  if (!merge) c.naziv = true;   // a new line needs its name or material
+  return c;
+}
+const dimTxt = (l) => (l.d_out ? `Ø${fmtIn(l.d_out)}${l.d_in ? "/" + fmtIn(l.d_in) : ""}` : "") + (l.length ? `${l.d_out ? " L" : ""}${fmtIn(l.length)}` : "") + (l.width ? ` × ${fmtIn(l.width)}` : "") || "—";
+const dimsDiffer = (e, l) => ["length", "width", "d_out", "d_in"].some((k) => Math.abs((Number(e[k]) || 0) - (Number(l[k]) || 0)) > 1e-6);
+const noteOf = (l) => [l.note, l.notice].filter(Boolean).join(" · ");
+
+function planMerge(imp, cols = {}) {
   const ex = ED.lines.map((l, i) => ({ l, i })).filter(({ l }) => !isEmptyLine(l) && (l.material || l.child || l.naziv || isPlaceholder(l)));
   const used = new Set(), seenPos = new Set();
   const plan = imp.map((l) => {
@@ -1230,22 +1285,41 @@ function planMerge(imp) {
     if (!group.length) return { act: "add" };
     group.forEach(({ i }) => used.add(i));
     const want = l.material ? l.material.name : (l.target || l.naziv_raw || "");
-    const names = group.map(({ l: e }) => (e.material ? e.material.name : e.child ? (e.child.drawing_no || "") : ""));
     const empty = group.filter(({ l: e }) => !e.material && !e.child);
     const where = group.map(({ l: e }) => e.pos).join(", ");
     if (group.every(({ l: e }) => isPlaceholder(e))) return { act: "place", group, text: `prazna poz. ${where} dobi vrstico z risbe` };
-    if (empty.length === group.length && l.material) return { act: "fill", group, text: `poz. ${where} dobi material ${want}` };
+    // the ticked columns that change this position (only a position that is one line: split 1a/1b keep their own)
+    const one = group.length === 1 && !group[0].l.child ? group[0].l : null, upd = [];
+    if (one) {
+      if (cols.qty && l.qty && Number(one.qty) !== Number(l.qty)) upd.push({ k: "qty", text: `kos ${fmtIn(one.qty)} → ${fmtIn(l.qty)}` });
+      if (cols.dims && dimsDiffer(one, l)) upd.push({ k: "dims", text: `mere ${dimTxt(one)} → ${dimTxt(l)}` });
+      if (cols.corr && Math.abs((Number(one.corr) || 0) - (Number(l.corr) || 0)) > 1e-6) upd.push({ k: "corr", text: `korekcija ${fmtIn(one.corr || 0)} → ${fmtIn(l.corr || 0)}` });
+      if (cols.note && noteOf(l) && noteOf(l) !== (one.note || "")) upd.push({ k: "note", text: "opomba iz uvoza" });
+    }
+    const ut = upd.length ? " · " + upd.map((u) => u.text).join(" · ") : "";
+    if (empty.length === group.length && l.material) return { act: "fill", group, upd, text: `poz. ${where} dobi material ${want}${ut}` };
     // a sub-assembly matches when the drawing row names its drawing number
     const wantKey = dkey([l.drawing_no, l.naziv_raw, l.target].filter(Boolean).join(" "));
     const diff = group.filter(({ l: e }) => e.child ? !wantKey.includes(dkey(e.child.drawing_no)) : e.material && nameKey(e.material.name) !== nameKey(want))
       .map(({ l: e }) => (e.material ? e.material.name : e.child.drawing_no));
-    if (diff.length) return { act: "conflict", group, text: `v kosovnici je poz. ${where}: ${[...new Set(diff)].join(", ")} – na risbi ${want}. Napačno ime DXF ali risba?` };
-    const one = group.length === 1 && group[0].l;
-    if (one && l.qty && Number(one.qty) !== Number(l.qty)) return { act: "qty", group, text: `poz. ${where}: kosovnica ${fmtIn(one.qty)} kos, risba ${fmtIn(l.qty)} kos` };
-    return { act: "same", group, text: `poz. ${where} že v kosovnici (${want})` };
+    if (diff.length && cols.naziv && l.material && group.every(({ l: e }) => !e.child))
+      return { act: "repl", group, upd, text: `poz. ${where}: ${[...new Set(diff)].join(", ")} → ${want} (označeno »preveri«)${ut}` };
+    if (diff.length) return { act: "conflict", group, upd, text: `v kosovnici je poz. ${where}: ${[...new Set(diff)].join(", ")} – na risbi ${want}. Napačno ime DXF ali risba?${ut}` };
+    const g1 = group.length === 1 && group[0].l;
+    if (!cols.qty && g1 && l.qty && Number(g1.qty) !== Number(l.qty)) return { act: "qty", group, upd, text: `poz. ${where}: kosovnica ${fmtIn(g1.qty)} kos, risba ${fmtIn(l.qty)} kos${ut}` };
+    if (upd.length) return { act: "upd", group, upd, text: `poz. ${where}${ut}` };
+    return { act: "same", group, upd, text: `poz. ${where} že v kosovnici (${want})` };
   });
   const extra = ex.filter(({ i, l }) => !used.has(i) && !isPlaceholder(l)).map(({ l }) => l);
   return { plan, extra };
+}
+
+function colsHtml(cols, merge) {
+  return `<div class="impcols" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:13px;margin-bottom:8px">
+    <span class="small muted" title="${merge ? "Izbrani stolpci prepišejo isto pozicijo v kosovnici; neizbrani ostanejo, kot so (razlike v nazivu in kosih so označene »preveri«)." : "Neizbrani stolpci ostanejo prazni (kos = 1)."}">${merge ? "Pri obstoječih pozicijah vzemi iz uvoza:" : "Vzemi iz uvoza:"}</span>
+    ${IMP_COLS.map(([k, l]) => `<label style="display:flex;gap:5px;align-items:center"${!merge && k === "naziv" ? ' title="nova vrstica potrebuje naziv ali material"' : ""}><input type="checkbox" data-col="${k}" ${cols[k] ? "checked" : ""} ${!merge && k === "naziv" ? "disabled" : ""}> ${l}</label>`).join("")}
+    ${merge ? `<label style="display:flex;gap:5px;align-items:center;margin-left:6px" title="pozicije, ki jih v kosovnici še ni"><input type="checkbox" data-col="new" ${cols.new ? "checked" : ""}> dodaj nove pozicije</label>` : ""}
+  </div>`;
 }
 
 function renderArtImport(box) {
@@ -1262,10 +1336,13 @@ function renderArtImport(box) {
   const hasRows = ED.lines.some((l) => !isEmptyLine(l) && (l.material || l.child || l.naziv || isPlaceholder(l)));
   if (!ED.impOpts.mode || (ED.impOpts.mode === "merge" && !hasRows)) ED.impOpts.mode = hasRows ? "merge" : "append";
   const merge = ED.impOpts.mode === "merge";
-  const mp = merge ? planMerge(lines) : null;
+  const cols = ED.impOpts.cols && ED.impOpts.cols._mode === ED.impOpts.mode ? ED.impOpts.cols : (ED.impOpts.cols = { ...impCols(ED.impOpts.mode), _mode: ED.impOpts.mode });
+  const mp = merge ? planMerge(lines, cols) : null;
+  if (mp && !cols.new) mp.plan.forEach((x) => { if (x.act === "add") { x.act = "skip"; x.text = x.text || "pozicije ni v kosovnici – ne doda (»dodaj nove pozicije« ni izbrano)"; } });
   const mcount = mp ? mp.plan.reduce((m, x) => ((m[x.act] = (m[x.act] || 0) + 1), m), {}) : {};
   const mtag = (x) => ({ add: '<span class="badge ok">doda</span>', fill: '<span class="badge navy">dopolni material</span>', place: '<span class="badge ok">v prazno poz.</span>', same: '<span class="badge">že v kosovnici</span>',
-    qty: '<span class="badge warn">količina?</span>', conflict: '<span class="badge bad">ne ujema se</span>' })[x.act];
+    qty: '<span class="badge warn">količina?</span>', conflict: '<span class="badge bad">ne ujema se</span>', upd: '<span class="badge navy">posodobi</span>',
+    repl: '<span class="badge warn">zamenja material</span>', skip: '<span class="badge">ne doda</span>' })[x.act];
   box.innerHTML = `
     <div style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px">
       <span class="mono" style="font-weight:600">${esc(p.filename)}</span>
@@ -1275,15 +1352,17 @@ function renderArtImport(box) {
     ${(p.warnings || []).length ? `<div class="issues">${p.warnings.map(esc).join("<br>")}</div>` : ""}
     ${hasRows ? `<div class="seg" style="margin-bottom:8px" role="radiogroup" aria-label="Kako uvozim">
       ${[["merge", "Dopolni po pozicijah"], ["append", "Dodaj vse na konec"], ["replace", "Zamenjaj kosovnico"]].map(([v, l]) => `<button type="button" data-imode="${v}" class="${ED.impOpts.mode === v ? "on" : ""}">${l}</button>`).join("")}</div>` : ""}
-    ${merge ? `<div class="banner" style="border-radius:8px;margin-bottom:8px">Kosovnica že ima vrstice. Pozicije, ki obstajajo (npr. iz DXF za laser), ostanejo z izračunanimi merami;
-      dodajo se le manjkajoče. ${mcount.conflict ? `<b>${mcount.conflict} pozicij se ne ujema</b> – v kosovnici bodo označene »preveri«.` : ""}
+    ${colsHtml(cols, merge)}
+    ${merge ? `<div class="banner" style="border-radius:8px;margin-bottom:8px">Kosovnica že ima vrstice. Pri pozicijah, ki obstajajo (npr. iz DXF za laser), se vzamejo le
+      izbrani stolpci, drugo ostane${cols.new ? "; manjkajoče pozicije se dodajo" : "; manjkajoče pozicije se ne dodajo"}. ${mcount.conflict ? `<b>${mcount.conflict} pozicij se ne ujema</b> – v kosovnici bodo označene »preveri«.` : ""}
+      ${mcount.repl ? `<b>${nn(mcount.repl, "pozicij")} dobi drug material</b> – ${mcount.repl === 1 ? "označena bo" : "označene bodo"} »preveri«.` : ""}
       ${mp.extra.length ? `<div style="margin-top:4px">V kosovnici, a ne na risbi: ${mp.extra.map((l) => `<b class="mono">${esc(l.pos || "?")}</b> ${esc(labelOf(l))}`).join(" · ")} – preveri ime DXF.</div>` : ""}</div>` : ""}
     ${Importer.mappingHtml(p)}
     <div style="border:1px solid var(--line-2);border-radius:8px;overflow:hidden">
     <table class="t" style="font-size:12px">
       <tr><th style="width:18px"><input type="checkbox" id="ri_all" checked aria-label="vse"></th><th></th><th>Na risbi</th><th>Predlog iz baze</th>${merge ? "<th>V kosovnici</th>" : ""}</tr>
       ${lines.map((l, k) => `<tr style="background:${merge && mp.plan[k].act === "conflict" ? "var(--bad-bg)" : l.status === "ok" ? "" : l.status === "ambiguous" ? "var(--warn-bg)" : "var(--bad-bg)"}">
-        <td><input type="checkbox" data-inc="${k}" ${(p.sel && k in p.sel ? p.sel[k] : !(merge && mp.plan[k].act === "same")) ? "checked" : ""}></td>
+        <td><input type="checkbox" data-inc="${k}" ${merge && mp.plan[k].act === "skip" ? "disabled" : (p.sel && k in p.sel ? p.sel[k] : !(merge && mp.plan[k].act === "same")) ? "checked" : ""}></td>
         <td>${Importer.dot(l.status)}</td>
         <td>${esc(l.pos)} · ${esc(l.naziv_raw)} ${l.mat_raw ? `<span class="muted">${esc(l.mat_raw)}</span>` : ""} · ${fmtIn(l.qty)}× ${Importer.dims(l)}${l.corr ? ` · kor. ${fmtIn(l.corr)}` : ""}
           ${l.notice ? `<div class="badge warn" style="margin-top:2px;white-space:normal">${esc(l.notice)}</div>` : ""}
@@ -1297,7 +1376,7 @@ function renderArtImport(box) {
       </tr>`).join("")}
     </table></div>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">
-      <span class="small muted">${merge ? `${(mcount.add || 0) + (mcount.place || 0)} novih · ${(mcount.same || 0) + (mcount.qty || 0) + (mcount.fill || 0)} že v kosovnici · ${mcount.conflict || 0} se ne ujema` : `${cnt.ok} ujemanj · ${cnt.ambiguous} izberi · ${cnt.unknown} ni v bazi`}</span>
+      <span class="small muted">${merge ? `${(mcount.add || 0) + (mcount.place || 0)} novih · ${(mcount.upd || 0) + (mcount.repl || 0)} posodobljenih · ${(mcount.same || 0) + (mcount.qty || 0) + (mcount.fill || 0)} že v kosovnici · ${mcount.conflict || 0} se ne ujema${mcount.skip ? ` · ${mcount.skip} ne doda` : ""}` : `${cnt.ok} ujemanj · ${cnt.ambiguous} izberi · ${cnt.unknown} ni v bazi`}</span>
       <span style="flex:1"></span>
       <button class="btn sm" id="ri_drop">Zavrzi</button>
       <button class="btn primary sm" id="ri_ok">${ED.impOpts.mode === "replace" ? "Zamenjaj kosovnico" : merge ? "Dopolni kosovnico" : "Potrdi v kosovnico"}</button>
@@ -1320,38 +1399,63 @@ function renderArtImport(box) {
     materialDialog(l.target, (m) => { l.material = m; l.status = "ok"; l.candidates.unshift(m); renderArtImport(box); });
   }));
   $("#ri_drop", box).onclick = () => { ED.imp = null; renderArtikel(); };
-  $$("[data-imode]", box).forEach((b) => (b.onclick = () => { ED.impOpts.mode = b.dataset.imode; renderArtImport(box); }));
+  $$("[data-imode]", box).forEach((b) => (b.onclick = () => { ED.impOpts.mode = b.dataset.imode; p.sel = {}; renderArtImport(box); }));
+  $$("[data-col]", box).forEach((c) => (c.onchange = () => {
+    cols[c.dataset.col] = c.checked;
+    const { _mode, ...keep } = cols;
+    lsSet(merge ? "kos_impcols_merge" : "kos_impcols_add", JSON.stringify(keep));
+    p.sel = {};          // what is ticked by default follows what the row will do
+    renderArtImport(box);
+  }));
   $("#ri_ok", box).onclick = () => applyArtImport(box);
 }
 
 async function applyArtImport(box) {
   const p = ED.imp;
   const merge = ED.impOpts.mode === "merge";
-  const mp = merge ? planMerge(p.lines) : null;
-  const incK = $$("[data-inc]", box).filter((c) => c.checked).map((c) => Number(c.dataset.inc));
-  let marked = 0, filled = 0;
+  const cols = ED.impOpts.cols || impCols(ED.impOpts.mode);
+  const mp = merge ? planMerge(p.lines, cols) : null;
+  const incK = $$("[data-inc]", box).filter((c) => c.checked && !c.disabled).map((c) => Number(c.dataset.inc));
+  let marked = 0, filled = 0, updated = 0;
   if (merge) {
-    // positions already in the kosovnica stay as they are (laser areas); differences are marked on the line
+    // positions already in the kosovnica: only the ticked columns are taken (e.g. sizes from laser DXF stay);
+    // differences in the others are marked on the line
     for (const k of incK) {
       const x = mp.plan[k], l = p.lines[k];
-      if (x.act === "fill" && l.material) {
+      if ((x.act === "fill" || x.act === "repl") && l.material) {
         x.group.forEach(({ l: e }) => {
+          const was = e.material ? e.material.name : "";
           const g = App.groupOf(l.material.name) || {};
           Object.assign(e, { kind: "mat", material: { ...l.material, color: g.color || "" }, material_id: l.material.id, naziv: l.material.name, flag: "", unit_mass: null, calc: null });
-          if (!e.mat_text) e.mat_text = l.mat_raw || "";
-          filled++;
+          if (!e.mat_text || x.act === "repl") e.mat_text = l.mat_raw || "";
+          if (x.act === "repl") { e.flag = "ambiguous"; e.note = ((e.note ? e.note + " · " : "") + `uvoz: prej ${was}`).slice(0, 480); marked++; }
+          else filled++;
         });
       } else if (x.act === "conflict" || x.act === "qty") {
         x.group.forEach(({ l: e }) => { e.flag = "ambiguous"; e.note = ((e.note ? e.note + " · " : "") + "risba: " + x.text).slice(0, 480); marked++; });
+      }
+      if (x.upd && x.upd.length && x.group && x.group.length === 1) {
+        const e = x.group[0].l;
+        for (const u of x.upd) {
+          if (u.k === "qty") e.qty = l.qty;
+          if (u.k === "dims") Object.assign(e, { length: l.length ?? null, width: l.width ?? null, d_out: l.d_out ?? null, d_in: l.d_in ?? null });
+          if (u.k === "corr") Object.assign(e, { corr: l.corr ?? null, corr_expr: "" });
+          if (u.k === "note") e.note = noteOf(l).slice(0, 480);
+        }
+        updated++;
       }
     }
     mp.extra.forEach((e) => { if (e.source === "DXF") { e.flag = "ambiguous"; e.note = ((e.note ? e.note + " · " : "") + "pozicije ni na risbi – preveri ime DXF").slice(0, 480); marked++; } });
   }
   const inc = incK.filter((k) => !merge || mp.plan[k].act === "add" || mp.plan[k].act === "place").map((k) => p.lines[k]);
+  // new lines: in Dodaj / Zamenjaj the unticked columns stay empty; in Dopolni a new position comes whole
+  const take = (k) => merge || cols[k];
   const newLines = inc.map((l) => {
     const ln = emptyLine();
-    Object.assign(ln, { pos: l.pos || "", qty: l.qty || 1, length: l.length, width: l.width, d_out: l.d_out, d_in: l.d_in,
-      corr: l.corr, mat_text: l.mat_raw || "", source: p.filename.slice(0, 40), note: l.notice || "" });
+    Object.assign(ln, { pos: l.pos || "", qty: take("qty") ? l.qty || 1 : 1,
+      length: take("dims") ? l.length : null, width: take("dims") ? l.width : null, d_out: take("dims") ? l.d_out : null, d_in: take("dims") ? l.d_in : null,
+      corr: take("corr") ? l.corr : null, mat_text: l.mat_raw || "", source: p.filename.slice(0, 40),
+      note: (take("note") ? noteOf(l) : l.notice || "").slice(0, 480) });
     if (l.material) {
       const g = App.groupOf(l.material.name) || {};
       Object.assign(ln, { material: { ...l.material, color: g.color || "" }, material_id: l.material.id, naziv: l.material.name,
@@ -1393,7 +1497,7 @@ async function applyArtImport(box) {
   ED.tab = "uvoz";
   dirty();
   renderArtikel();
-  toast(merge ? `Dodanih ${newLines.length} vrstic${filled ? ` · ${filled} dopolnjenih` : ""}${marked ? ` · ${marked} označenih »preveri«` : ""} – preveri in shrani.` : `Dodanih ${newLines.length} vrstic – preveri in shrani.`);
+  toast(merge ? `Dodanih ${newLines.length} vrstic${updated ? ` · ${updated} posodobljenih` : ""}${filled ? ` · ${filled} dopolnjenih` : ""}${marked ? ` · ${marked} označenih »preveri«` : ""} – preveri in shrani.` : `Dodanih ${newLines.length} vrstic – preveri in shrani.`);
 }
 
 // ---------------------------------------------------------------- save / copy / delete

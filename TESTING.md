@@ -207,6 +207,10 @@ py tools/test/mcp_agent_test.py
   over two pages, cost-centre lines, one position only, the head (their order number, delivery date, company by
   the letterhead), lines due on other days, a drawing twice, the company's choice for the second line, no layout
   learnt from such lists, Naročilo kupca (saved, searched, kept); screen: 'Iz naročilnice' fills empty fields.
+* `imp_cols_test.py` – choosing the columns of an import: the drawing's BOM without sizes, then laser DXF with only
+  sizes (pieces and materials stay, a different count in a file name marked, a position not in the list not added,
+  choices remembered), and the other way (DXF first, then the drawing's material and pieces; DXF sizes stay, a replaced
+  material marked, nothing deleted); nothing ticked = the old "Dopolni po pozicijah".
 * `ponudba_test.py` – offers (PONUDBA): the suggested number and its pattern (no spaces, needs {#}), numbers unique
   across orders and offers, offer lines with only a name (temporary drawing numbers), no freezing of an offer,
   lists and search (kind / nar_kind), print label and Excel, MCP (list_orders leaves offers out unless

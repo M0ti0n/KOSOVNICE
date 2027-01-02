@@ -1004,7 +1004,7 @@ const Nar = {
   },
   async renderParts(box, p) {
     if (!p.groups) { box.innerHTML = `<div class="muted">Berem ${p.parts.length} DXF in iščem artikle …</div>`; await Nar.prepParts(p); if (Nar.imp !== p) return; }
-    const o = p.opts || (p.opts = { ...partOpts(), sklopi: true, addNew: true });
+    const o = p.opts || (p.opts = { ...partOpts(), qty: true, swap: false, dims: true, newPos: true, sklopi: true, addNew: true });   // not the choices remembered in an artikel
     if (o.zrSplit == null) o.zrSplit = true;
     // Mirrored parts (…ZR): a position without its own ZR file is cut from the base file, whose quantity covers both
     // (1602-01-08_P1_2KOS = 1 + 1) – each kosovnica gets half. A position with its own file (1602-01-08ZR_P3_1KOS,
